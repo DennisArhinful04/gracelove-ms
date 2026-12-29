@@ -1,0 +1,1300 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Hardened Primitives
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isSafeOptionalUrl(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string
+          && data[field].size() <= maxLen
+          && (data[field] == ''
+            || data[field].matches('^https?://.+')
+            || data[field].matches('^/assets/.+')));
+    }
+
+    function isValidOptionalEmail(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string
+          && data[field].size() <= maxLen
+          && (data[field] == ''
+            || data[field].matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')));
+    }
+
+    function isPositiveGHS(val) {
+      return (val is int || val is float) && val > 0 && val <= 100000000;
+    }
+
+    function isNonNegativeInt(val) {
+      return val is int && val >= 0 && val <= 100000;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isEmailVerified()
+        && request.auth.token.email == 'dennisarhinful04@gmail.com';
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasUserProfile() {
+      return isSignedIn() && exists(userDocPath());
+    }
+
+    function currentUserData() {
+      return get(userDocPath()).data;
+    }
+
+    function isActiveUser() {
+      return isEmailVerified()
+        && hasUserProfile()
+        && currentUserData().accountStatus == 'active';
+    }
+
+    function isHQAdmin() {
+      return isBootstrappedSuperAdmin()
+        || (isActiveUser() && currentUserData().role in ['super_admin', 'head_office_admin']);
+    }
+
+    function isHQViewer() {
+      return isHQAdmin()
+        || (isActiveUser() && currentUserData().role == 'general_overseer');
+    }
+
+    function isAssignedToBranch(branchId) {
+      return isActiveUser()
+        && currentUserData().branchIds is list
+        && branchId in currentUserData().branchIds;
+    }
+
+    function canReadBranch(branchId) {
+      return isHQViewer() || isAssignedToBranch(branchId);
+    }
+
+    function isBranchAdminFor(branchId) {
+      return isActiveUser()
+        && currentUserData().role in ['branch_admin', 'branch_pastor']
+        && currentUserData().canEdit == true
+        && isAssignedToBranch(branchId);
+    }
+
+    function isMemberWriterFor(branchId) {
+      return isHQAdmin()
+        || (isActiveUser()
+          && currentUserData().role in ['branch_admin', 'branch_pastor']
+          && (currentUserData().canCreate == true || currentUserData().canEdit == true)
+          && isAssignedToBranch(branchId));
+    }
+
+    function isAttendanceWriterFor(branchId) {
+      return isHQAdmin()
+        || (isActiveUser()
+          && currentUserData().role in ['branch_admin', 'branch_pastor', 'attendance_officer', 'department_head']
+          && currentUserData().canCreate == true
+          && isAssignedToBranch(branchId));
+    }
+
+    function isFinanceViewerFor(branchId) {
+      return isHQViewer()
+        || (isActiveUser()
+          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().canView == true
+          && isAssignedToBranch(branchId));
+    }
+
+    function isFinanceWriterFor(branchId) {
+      return isHQAdmin()
+        || (isActiveUser()
+          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().canCreate == true
+          && isAssignedToBranch(branchId));
+    }
+
+    function isFinanceApproverFor(branchId) {
+      return isHQAdmin()
+        || (isActiveUser()
+          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().canApprove == true
+          && isAssignedToBranch(branchId));
+    }
+
+    function branchExists(branchId) {
+      return exists(/databases/$(database)/documents/branches/$(branchId))
+        || existsAfter(/databases/$(database)/documents/branches/$(branchId));
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidChurch(data) {
+      return data.keys().hasAll([
+          'churchId', 'name', 'tagline', 'currency', 'currencySymbol',
+          'primaryColor', 'accentColor', 'initialized', 'createdBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'churchId', 'name', 'tagline', 'headquartersLocation',
+          'contactEmail', 'contactPhone', 'website', 'currency',
+          'currencySymbol', 'primaryColor', 'accentColor', 'logoUrl',
+          'initialized', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.churchId is string && data.churchId.size() >= 2 && data.churchId.size() <= 64 && data.churchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.tagline is string && data.tagline.size() <= 160
+        && isValidOptionalString(data, 'headquartersLocation', 200)
+        && isValidOptionalEmail(data, 'contactEmail', 160)
+        && isValidOptionalString(data, 'contactPhone', 40)
+        && isSafeOptionalUrl(data, 'website', 200)
+        && isSafeOptionalUrl(data, 'logoUrl', 500)
+        && data.currency == 'GHS'
+        && data.currencySymbol == 'GH₵'
+        && data.primaryColor == '#06602B'
+        && data.accentColor == '#FEBF29'
+        && data.initialized is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBranch(data) {
+      return data.keys().hasAll([
+          'branchId', 'churchId', 'name', 'code', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'branchId', 'churchId', 'name', 'code', 'location',
+          'address', 'contactNumber', 'email', 'pastorName',
+          'adminName', 'openingDate', 'status', 'logoUrl',
+          'notes', 'isInitialBranch', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.branchId is string && data.branchId.size() >= 2 && data.branchId.size() <= 64 && data.branchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.churchId is string && data.churchId.size() >= 2 && data.churchId.size() <= 64 && data.churchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24 && data.code.matches('^[A-Z0-9\\-]+$')
+        && isValidOptionalString(data, 'location', 160)
+        && isValidOptionalString(data, 'address', 300)
+        && isValidOptionalString(data, 'contactNumber', 40)
+        && isValidOptionalEmail(data, 'email', 160)
+        && isValidOptionalString(data, 'pastorName', 120)
+        && isValidOptionalString(data, 'adminName', 120)
+        && isValidOptionalString(data, 'openingDate', 20)
+        && isSafeOptionalUrl(data, 'logoUrl', 500)
+        && isValidOptionalString(data, 'notes', 500)
+        && (!('isInitialBranch' in data) || data.isInitialBranch is bool)
+        && data.status in ['active', 'inactive', 'archived']
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBranchIdsList(listVal) {
+      return listVal is list
+        && listVal.size() <= 50
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 64));
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'churchId', 'displayName', 'email', 'role',
+          'accountStatus', 'branchIds', 'canView', 'canCreate',
+          'canEdit', 'canApprove', 'canExport', 'canArchive',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'churchId', 'displayName', 'email', 'photoURL', 'role',
+          'accountStatus', 'branchIds', 'canView', 'canCreate',
+          'canEdit', 'canApprove', 'canExport', 'canArchive',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.churchId is string && data.churchId.size() >= 2 && data.churchId.size() <= 64 && data.churchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && isSafeOptionalUrl(data, 'photoURL', 500)
+        && data.role in [
+          'super_admin', 'head_office_admin', 'general_overseer',
+          'branch_pastor', 'branch_admin', 'treasurer',
+          'department_head', 'attendance_officer', 'general_member'
+        ]
+        && data.accountStatus in ['active', 'pending', 'suspended']
+        && isValidBranchIdsList(data.branchIds)
+        && data.canView is bool
+        && data.canCreate is bool
+        && data.canEdit is bool
+        && data.canApprove is bool
+        && data.canExport is bool
+        && data.canArchive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'churchId', 'branchId', 'actorUid', 'actorEmail',
+          'action', 'targetType', 'targetId', 'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'churchId', 'branchId', 'actorUid', 'actorEmail', 'actorName',
+          'action', 'targetType', 'targetId', 'summary', 'createdAt'
+        ])
+        && data.churchId == 'gracelove-chapel'
+        && data.branchId is string && data.branchId.size() >= 2 && data.branchId.size() <= 64 && data.branchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+        && isValidOptionalString(data, 'actorName', 120)
+        && data.action in [
+          'organization_initialized', 'organization_updated',
+          'branch_created', 'branch_updated',
+          'branch_activated', 'branch_deactivated',
+          'branch_archived', 'user_access_updated',
+          'member_created', 'member_updated', 'member_transferred', 'member_archived',
+          'department_created', 'department_updated',
+          'visitor_created', 'visitor_converted',
+          'attendance_recorded',
+          'event_created', 'event_updated',
+          'event_published', 'event_cancelled',
+          'event_invitation_campaign_created', 'event_reminder_sent',
+          'event_rsvp_recorded', 'event_preferences_updated',
+          'transaction_created', 'transaction_approved', 'transaction_rejected', 'transaction_voided',
+          'pledge_created', 'pledge_payment_recorded', 'budget_saved',
+          'announcement_created', 'announcement_updated', 'announcement_archived', 'report_exported'
+        ]
+        && data.targetType in [
+          'church', 'branch', 'user',
+          'member', 'department', 'visitor', 'attendance', 'event',
+          'event_campaign', 'event_rsvp', 'event_preferences',
+          'transaction', 'pledge', 'budget',
+          'announcement', 'notification', 'report'
+        ]
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll([
+          'id', 'memberCode', 'churchId', 'branchId', 'firstName', 'lastName',
+          'gender', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'memberCode', 'churchId', 'branchId', 'firstName', 'lastName',
+          'gender', 'phone', 'email', 'dateOfBirth', 'address', 'occupation',
+          'familyGroup', 'emergencyContact', 'joinDate', 'status', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.churchId == 'gracelove-chapel'
+        && isValidId(data.branchId)
+        && data.memberCode is string && data.memberCode.size() >= 4 && data.memberCode.size() <= 32
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80
+        && data.gender in ['male', 'female', 'unspecified']
+        && data.status in ['active', 'inactive', 'transferred', 'archived']
+        && isValidOptionalString(data, 'phone', 40)
+        && isValidOptionalEmail(data, 'email', 160)
+        && isValidOptionalString(data, 'dateOfBirth', 20)
+        && isValidOptionalString(data, 'address', 240)
+        && isValidOptionalString(data, 'occupation', 100)
+        && isValidOptionalString(data, 'familyGroup', 100)
+        && isValidOptionalString(data, 'emergencyContact', 120)
+        && isValidOptionalString(data, 'joinDate', 20)
+        && isValidOptionalString(data, 'notes', 500)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'id', 'receiptNo', 'churchId', 'branchId', 'type', 'category',
+          'amountGHS', 'paymentMethod', 'transactionDate', 'description',
+          'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'receiptNo', 'churchId', 'branchId', 'type', 'category',
+          'amountGHS', 'paymentMethod', 'transactionDate', 'donorOrPayee',
+          'reference', 'memberId', 'pledgeId', 'description', 'status',
+          'approvedBy', 'approvedByName', 'approvalNote',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.churchId == 'gracelove-chapel'
+        && isValidId(data.branchId)
+        && data.receiptNo is string && data.receiptNo.size() >= 4 && data.receiptNo.size() <= 40
+        && data.type in ['income', 'expenditure']
+        && data.category in [
+          'tithe', 'offering', 'thanksgiving', 'donation', 'project_seed',
+          'pledge_payment', 'welfare', 'utilities', 'maintenance', 'outreach',
+          'equipment', 'salaries', 'administration', 'other'
+        ]
+        && isPositiveGHS(data.amountGHS)
+        && data.paymentMethod in ['cash', 'mobile_money', 'bank_transfer', 'cheque']
+        && data.transactionDate is string && data.transactionDate.size() >= 4 && data.transactionDate.size() <= 20
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 260
+        && data.status in ['pending', 'approved', 'rejected', 'voided']
+        && isValidOptionalString(data, 'donorOrPayee', 120)
+        && isValidOptionalString(data, 'reference', 80)
+        && isValidOptionalString(data, 'memberId', 128)
+        && isValidOptionalString(data, 'pledgeId', 128)
+        && isValidOptionalString(data, 'approvedBy', 128)
+        && isValidOptionalString(data, 'approvedByName', 120)
+        && isValidOptionalString(data, 'approvalNote', 240)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Active Phase 1 & 2 Collections
+    // ------------------------------------------------------------------
+
+    match /churches/{churchId} {
+      allow get: if isSignedIn() && isValidId(churchId) && (isHQViewer() || isActiveUser());
+      allow list: if isSignedIn() && isHQViewer() && resource.data.churchId == 'gracelove-chapel';
+      allow create: if isEmailVerified()
+        && isValidId(churchId)
+        && isValidChurch(incoming())
+        && incoming().churchId == churchId
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isHQAdmin();
+      allow update: if isEmailVerified()
+        && isValidId(churchId)
+        && isValidChurch(incoming())
+        && incoming().churchId == existing().churchId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'tagline', 'headquartersLocation', 'contactEmail',
+          'contactPhone', 'website', 'logoUrl', 'updatedAt'
+        ])
+        && isHQAdmin();
+      allow delete: if false;
+    }
+
+    match /branches/{branchId} {
+      allow get: if isSignedIn() && isValidId(branchId) && canReadBranch(branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(branchId)
+        && branchId != 'headquarters'
+        && isValidBranch(incoming())
+        && incoming().branchId == branchId
+        && incoming().churchId == 'gracelove-chapel'
+        && (!('isInitialBranch' in incoming()) || incoming().isInitialBranch == false || branchId in ['duase', 'knust'])
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          exists(/databases/$(database)/documents/churches/$(incoming().churchId))
+          || existsAfter(/databases/$(database)/documents/churches/$(incoming().churchId))
+        )
+        && isHQAdmin();
+      allow update: if isEmailVerified()
+        && isValidId(branchId)
+        && isValidBranch(incoming())
+        && incoming().branchId == existing().branchId
+        && incoming().churchId == existing().churchId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isHQAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'code', 'location', 'address', 'contactNumber',
+            'email', 'pastorName', 'adminName', 'openingDate',
+            'status', 'logoUrl', 'notes', 'updatedAt'
+          ]))
+          ||
+          (isBranchAdminFor(branchId)
+            && existing().status != 'archived'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'location', 'address', 'contactNumber', 'email',
+              'pastorName', 'adminName', 'notes', 'updatedAt'
+            ]))
+        );
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId || isHQAdmin()
+      );
+      allow list: if isSignedIn() && isHQAdmin() && resource.data.churchId == 'gracelove-chapel';
+      allow create: if isEmailVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId
+            && isBootstrappedSuperAdmin()
+            && incoming().email == request.auth.token.email
+            && incoming().role == 'super_admin'
+            && incoming().accountStatus == 'active')
+          ||
+          (request.auth.uid == userId
+            && incoming().email == request.auth.token.email
+            && incoming().role == 'general_member'
+            && incoming().accountStatus == 'pending'
+            && incoming().branchIds.size() == 0
+            && incoming().canView == false
+            && incoming().canCreate == false
+            && incoming().canEdit == false
+            && incoming().canApprove == false
+            && incoming().canExport == false
+            && incoming().canArchive == false)
+        );
+      allow update: if isEmailVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().churchId == existing().churchId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isHQAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'photoURL', 'role', 'accountStatus',
+            'branchIds', 'canView', 'canCreate', 'canEdit',
+            'canApprove', 'canExport', 'canArchive', 'updatedAt'
+          ]))
+          ||
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'photoURL', 'updatedAt'
+          ]))
+        );
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().actorEmail == request.auth.token.email
+        && incoming().createdAt == request.time
+        && (
+          incoming().branchId == 'headquarters'
+          || incoming().branchId == 'all'
+          || branchExists(incoming().branchId)
+        )
+        && (
+          isHQAdmin()
+          || (
+            isBranchAdminFor(incoming().branchId)
+            && incoming().action in [
+              'branch_updated',
+              'member_created', 'member_updated', 'member_archived',
+              'department_created', 'department_updated',
+              'visitor_created', 'visitor_converted',
+              'attendance_recorded',
+              'event_created', 'event_updated',
+              'event_published', 'event_cancelled',
+              'event_invitation_campaign_created', 'event_reminder_sent',
+              'event_rsvp_recorded', 'event_preferences_updated',
+              'transaction_created', 'transaction_approved', 'transaction_rejected',
+              'pledge_created', 'pledge_payment_recorded', 'budget_saved',
+              'announcement_created', 'announcement_updated', 'announcement_archived', 'report_exported'
+            ]
+          )
+          || (
+            isAttendanceWriterFor(incoming().branchId)
+            && incoming().action == 'attendance_recorded'
+          )
+          || (
+            isFinanceWriterFor(incoming().branchId)
+            && incoming().action in ['transaction_created', 'pledge_created', 'pledge_payment_recorded']
+          )
+          || (
+            isFinanceApproverFor(incoming().branchId)
+            && incoming().action in ['transaction_approved', 'transaction_rejected']
+          )
+          || (
+            isActiveUser()
+            && currentUserData().canExport == true
+            && incoming().action == 'report_exported'
+            && isAssignedToBranch(incoming().branchId)
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 3: Church Management Collections
+    // ------------------------------------------------------------------
+
+    match /members/{memberId} {
+      allow get: if isSignedIn() && isValidId(memberId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(memberId)
+        && isValidMember(incoming())
+        && incoming().id == memberId
+        && branchExists(incoming().branchId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isMemberWriterFor(incoming().branchId);
+      allow update: if isEmailVerified()
+        && isValidId(memberId)
+        && isValidMember(incoming())
+        && incoming().id == existing().id
+        && incoming().memberCode == existing().memberCode
+        && incoming().churchId == existing().churchId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isHQAdmin()
+          || (
+            isMemberWriterFor(existing().branchId)
+            && incoming().branchId == existing().branchId
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /memberTransfers/{transferId} {
+      allow get: if isSignedIn() && isValidId(transferId) && (
+        isHQViewer() || isAssignedToBranch(existing().fromBranchId) || isAssignedToBranch(existing().toBranchId)
+      );
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && (
+          resource.data.fromBranchId in currentUserData().branchIds
+          || resource.data.toBranchId in currentUserData().branchIds
+        ))
+      );
+      allow create: if isEmailVerified()
+        && isValidId(transferId)
+        && isHQAdmin()
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().fromBranchId != incoming().toBranchId
+        && branchExists(incoming().fromBranchId)
+        && branchExists(incoming().toBranchId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /departments/{departmentId} {
+      allow get: if isSignedIn() && isValidId(departmentId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(departmentId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == departmentId
+        && branchExists(incoming().branchId)
+        && incoming().status in ['active', 'inactive']
+        && incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 100
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isMemberWriterFor(incoming().branchId);
+      allow update: if isEmailVerified()
+        && isValidId(departmentId)
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['active', 'inactive']
+        && isMemberWriterFor(existing().branchId);
+      allow delete: if false;
+    }
+
+    match /departmentMemberships/{membershipId} {
+      allow get: if isSignedIn() && isValidId(membershipId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(membershipId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == membershipId
+        && branchExists(incoming().branchId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isMemberWriterFor(incoming().branchId);
+      allow update: if false;
+      allow delete: if isEmailVerified() && isValidId(membershipId) && isMemberWriterFor(existing().branchId);
+    }
+
+    match /attendanceSessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(sessionId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == sessionId
+        && branchExists(incoming().branchId)
+        && isNonNegativeInt(incoming().menCount)
+        && isNonNegativeInt(incoming().womenCount)
+        && isNonNegativeInt(incoming().childrenCount)
+        && isNonNegativeInt(incoming().visitorsCount)
+        && isNonNegativeInt(incoming().totalCount)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAttendanceWriterFor(incoming().branchId);
+      allow update: if isEmailVerified()
+        && isValidId(sessionId)
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isNonNegativeInt(incoming().menCount)
+        && isNonNegativeInt(incoming().womenCount)
+        && isNonNegativeInt(incoming().childrenCount)
+        && isNonNegativeInt(incoming().visitorsCount)
+        && isNonNegativeInt(incoming().totalCount)
+        && isAttendanceWriterFor(existing().branchId);
+      allow delete: if false;
+    }
+
+    match /attendanceRecords/{recordId} {
+      allow get: if isSignedIn() && isValidId(recordId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(recordId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == recordId
+        && incoming().status in ['present', 'absent', 'excused']
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAttendanceWriterFor(incoming().branchId);
+      allow update: if false;
+      allow delete: if isEmailVerified() && isValidId(recordId) && isAttendanceWriterFor(existing().branchId);
+    }
+
+    match /visitors/{visitorId} {
+      allow get: if isSignedIn() && isValidId(visitorId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(visitorId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == visitorId
+        && branchExists(incoming().branchId)
+        && incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 120
+        && incoming().status in ['new', 'contacted', 'returning', 'converted', 'closed']
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAttendanceWriterFor(incoming().branchId);
+      allow update: if isEmailVerified()
+        && isValidId(visitorId)
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['new', 'contacted', 'returning', 'converted', 'closed']
+        && (isMemberWriterFor(existing().branchId) || isAttendanceWriterFor(existing().branchId));
+      allow delete: if false;
+    }
+
+    match /followUps/{followUpId} {
+      allow get: if isSignedIn() && isValidId(followUpId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(followUpId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == followUpId
+        && incoming().channel in ['call', 'visit', 'sms', 'whatsapp', 'email']
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isMemberWriterFor(incoming().branchId) || isAttendanceWriterFor(incoming().branchId));
+      allow update, delete: if false;
+    }
+
+    match /events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && (
+        existing().branchId == 'all' || canReadBranch(existing().branchId)
+      );
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || resource.data.branchId == 'all'
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(eventId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == eventId
+        && incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 120
+        && incoming().status in ['upcoming', 'ongoing', 'completed', 'cancelled']
+        && (!('publicationStatus' in incoming()) || incoming().publicationStatus in ['draft', 'scheduled', 'published', 'cancelled', 'completed'])
+        && (!('audienceType' in incoming()) || incoming().audienceType in ['all_church', 'branch', 'selected_branches', 'department', 'selected_members'])
+        && (!('visibility' in incoming()) || incoming().visibility in ['church_members', 'branch_only', 'public', 'leadership_only'])
+        && isSafeOptionalUrl(incoming(), 'posterUrl', 500)
+        && isValidOptionalEmail(incoming(), 'contactEmail', 160)
+        && isValidOptionalString(incoming(), 'contactPhone', 40)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().branchId == 'all' && isHQAdmin())
+          || (branchExists(incoming().branchId) && isMemberWriterFor(incoming().branchId))
+        );
+      allow update: if isEmailVerified()
+        && isValidId(eventId)
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['upcoming', 'ongoing', 'completed', 'cancelled']
+        && (!('publicationStatus' in incoming()) || incoming().publicationStatus in ['draft', 'scheduled', 'published', 'cancelled', 'completed'])
+        && (!('audienceType' in incoming()) || incoming().audienceType in ['all_church', 'branch', 'selected_branches', 'department', 'selected_members'])
+        && (!('visibility' in incoming()) || incoming().visibility in ['church_members', 'branch_only', 'public', 'leadership_only'])
+        && isSafeOptionalUrl(incoming(), 'posterUrl', 500)
+        && isValidOptionalEmail(incoming(), 'contactEmail', 160)
+        && isValidOptionalString(incoming(), 'contactPhone', 40)
+        && (
+          isHQAdmin()
+          || (existing().branchId != 'all'
+            && incoming().branchId == existing().branchId
+            && isMemberWriterFor(existing().branchId))
+        );
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 4: Financial Management Collections (GH₵ — Immutable Approved)
+    // ------------------------------------------------------------------
+
+    match /transactions/{transactionId} {
+      allow get: if isSignedIn() && isValidId(transactionId) && isFinanceViewerFor(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser()
+          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().canView == true
+          && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(transactionId)
+        && isValidTransaction(incoming())
+        && incoming().id == transactionId
+        && branchExists(incoming().branchId)
+        && incoming().status == 'pending'
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isFinanceWriterFor(incoming().branchId);
+      allow update: if isEmailVerified()
+        && isValidId(transactionId)
+        && isValidTransaction(incoming())
+        && incoming().id == existing().id
+        && incoming().receiptNo == existing().receiptNo
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().type == existing().type
+        && incoming().category == existing().category
+        && incoming().amountGHS == existing().amountGHS
+        && incoming().paymentMethod == existing().paymentMethod
+        && incoming().transactionDate == existing().transactionDate
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Approve / Reject pending transaction (segregation of duties for non-HQ roles)
+          (existing().status == 'pending'
+            && incoming().status in ['approved', 'rejected']
+            && isFinanceApproverFor(existing().branchId)
+            && (isHQAdmin() || existing().createdBy != request.auth.uid)
+            && incoming().approvedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'approvedBy', 'approvedByName', 'approvalNote', 'updatedAt'
+            ]))
+          ||
+          // HQ Admin may void an approved entry with reason (never hard delete or alter amount)
+          (existing().status == 'approved'
+            && incoming().status == 'voided'
+            && isHQAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'approvalNote', 'updatedAt'
+            ]))
+        );
+      allow delete: if false;
+    }
+
+    match /pledges/{pledgeId} {
+      allow get: if isSignedIn() && isValidId(pledgeId) && isFinanceViewerFor(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser()
+          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().canView == true
+          && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(pledgeId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == pledgeId
+        && branchExists(incoming().branchId)
+        && isPositiveGHS(incoming().pledgedAmountGHS)
+        && incoming().paidAmountGHS == 0
+        && incoming().status == 'active'
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isFinanceWriterFor(incoming().branchId);
+      allow update: if isEmailVerified()
+        && isValidId(pledgeId)
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().pledgedAmountGHS == existing().pledgedAmountGHS
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().paidAmountGHS >= existing().paidAmountGHS
+        && incoming().status in ['active', 'partially_paid', 'fulfilled', 'cancelled']
+        && isFinanceWriterFor(existing().branchId);
+      allow delete: if false;
+    }
+
+    match /budgets/{budgetId} {
+      allow get: if isSignedIn() && isValidId(budgetId) && isFinanceViewerFor(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser()
+          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().canView == true
+          && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(budgetId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == budgetId
+        && branchExists(incoming().branchId)
+        && isPositiveGHS(incoming().allocatedAmountGHS)
+        && incoming().fiscalYear is int && incoming().fiscalYear >= 2020 && incoming().fiscalYear <= 2100
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isFinanceWriterFor(incoming().branchId);
+      allow update: if isEmailVerified()
+        && isValidId(budgetId)
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().fiscalYear == existing().fiscalYear
+        && incoming().category == existing().category
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isPositiveGHS(incoming().allocatedAmountGHS)
+        && isFinanceWriterFor(existing().branchId);
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 5: Announcements & Notifications (Strictly Validated & Hardened)
+    // ------------------------------------------------------------------
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll([
+          'id', 'churchId', 'branchId', 'title', 'body', 'category',
+          'priority', 'status', 'publishDate', 'pinned',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'churchId', 'branchId', 'departmentName', 'title', 'body',
+          'category', 'priority', 'status', 'publishDate', 'expiresAt',
+          'attachmentUrl', 'pinned', 'createdBy', 'createdByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.churchId == 'gracelove-chapel'
+        && data.branchId is string && data.branchId.size() >= 2 && data.branchId.size() <= 64 && data.branchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidOptionalString(data, 'departmentName', 100)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 10 && data.body.size() <= 2000
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
+        && data.priority in ['normal', 'important', 'urgent']
+        && data.status in ['draft', 'published', 'archived']
+        && data.publishDate is string && data.publishDate.size() >= 8 && data.publishDate.size() <= 20
+        && isValidOptionalString(data, 'expiresAt', 20)
+        && isSafeOptionalUrl(data, 'attachmentUrl', 500)
+        && data.pinned is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'id', 'churchId', 'branchId', 'title', 'message',
+          'category', 'targetModule', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'churchId', 'branchId', 'title', 'message',
+          'category', 'targetModule', 'targetId', 'createdBy', 'createdAt'
+        ])
+        && data.churchId == 'gracelove-chapel'
+        && data.branchId is string && data.branchId.size() >= 2 && data.branchId.size() <= 64 && data.branchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 240
+        && data.category in ['announcement', 'finance', 'branch', 'event', 'system']
+        && data.targetModule is string && data.targetModule.size() >= 2 && data.targetModule.size() <= 40
+        && isValidOptionalString(data, 'targetId', 128)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn()
+        && isValidId(announcementId)
+        && (existing().branchId == 'all' ? isActiveUser() : canReadBranch(existing().branchId));
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && (
+          resource.data.branchId == 'all'
+          || resource.data.branchId in currentUserData().branchIds
+        ))
+      );
+      allow create: if isEmailVerified()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().id == announcementId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().branchId == 'all' && isHQAdmin())
+          || (
+            incoming().branchId != 'all'
+            && branchExists(incoming().branchId)
+            && isMemberWriterFor(incoming().branchId)
+          )
+        );
+      allow update: if isEmailVerified()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().branchId == 'all' && isHQAdmin())
+          || (existing().branchId != 'all' && isMemberWriterFor(existing().branchId))
+        );
+      allow delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn()
+        && isValidId(notificationId)
+        && (existing().branchId == 'all' ? isActiveUser() : canReadBranch(existing().branchId));
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && (
+          resource.data.branchId == 'all'
+          || resource.data.branchId in currentUserData().branchIds
+        ))
+      );
+      allow create: if isEmailVerified()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          (incoming().branchId == 'all' && isHQAdmin())
+          || (
+            incoming().branchId != 'all'
+            && branchExists(incoming().branchId)
+            && isMemberWriterFor(incoming().branchId)
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 7: Automated Event Invitations, RSVPs, Campaigns & Preferences
+    // ------------------------------------------------------------------
+
+    match /eventNotificationCampaigns/{campaignId} {
+      allow get: if isSignedIn() && isValidId(campaignId) && (
+        existing().branchId == 'all' ? isHQViewer() : canReadBranch(existing().branchId)
+      );
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && (
+          resource.data.branchId == 'all'
+          || resource.data.branchId in currentUserData().branchIds
+        ))
+      );
+      allow create: if isEmailVerified()
+        && isValidId(campaignId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().campaignId == campaignId
+        && incoming().eventId is string && isValidId(incoming().eventId)
+        && incoming().campaignType in ['invitation', 'reminder_48h', 'reminder_24h', 'update', 'cancellation', 'test']
+        && incoming().status in ['queued', 'awaiting_provider', 'processing', 'accepted', 'partial_queued', 'completed', 'partial_failure', 'failed']
+        && incoming().idempotencyKey is string && incoming().idempotencyKey.size() >= 4 && incoming().idempotencyKey.size() <= 200
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          (incoming().branchId == 'all' && isHQAdmin())
+          || (incoming().branchId != 'all' && branchExists(incoming().branchId) && isMemberWriterFor(incoming().branchId))
+        );
+      allow update: if isEmailVerified()
+        && isValidId(campaignId)
+        && incoming().campaignId == existing().campaignId
+        && incoming().eventId == existing().eventId
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['queued', 'awaiting_provider', 'processing', 'accepted', 'partial_queued', 'completed', 'partial_failure', 'failed']
+        && (isHQAdmin() || isMemberWriterFor(existing().branchId));
+      allow delete: if false;
+    }
+
+    match /eventInvitations/{invitationId} {
+      allow get: if isSignedIn() && isValidId(invitationId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(invitationId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().invitationId == invitationId
+        && incoming().eventId is string && isValidId(incoming().eventId)
+        && incoming().campaignId is string && isValidId(incoming().campaignId)
+        && incoming().memberId is string && incoming().memberId.size() >= 1 && incoming().memberId.size() <= 128
+        && incoming().recipientEmail is string && incoming().recipientEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && incoming().deliveryStatus in ['queued', 'awaiting_provider', 'accepted', 'delivered', 'bounced', 'failed', 'skipped']
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isHQAdmin() || isMemberWriterFor(incoming().branchId));
+      allow update: if isEmailVerified()
+        && isValidId(invitationId)
+        && incoming().invitationId == existing().invitationId
+        && incoming().eventId == existing().eventId
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().memberId == existing().memberId
+        && incoming().recipientEmail == existing().recipientEmail
+        && incoming().deliveryStatus in ['queued', 'awaiting_provider', 'accepted', 'delivered', 'bounced', 'failed', 'skipped']
+        && (isHQAdmin() || isMemberWriterFor(existing().branchId));
+      allow delete: if false;
+    }
+
+    match /eventRSVPs/{rsvpId} {
+      allow get: if isSignedIn() && isValidId(rsvpId) && (
+        canReadBranch(existing().branchId)
+        || (isEmailVerified() && existing().memberId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+        || (isEmailVerified() && resource.data.memberId == request.auth.uid)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(rsvpId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().id == rsvpId
+        && incoming().eventId is string && isValidId(incoming().eventId)
+        && incoming().memberId is string && incoming().memberId.size() >= 1 && incoming().memberId.size() <= 128
+        && incoming().response in ['attending', 'not_attending', 'maybe']
+        && incoming().source in ['admin', 'member_link', 'authenticated_user']
+        && incoming().updatedAt == request.time
+        && (
+          isHQAdmin()
+          || isMemberWriterFor(incoming().branchId)
+          || incoming().memberId == request.auth.uid
+        );
+      allow update: if isEmailVerified()
+        && isValidId(rsvpId)
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().eventId == existing().eventId
+        && incoming().memberId == existing().memberId
+        && incoming().branchId == existing().branchId
+        && incoming().response in ['attending', 'not_attending', 'maybe']
+        && incoming().updatedAt == request.time
+        && (
+          isHQAdmin()
+          || isMemberWriterFor(existing().branchId)
+          || existing().memberId == request.auth.uid
+        );
+      allow delete: if false;
+    }
+
+    match /memberNotificationPreferences/{memberId} {
+      allow get: if isSignedIn() && isValidId(memberId) && (
+        canReadBranch(existing().branchId)
+        || (isEmailVerified() && (existing().memberId == request.auth.uid || existing().email == request.auth.token.email))
+      );
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(memberId)
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().memberId == memberId
+        && incoming().email is string && incoming().email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && incoming().eventNotifications is bool
+        && incoming().branchNotifications is bool
+        && incoming().departmentNotifications is bool
+        && incoming().reminderPreferences is bool
+        && incoming().unsubscribed is bool
+        && incoming().updatedAt == request.time
+        && (
+          isHQAdmin()
+          || isMemberWriterFor(incoming().branchId)
+          || incoming().email == request.auth.token.email
+        );
+      allow update: if isEmailVerified()
+        && isValidId(memberId)
+        && incoming().memberId == existing().memberId
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().eventNotifications is bool
+        && incoming().branchNotifications is bool
+        && incoming().departmentNotifications is bool
+        && incoming().reminderPreferences is bool
+        && incoming().unsubscribed is bool
+        && incoming().updatedAt == request.time
+        && (
+          isHQAdmin()
+          || isMemberWriterFor(existing().branchId)
+          || existing().email == request.auth.token.email
+        );
+      allow delete: if false;
+    }
+
+    match /emailUsageDaily/{dateKey} {
+      allow get, list: if isSignedIn() && isActiveUser() && (
+        isHQViewer() || currentUserData().role in ['branch_admin', 'branch_pastor']
+      );
+      allow create: if isEmailVerified()
+        && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && incoming().dateKey == dateKey
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().provider == 'brevo'
+        && incoming().dailyLimit is int && incoming().dailyLimit >= 1 && incoming().dailyLimit <= 300
+        && isNonNegativeInt(incoming().sentCount)
+        && isNonNegativeInt(incoming().failedCount)
+        && isNonNegativeInt(incoming().queuedCount)
+        && incoming().updatedAt == request.time
+        && (isHQAdmin() || (isActiveUser() && currentUserData().role in ['branch_admin', 'branch_pastor'] && currentUserData().canCreate == true));
+      allow update: if isEmailVerified()
+        && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && incoming().dateKey == existing().dateKey
+        && incoming().churchId == existing().churchId
+        && incoming().provider == 'brevo'
+        && incoming().dailyLimit is int && incoming().dailyLimit >= 1 && incoming().dailyLimit <= 300
+        && isNonNegativeInt(incoming().sentCount)
+        && isNonNegativeInt(incoming().failedCount)
+        && isNonNegativeInt(incoming().queuedCount)
+        && incoming().updatedAt == request.time
+        && (isHQAdmin() || (isActiveUser() && currentUserData().role in ['branch_admin', 'branch_pastor'] && currentUserData().canEdit == true));
+      allow delete: if false;
+    }
+
+    match /emailQueue/{queueId} {
+      allow get: if isSignedIn() && isValidId(queueId) && canReadBranch(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(queueId)
+        && incoming().id == queueId
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().campaignId is string && isValidId(incoming().campaignId)
+        && incoming().eventId is string && isValidId(incoming().eventId)
+        && incoming().recipientEmail is string && incoming().recipientEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && incoming().priority in ['critical', 'high', 'normal', 'low']
+        && incoming().priorityRank is int && incoming().priorityRank >= 1 && incoming().priorityRank <= 4
+        && incoming().status in ['queued', 'deferred_quota', 'awaiting_provider', 'processing', 'sent', 'failed']
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isHQAdmin() || isMemberWriterFor(incoming().branchId));
+      allow update: if isEmailVerified()
+        && isValidId(queueId)
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().recipientEmail == existing().recipientEmail
+        && incoming().status in ['queued', 'deferred_quota', 'awaiting_provider', 'processing', 'sent', 'failed']
+        && incoming().updatedAt == request.time
+        && (isHQAdmin() || isMemberWriterFor(existing().branchId));
+      allow delete: if false;
+    }
+  }
+}

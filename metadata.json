@@ -1,0 +1,6 @@
+{
+  "name": "GraceLove Chapel — Church Management System",
+  "description": "Multi-branch Church Management System website for GraceLove Chapel — Reaping Souls for Christ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,230 @@
+@import "tailwindcss";
+
+:root {
+  /* Non-negotiable official GraceLove Chapel brand palette */
+  --glc-green: #06602B;
+  --glc-green-hover: #054E23;
+  --glc-green-soft: #ECF4EF;
+  --glc-green-tint: rgba(6, 96, 43, 0.06);
+  --glc-gold: #FEBF29;
+  --glc-gold-hover: #E5AA1E;
+  --glc-gold-soft: #FFF8E3;
+  --glc-gold-tint: rgba(254, 191, 41, 0.16);
+  --glc-gold-ink: #8A6100;
+
+  /* Supporting neutral system */
+  --glc-white: #FFFFFF;
+  --glc-bg: #F5F7F5;
+  --glc-surface-subtle: #F9FAF9;
+  --glc-text: #172B18;
+  --glc-text-secondary: #64748B;
+  --glc-border: #E2E8E2;
+  --glc-border-strong: #CDD7CD;
+
+  --glc-danger: #B91C1C;
+  --glc-danger-soft: #FEF2F2;
+  --glc-danger-border: #FECACA;
+
+  /* Restraint radii & subtle layered shadows */
+  --glc-radius-sm: 6px;
+  --glc-radius-md: 10px;
+  --glc-radius-lg: 14px;
+  --glc-radius-xl: 18px;
+  --glc-shadow-xs: 0 1px 2px rgba(23, 43, 24, 0.03);
+  --glc-shadow-card: 0 1px 2px rgba(23, 43, 24, 0.04), 0 4px 12px -4px rgba(23, 43, 24, 0.04);
+  --glc-shadow-hover: 0 4px 16px -4px rgba(23, 43, 24, 0.08), 0 1px 3px rgba(23, 43, 24, 0.04);
+  --glc-shadow-popover: 0 12px 32px -6px rgba(23, 43, 24, 0.14), 0 2px 6px rgba(23, 43, 24, 0.05);
+  --glc-shadow-modal: 0 24px 60px -12px rgba(23, 43, 24, 0.22);
+
+  /* Easing tokens */
+  --glc-ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --background: var(--glc-bg);
+  --foreground: var(--glc-text);
+  --card: var(--glc-white);
+  --card-foreground: var(--glc-text);
+  --primary: var(--glc-green);
+  --primary-foreground: var(--glc-white);
+  --accent: var(--glc-gold);
+  --accent-foreground: var(--glc-text);
+  --muted: #EEF2EE;
+  --muted-foreground: var(--glc-text-secondary);
+  --border: var(--glc-border);
+}
+
+@theme inline {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --color-glc-green: var(--glc-green);
+  --color-glc-green-hover: var(--glc-green-hover);
+  --color-glc-green-soft: var(--glc-green-soft);
+  --color-glc-gold: var(--glc-gold);
+  --color-glc-gold-hover: var(--glc-gold-hover);
+  --color-glc-gold-soft: var(--glc-gold-soft);
+  --color-glc-bg: var(--glc-bg);
+  --color-glc-text: var(--glc-text);
+  --color-glc-muted: var(--glc-text-secondary);
+  --color-glc-border: var(--glc-border);
+}
+
+html,
+body {
+  font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+  background-color: var(--glc-bg);
+  color: var(--glc-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Official GraceLove Chapel logo framing: crops excess transparent margin without altering proportions or colors */
+.glc-logo-frame {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.glc-logo-frame img {
+  width: 100%;
+  height: auto;
+  max-width: none;
+  object-fit: contain;
+  transform: translateY(-5%);
+}
+
+/* Refined enterprise card utility */
+.glc-card {
+  background-color: var(--glc-white);
+  border: 1px solid var(--glc-border);
+  border-radius: var(--glc-radius-lg);
+  box-shadow: var(--glc-shadow-card);
+}
+
+.glc-card-interactive {
+  background-color: var(--glc-white);
+  border: 1px solid var(--glc-border);
+  border-radius: var(--glc-radius-lg);
+  box-shadow: var(--glc-shadow-card);
+  transition: box-shadow 180ms var(--glc-ease), border-color 180ms var(--glc-ease), transform 180ms var(--glc-ease);
+}
+
+.glc-card-interactive:hover {
+  border-color: var(--glc-border-strong);
+  box-shadow: var(--glc-shadow-hover);
+  transform: translateY(-1px);
+}
+
+/* Subtle custom scrollbars for sidebar and tables */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D4DDD4;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #B4C2B4;
+}
+
+/* Subtle architectural dot grid */
+.glc-dot-pattern {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Tactile shimmer skeleton surface */
+@keyframes glc-shimmer-slide {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.glc-shimmer {
+  background: linear-gradient(
+    90deg,
+    #f0f3f0 25%,
+    #e5ebe5 50%,
+    #f0f3f0 75%
+  );
+  background-size: 200% 100%;
+  animation: glc-shimmer-slide 1.5s ease-in-out infinite;
+}
+
+/* Smooth focus transitions across form controls */
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  transition: border-color 160ms var(--glc-ease), box-shadow 160ms var(--glc-ease), background-color 160ms var(--glc-ease);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  transition: transform 140ms var(--glc-ease), accent-color 140ms var(--glc-ease);
+}
+
+input[type="checkbox"]:active,
+input[type="radio"]:active {
+  transform: scale(0.92);
+}
+
+/* Honour both OS prefers-reduced-motion and explicit in-app reduced-motion setting */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html[data-glc-reduced-motion="true"] *,
+html[data-glc-reduced-motion="true"] *::before,
+html[data-glc-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #172B18 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-surface {
+    box-shadow: none !important;
+    border-color: #E2E8E2 !important;
+    break-inside: avoid;
+  }
+}

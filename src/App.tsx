@@ -1,0 +1,919 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MotionConfig } from 'framer-motion';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { toast } from 'sonner';
+import { ALL_BRANCHES_ID } from './lib/constants';
+import { auth, googleProvider, testConnection } from './lib/firebase';
+import { triggerHaptic } from './lib/haptics';
+import {
+  InteractionPreferencesProvider,
+  useInteractionPreferences,
+} from './contexts/InteractionPreferencesContext';
+import { computeAttendanceSummary, computeFinanceSummary } from './lib/phase34Utils';
+import {
+  canManageUsers,
+  canViewAllBranches,
+  canViewFinance,
+  getAccessibleBranches,
+  getSelectableHeaderBranches,
+  isActiveAccount,
+  isHQAdmin,
+} from './lib/rbac';
+import {
+  createBranch,
+  ensureUserProfile,
+  fetchAuditLogs,
+  fetchChurchProfile,
+  fetchUsers,
+  initializeOrganization,
+  setBranchStatus,
+  subscribeBranches,
+  updateBranch,
+  updateChurchProfile,
+  updateUserAccess,
+} from './services/chmsService';
+import {
+  fetchAttendanceSessions,
+  fetchDepartmentMemberships,
+  fetchDepartments,
+  fetchEvents,
+  fetchFollowUps,
+  fetchMembers,
+  fetchVisitors,
+} from './services/phase3Service';
+import { useNetworkStatus } from './hooks/useNetworkStatus';
+import {
+  fetchBudgets,
+  fetchPledges,
+  fetchTransactions,
+} from './services/phase4Service';
+import {
+  fetchAnnouncements,
+  fetchNotifications,
+} from './services/phase5Service';
+import type {
+  AccountStatus,
+  Announcement,
+  AppNotification,
+  AttendanceSession,
+  AuditLog,
+  Branch,
+  BranchFormValues,
+  BranchStatus,
+  Budget,
+  Church,
+  ChurchEvent,
+  ChurchFormValues,
+  Department,
+  DepartmentMembership,
+  FinanceTransaction,
+  FollowUp,
+  Member,
+  ModuleId,
+  PermissionKey,
+  Pledge,
+  UserProfile,
+  UserRole,
+  Visitor,
+} from './types/chms';
+import { AnnouncementsView } from './components/announcements/AnnouncementsView';
+import { AttendanceView } from './components/attendance/AttendanceView';
+import { AuditLogView } from './components/audit/AuditLogView';
+import { LoginScreen } from './components/auth/LoginScreen';
+import { PendingAccessScreen } from './components/auth/PendingAccessScreen';
+import { BranchesView } from './components/branches/BranchesView';
+import { DashboardView } from './components/dashboard/DashboardView';
+import { DepartmentsView } from './components/departments/DepartmentsView';
+import { EventPublicPortal } from './components/events/EventPublicPortal';
+import { EventsView } from './components/events/EventsView';
+import { FinanceWorkspaceView } from './components/finance/FinanceWorkspaceView';
+import { AppShell } from './components/layout/AppShell';
+import { MembersView } from './components/members/MembersView';
+import { ReportsView } from './components/reports/ReportsView';
+import { SettingsView } from './components/settings/SettingsView';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { GlobalSearchModal } from './components/ui/GlobalSearchModal';
+import { LoadingScreen } from './components/ui/LoadingScreen';
+import { PageTransition } from './components/ui/MotionPrimitives';
+import { UsersAccessView } from './components/users/UsersAccessView';
+import { VisitorsView } from './components/visitors/VisitorsView';
+
+function GraceLovePortal() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [church, setChurch] = useState<Church | null>(null);
+  const [allBranches, setAllBranches] = useState<Branch[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(ALL_BRANCHES_ID);
+  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+
+  // Phase 3 state
+  const [members, setMembers] = useState<Member[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [departmentMemberships, setDepartmentMemberships] = useState<DepartmentMembership[]>([]);
+  const [attendanceSessions, setAttendanceSessions] = useState<AttendanceSession[]>([]);
+  const [visitors, setVisitors] = useState<Visitor[]>([]);
+  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
+  const [events, setEvents] = useState<ChurchEvent[]>([]);
+  const [loadingPhase3, setLoadingPhase3] = useState(false);
+
+  // Phase 4 state
+  const [transactions, setTransactions] = useState<FinanceTransaction[]>([]);
+  const [pledges, setPledges] = useState<Pledge[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [loadingPhase4, setLoadingPhase4] = useState(false);
+
+  // Phase 5 state
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(new Set());
+  const [loadingPhase5, setLoadingPhase5] = useState(false);
+
+  // Phase 6 network resilience
+  const isOnline = useNetworkStatus();
+
+  const [initializing, setInitializing] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [quickCreateTrigger, setQuickCreateTrigger] = useState(0);
+
+  // Startup Firestore connectivity check
+  useEffect(() => {
+    void testConnection();
+  }, []);
+
+  // Global keyboard shortcut (Cmd/Ctrl+K) for Command Search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Auth readiness gate
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setAuthUser(user);
+      setAuthError(null);
+      if (!user) {
+        setProfile(null);
+        setChurch(null);
+        setAllBranches([]);
+        setUsers([]);
+        setAuditLogs([]);
+        setMembers([]);
+        setDepartments([]);
+        setDepartmentMemberships([]);
+        setAttendanceSessions([]);
+        setVisitors([]);
+        setFollowUps([]);
+        setEvents([]);
+        setTransactions([]);
+        setPledges([]);
+        setBudgets([]);
+        setAnnouncements([]);
+        setNotifications([]);
+        setReadNotificationIds(new Set());
+        setAuthReady(true);
+        return;
+      }
+
+      setProfileLoading(true);
+      try {
+        const userProfile = await ensureUserProfile(user);
+        setProfile(userProfile);
+      } catch (err) {
+        console.error('Failed to load user profile:', err);
+        setAuthError(
+          'Unable to verify your user profile. Please confirm your email is verified and try again.'
+        );
+        setProfile(null);
+      } finally {
+        setProfileLoading(false);
+        setAuthReady(true);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Load church organization profile once active user is ready
+  const loadChurch = useCallback(async () => {
+    if (!profile || !isActiveAccount(profile)) return;
+    try {
+      const data = await fetchChurchProfile();
+      setChurch(data);
+    } catch {
+      // Initial uninitialized state may legitimately return null or permission-denied before init
+      setChurch(null);
+    }
+  }, [profile]);
+
+  useEffect(() => {
+    if (!authReady || !profile || !isActiveAccount(profile)) return;
+    void loadChurch();
+  }, [authReady, profile, loadChurch]);
+
+  // Live subscription to authorized branches from Firestore
+  useEffect(() => {
+    if (!authReady || !profile || !isActiveAccount(profile)) return;
+    const unsubscribe = subscribeBranches(
+      profile,
+      (branches) => {
+        setAllBranches(branches);
+      },
+      (err) => {
+        toast.error('Failed to load branches from database.');
+        console.error(err);
+      }
+    );
+    return unsubscribe;
+  }, [authReady, profile]);
+
+  const accessibleBranches = useMemo(
+    () => getAccessibleBranches(profile, allBranches),
+    [profile, allBranches]
+  );
+
+  const selectableHeaderBranches = useMemo(
+    () => getSelectableHeaderBranches(profile, allBranches),
+    [profile, allBranches]
+  );
+
+  // Keep selectedBranchId valid as branches or permissions change
+  useEffect(() => {
+    if (!profile) return;
+    const hqView = canViewAllBranches(profile);
+    if (selectedBranchId === ALL_BRANCHES_ID) {
+      if (!hqView && selectableHeaderBranches.length > 0) {
+        setSelectedBranchId(selectableHeaderBranches[0].branchId);
+      }
+      return;
+    }
+    const stillValid = selectableHeaderBranches.some(
+      (b) => b.branchId === selectedBranchId
+    );
+    if (!stillValid) {
+      if (hqView) setSelectedBranchId(ALL_BRANCHES_ID);
+      else if (selectableHeaderBranches.length > 0) {
+        setSelectedBranchId(selectableHeaderBranches[0].branchId);
+      } else {
+        setSelectedBranchId(ALL_BRANCHES_ID);
+      }
+    }
+  }, [profile, selectableHeaderBranches, selectedBranchId]);
+
+  const loadAuditLogs = useCallback(async () => {
+    if (!profile || !isActiveAccount(profile)) return;
+    setLoadingAudit(true);
+    try {
+      const logs = await fetchAuditLogs(profile, selectedBranchId);
+      setAuditLogs(logs);
+    } catch (err) {
+      console.error('Failed to load audit logs:', err);
+      toast.error('Unable to load audit log records.');
+    } finally {
+      setLoadingAudit(false);
+    }
+  }, [profile, selectedBranchId]);
+
+  const loadUsers = useCallback(async () => {
+    if (!profile || !canManageUsers(profile)) return;
+    setLoadingUsers(true);
+    try {
+      const list = await fetchUsers();
+      setUsers(list);
+    } catch (err) {
+      console.error('Failed to load users:', err);
+      toast.error('Unable to load user accounts.');
+    } finally {
+      setLoadingUsers(false);
+    }
+  }, [profile]);
+
+  const loadPhase3Data = useCallback(async () => {
+    if (!profile || !isActiveAccount(profile)) return;
+    setLoadingPhase3(true);
+    try {
+      const [m, d, dm, att, v, f, ev] = await Promise.all([
+        fetchMembers(profile),
+        fetchDepartments(profile),
+        fetchDepartmentMemberships(profile),
+        fetchAttendanceSessions(profile),
+        fetchVisitors(profile),
+        fetchFollowUps(profile),
+        fetchEvents(profile),
+      ]);
+      setMembers(m);
+      setDepartments(d);
+      setDepartmentMemberships(dm);
+      setAttendanceSessions(att);
+      setVisitors(v);
+      setFollowUps(f);
+      setEvents(ev);
+    } catch (err) {
+      console.error('Failed to load church management records:', err);
+      toast.error('Unable to load some church management records.');
+    } finally {
+      setLoadingPhase3(false);
+    }
+  }, [profile]);
+
+  const loadPhase4Data = useCallback(async () => {
+    if (!profile || !isActiveAccount(profile) || !canViewFinance(profile)) {
+      setTransactions([]);
+      setPledges([]);
+      setBudgets([]);
+      return;
+    }
+    setLoadingPhase4(true);
+    try {
+      const [txns, plgs, bdgs] = await Promise.all([
+        fetchTransactions(profile),
+        fetchPledges(profile),
+        fetchBudgets(profile),
+      ]);
+      setTransactions(txns);
+      setPledges(plgs);
+      setBudgets(bdgs);
+    } catch (err) {
+      console.error('Failed to load finance records:', err);
+      toast.error('Unable to load financial records.');
+    } finally {
+      setLoadingPhase4(false);
+    }
+  }, [profile]);
+
+  const loadPhase5Data = useCallback(async () => {
+    if (!profile || !isActiveAccount(profile)) return;
+    setLoadingPhase5(true);
+    try {
+      const [anns, ntfs] = await Promise.all([
+        fetchAnnouncements(profile),
+        fetchNotifications(profile),
+      ]);
+      setAnnouncements(anns);
+      setNotifications(ntfs);
+    } catch (err) {
+      console.error('Failed to load announcements/notifications:', err);
+    } finally {
+      setLoadingPhase5(false);
+    }
+  }, [profile]);
+
+  const refreshPhase3AndAudit = useCallback(async () => {
+    await Promise.all([loadPhase3Data(), loadAuditLogs()]);
+  }, [loadPhase3Data, loadAuditLogs]);
+
+  const refreshPhase4AndAudit = useCallback(async () => {
+    await Promise.all([loadPhase4Data(), loadAuditLogs()]);
+  }, [loadPhase4Data, loadAuditLogs]);
+
+  const refreshPhase5AndAudit = useCallback(async () => {
+    await Promise.all([loadPhase5Data(), loadAuditLogs()]);
+  }, [loadPhase5Data, loadAuditLogs]);
+
+  // Restore per-user read notifications from localStorage
+  useEffect(() => {
+    if (!profile) return;
+    try {
+      const raw = localStorage.getItem(`glc_read_notifications_${profile.uid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setReadNotificationIds(new Set(parsed.filter((x) => typeof x === 'string')));
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [profile]);
+
+  const handleMarkNotificationsRead = useCallback(() => {
+    if (!profile) return;
+    const next = new Set(notifications.map((n) => n.id));
+    setReadNotificationIds(next);
+    try {
+      localStorage.setItem(
+        `glc_read_notifications_${profile.uid}`,
+        JSON.stringify(Array.from(next))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [profile, notifications]);
+
+  useEffect(() => {
+    if (!authReady || !profile || !isActiveAccount(profile)) return;
+    void loadAuditLogs();
+  }, [authReady, profile, selectedBranchId, loadAuditLogs]);
+
+  useEffect(() => {
+    if (!authReady || !profile || !isActiveAccount(profile)) return;
+    void loadPhase3Data();
+  }, [authReady, profile, loadPhase3Data]);
+
+  useEffect(() => {
+    if (!authReady || !profile || !isActiveAccount(profile)) return;
+    void loadPhase4Data();
+  }, [authReady, profile, loadPhase4Data]);
+
+  useEffect(() => {
+    if (!authReady || !profile || !isActiveAccount(profile)) return;
+    void loadPhase5Data();
+  }, [authReady, profile, loadPhase5Data]);
+
+  useEffect(() => {
+    if (!authReady || !profile || !canManageUsers(profile)) return;
+    void loadUsers();
+  }, [authReady, profile, loadUsers]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user') return;
+      console.error('Google Sign-In failed:', err);
+      setAuthError('Sign-in could not be completed. Please allow popups and try again.');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setActiveModule('dashboard');
+    setSelectedBranchId(ALL_BRANCHES_ID);
+    toast.success('Signed out securely.');
+  };
+
+  const handleInitializeOrg = async () => {
+    if (!profile) return;
+    setInitializing(true);
+    try {
+      const { createdCount } = await initializeOrganization(profile);
+      await Promise.all([loadChurch(), loadAuditLogs()]);
+      if (createdCount === 0) {
+        triggerHaptic('light');
+        toast.info('GraceLove Chapel, Duase Branch, and KNUST Branch are already initialized.');
+      } else {
+        triggerHaptic('success');
+        toast.success('GraceLove Chapel initialized with Duase Branch and KNUST Branch.');
+      }
+    } catch (err) {
+      triggerHaptic('error');
+      console.error(err);
+      toast.error('Could not initialize organization. Ensure you are signed in as Super Administrator.');
+    } finally {
+      setInitializing(false);
+    }
+  };
+
+  const handleCreateBranch = async (values: BranchFormValues) => {
+    if (!profile) return;
+    try {
+      const created = await createBranch(
+        profile,
+        values,
+        allBranches.map((b) => b.branchId)
+      );
+      if (canViewAllBranches(profile) && selectedBranchId !== ALL_BRANCHES_ID) {
+        setSelectedBranchId(ALL_BRANCHES_ID);
+      }
+      await loadAuditLogs();
+      triggerHaptic('success');
+      toast.success(`Added ${created.name} (${created.code}).`);
+    } catch (err) {
+      triggerHaptic('error');
+      throw err;
+    }
+  };
+
+  const handleUpdateBranch = async (branch: Branch, values: BranchFormValues) => {
+    if (!profile) return;
+    try {
+      await updateBranch(profile, branch, values, isHQAdmin(profile));
+      await loadAuditLogs();
+      triggerHaptic('success');
+      toast.success(`Updated ${branch.name}.`);
+    } catch (err) {
+      triggerHaptic('error');
+      throw err;
+    }
+  };
+
+  const handleChangeBranchStatus = async (branch: Branch, nextStatus: BranchStatus) => {
+    if (!profile) return;
+    try {
+      await setBranchStatus(profile, branch, nextStatus);
+      await loadAuditLogs();
+      triggerHaptic('medium');
+      toast.success(`${branch.name} marked as ${nextStatus}.`);
+    } catch (err) {
+      triggerHaptic('error');
+      throw err;
+    }
+  };
+
+  const handleSaveChurch = async (values: ChurchFormValues) => {
+    if (!profile) return;
+    try {
+      await updateChurchProfile(profile, values);
+      await Promise.all([loadChurch(), loadAuditLogs()]);
+      triggerHaptic('success');
+      toast.success('Organization profile updated.');
+    } catch (err) {
+      triggerHaptic('error');
+      console.error(err);
+      toast.error('Failed to update organization profile.');
+    }
+  };
+
+  const handleSaveUserAccess = async (
+    targetUser: UserProfile,
+    updates: {
+      role: UserRole;
+      accountStatus: AccountStatus;
+      branchIds: string[];
+    } & Record<PermissionKey, boolean>
+  ) => {
+    if (!profile) return;
+    try {
+      await updateUserAccess(profile, targetUser, updates);
+      await Promise.all([loadUsers(), loadAuditLogs()]);
+      if (targetUser.uid === profile.uid) {
+        const refreshed = await ensureUserProfile(auth.currentUser!);
+        setProfile(refreshed);
+      }
+      triggerHaptic('success');
+      toast.success(`Updated access for ${targetUser.displayName}.`);
+    } catch (err) {
+      triggerHaptic('error');
+      throw err;
+    }
+  };
+
+  // Parse optional public RSVP or Preferences link query parameters
+  const urlParams = useMemo(() => {
+    if (typeof window === 'undefined') return { rsvp: null as string | null, prefs: null as string | null };
+    const sp = new URLSearchParams(window.location.search);
+    return { rsvp: sp.get('rsvp'), prefs: sp.get('prefs') };
+  }, []);
+  const [dismissedPortal, setDismissedPortal] = useState(false);
+
+  // Loading state
+  if (!authReady || profileLoading) {
+    return <LoadingScreen />;
+  }
+
+  // Verified RSVP or Email Preferences portal route (?rsvp=... or ?prefs=...)
+  if (!dismissedPortal && (urlParams.rsvp || urlParams.prefs)) {
+    return (
+      <EventPublicPortal
+        rsvpToken={urlParams.rsvp}
+        prefsToken={urlParams.prefs}
+        authEmail={authUser?.email || null}
+        authUid={authUser?.uid || null}
+        profile={profile}
+        onRequestGoogleSignIn={handleGoogleSignIn}
+        onReturnHome={() => {
+          setDismissedPortal(true);
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        }}
+      />
+    );
+  }
+
+  // Unauthenticated -> Official Sign-In Website Screen
+  if (!authUser || !profile) {
+    return (
+      <LoginScreen
+        onGoogleSignIn={handleGoogleSignIn}
+        errorMessage={authError}
+      />
+    );
+  }
+
+  // Pending or Suspended user gate
+  if (!isActiveAccount(profile)) {
+    return <PendingAccessScreen profile={profile} onSignOut={handleSignOut} />;
+  }
+
+  const branchScopedList =
+    selectedBranchId === ALL_BRANCHES_ID
+      ? accessibleBranches
+      : accessibleBranches.filter((b) => b.branchId === selectedBranchId);
+
+  const isAllScope = selectedBranchId === ALL_BRANCHES_ID;
+  const scopedMembers = members.filter((m) => isAllScope || m.branchId === selectedBranchId);
+  const scopedVisitors = visitors.filter((v) => isAllScope || v.branchId === selectedBranchId);
+  const scopedAttendance = attendanceSessions.filter((s) => isAllScope || s.branchId === selectedBranchId);
+  const scopedEvents = events.filter(
+    (e) => e.status === 'upcoming' && (isAllScope || e.branchId === 'all' || e.branchId === selectedBranchId)
+  );
+  const scopedTransactions = transactions.filter((t) => isAllScope || t.branchId === selectedBranchId);
+  const financeSummary = canViewFinance(profile) ? computeFinanceSummary(scopedTransactions) : null;
+  const attendanceSummary = computeAttendanceSummary(scopedAttendance);
+
+  const renderActiveView = () => {
+    switch (activeModule) {
+      case 'dashboard':
+        return (
+          <DashboardView
+            church={church}
+            profile={profile}
+            branches={accessibleBranches}
+            selectedBranchId={selectedBranchId}
+            auditLogs={auditLogs}
+            userCount={canManageUsers(profile) ? users.length : null}
+            memberCount={scopedMembers.length}
+            visitorCount={scopedVisitors.length}
+            attendanceAvg={attendanceSummary.averageAttendance}
+            upcomingEventsCount={scopedEvents.length}
+            netBalanceGHS={financeSummary ? financeSummary.netBalance : null}
+            pendingApprovals={financeSummary ? financeSummary.pendingCount : 0}
+            loadingAudit={loadingAudit}
+            initializing={initializing}
+            onInitializeOrg={handleInitializeOrg}
+            onNavigate={setActiveModule}
+          />
+        );
+      case 'members':
+        return (
+          <MembersView
+            church={church}
+            profile={profile}
+            branches={accessibleBranches}
+            allBranches={allBranches}
+            selectedBranchId={selectedBranchId}
+            members={members}
+            loading={loadingPhase3}
+            onRefresh={refreshPhase3AndAudit}
+          />
+        );
+      case 'departments':
+        return (
+          <DepartmentsView
+            profile={profile}
+            branches={accessibleBranches}
+            selectedBranchId={selectedBranchId}
+            departments={departments}
+            memberships={departmentMemberships}
+            members={members}
+            loading={loadingPhase3}
+            onRefresh={refreshPhase3AndAudit}
+          />
+        );
+      case 'attendance':
+        return (
+          <AttendanceView
+            profile={profile}
+            branches={accessibleBranches}
+            selectedBranchId={selectedBranchId}
+            sessions={attendanceSessions}
+            loading={loadingPhase3}
+            onRefresh={refreshPhase3AndAudit}
+          />
+        );
+      case 'visitors':
+        return (
+          <VisitorsView
+            profile={profile}
+            branches={accessibleBranches}
+            selectedBranchId={selectedBranchId}
+            visitors={visitors}
+            followUps={followUps}
+            loading={loadingPhase3}
+            onRefresh={refreshPhase3AndAudit}
+          />
+        );
+      case 'events':
+        return (
+          <EventsView
+            church={church}
+            profile={profile}
+            branches={accessibleBranches}
+            departments={departments}
+            departmentMemberships={departmentMemberships}
+            members={members}
+            selectedBranchId={selectedBranchId}
+            events={events}
+            loading={loadingPhase3}
+            onRefresh={refreshPhase3AndAudit}
+          />
+        );
+      case 'finance':
+      case 'finance-income':
+      case 'finance-expenditure':
+      case 'finance-tithes':
+      case 'finance-pledges':
+      case 'finance-reports':
+        return (
+          <FinanceWorkspaceView
+            mode={activeModule}
+            church={church}
+            profile={profile}
+            branches={accessibleBranches}
+            selectedBranchId={selectedBranchId}
+            transactions={transactions}
+            pledges={pledges}
+            budgets={budgets}
+            loading={loadingPhase4}
+            onRefresh={refreshPhase4AndAudit}
+          />
+        );
+      case 'branches':
+        return (
+          <BranchesView
+            church={church}
+            profile={profile}
+            branches={branchScopedList}
+            allBranchesForValidation={allBranches}
+            initialized={Boolean(church?.initialized)}
+            onInitializeOrg={handleInitializeOrg}
+            onCreateBranch={handleCreateBranch}
+            onUpdateBranch={handleUpdateBranch}
+            onChangeStatus={handleChangeBranchStatus}
+            isFilteredByHeader={
+              canViewAllBranches(profile) && selectedBranchId !== ALL_BRANCHES_ID
+            }
+            onShowAllBranches={() => setSelectedBranchId(ALL_BRANCHES_ID)}
+            externalCreateTrigger={quickCreateTrigger}
+          />
+        );
+      case 'users':
+        return (
+          <UsersAccessView
+            profile={profile}
+            users={users}
+            branches={allBranches}
+            loading={loadingUsers}
+            onRefresh={loadUsers}
+            onSaveUserAccess={handleSaveUserAccess}
+          />
+        );
+      case 'audit':
+        return (
+          <AuditLogView
+            logs={auditLogs}
+            branches={allBranches}
+            loading={loadingAudit}
+            onRefresh={loadAuditLogs}
+          />
+        );
+      case 'announcements':
+        return (
+          <AnnouncementsView
+            profile={profile}
+            branches={accessibleBranches}
+            allBranches={allBranches}
+            departments={departments}
+            selectedBranchId={selectedBranchId}
+            announcements={announcements}
+            loading={loadingPhase5}
+            onRefresh={refreshPhase5AndAudit}
+          />
+        );
+      case 'reports':
+        return (
+          <ReportsView
+            church={church}
+            profile={profile}
+            branches={accessibleBranches}
+            selectedBranchId={selectedBranchId}
+            members={members}
+            departments={departments}
+            memberships={departmentMemberships}
+            attendanceSessions={attendanceSessions}
+            visitors={visitors}
+            events={events}
+            transactions={transactions}
+            pledges={pledges}
+            onExportLogged={loadAuditLogs}
+          />
+        );
+      case 'settings':
+        return (
+          <SettingsView
+            church={church}
+            profile={profile}
+            branchCount={accessibleBranches.length}
+            auditCount={auditLogs.length}
+            onSaveChurch={handleSaveChurch}
+          />
+        );
+      default:
+        return (
+          <DashboardView
+            church={church}
+            profile={profile}
+            branches={accessibleBranches}
+            selectedBranchId={selectedBranchId}
+            auditLogs={auditLogs}
+            userCount={canManageUsers(profile) ? users.length : null}
+            memberCount={scopedMembers.length}
+            visitorCount={scopedVisitors.length}
+            attendanceAvg={attendanceSummary.averageAttendance}
+            upcomingEventsCount={scopedEvents.length}
+            netBalanceGHS={financeSummary ? financeSummary.netBalance : null}
+            pendingApprovals={financeSummary ? financeSummary.pendingCount : 0}
+            loadingAudit={loadingAudit}
+            initializing={initializing}
+            onInitializeOrg={handleInitializeOrg}
+            onNavigate={setActiveModule}
+          />
+        );
+    }
+  };
+
+  const handleQuickAction = (action: 'add-branch' | 'manage-users' | 'view-audit' | 'settings') => {
+    if (action === 'add-branch') {
+      setActiveModule('branches');
+      setQuickCreateTrigger((n) => n + 1);
+    } else if (action === 'manage-users') {
+      setActiveModule('users');
+    } else if (action === 'view-audit') {
+      setActiveModule('audit');
+    } else {
+      setActiveModule('settings');
+    }
+  };
+
+  return (
+    <>
+      <AppShell
+        church={church}
+        profile={profile}
+        selectableBranches={selectableHeaderBranches}
+        selectedBranchId={selectedBranchId}
+        onSelectBranch={setSelectedBranchId}
+        activeModule={activeModule}
+        onSelectModule={setActiveModule}
+        onOpenSearch={() => setSearchOpen(true)}
+        auditLogs={auditLogs}
+        notifications={notifications}
+        readNotificationIds={readNotificationIds}
+        onMarkNotificationsRead={handleMarkNotificationsRead}
+        isOnline={isOnline}
+        onQuickAction={handleQuickAction}
+        onSignOut={handleSignOut}
+      >
+        <PageTransition transitionKey={`${activeModule}:${selectedBranchId}`}>
+          {renderActiveView()}
+        </PageTransition>
+      </AppShell>
+
+      <GlobalSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        branches={accessibleBranches}
+        auditLogs={auditLogs}
+        onNavigateModule={(mod) => {
+          triggerHaptic('light');
+          setActiveModule(mod);
+        }}
+        onSelectBranchAndView={(branchId) => {
+          triggerHaptic('medium');
+          setSelectedBranchId(branchId);
+          setActiveModule('branches');
+        }}
+      />
+    </>
+  );
+}
+
+function ConfiguredMotionRoot() {
+  const { effectiveReducedMotion } = useInteractionPreferences();
+  return (
+    <MotionConfig reducedMotion={effectiveReducedMotion ? 'always' : 'never'}>
+      <ErrorBoundary>
+        <GraceLovePortal />
+      </ErrorBoundary>
+    </MotionConfig>
+  );
+}
+
+export default function App() {
+  return (
+    <InteractionPreferencesProvider>
+      <ConfiguredMotionRoot />
+    </InteractionPreferencesProvider>
+  );
+}

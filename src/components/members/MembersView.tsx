@@ -1,0 +1,710 @@
+import { useMemo, useState, type FormEvent } from 'react';
+import {
+  Archive,
+  ArrowLeftRight,
+  Download,
+  Edit3,
+  Plus,
+  Printer,
+  Search,
+  UsersRound,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { ALL_BRANCHES_ID, CHURCH_NAME, CHURCH_TAGLINE } from '../../lib/constants';
+import { validateMemberForm } from '../../lib/phase34Validation';
+import { canExportData, canManageMembers, isHQAdmin } from '../../lib/rbac';
+import { downloadCsv, formatDateOnly } from '../../lib/utils';
+import type { FieldErrors } from '../../lib/validation';
+import {
+  createMember,
+  setMemberStatus,
+  transferMember,
+  updateMember,
+} from '../../services/phase3Service';
+import type {
+  Branch,
+  Church,
+  Member,
+  MemberFormValues,
+  MemberGender,
+  MemberStatus,
+  UserProfile,
+} from '../../types/chms';
+import { BrandLogo } from '../ui/BrandLogo';
+import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
+
+interface MembersViewProps {
+  church: Church | null;
+  profile: UserProfile;
+  branches: Branch[];
+  allBranches: Branch[];
+  selectedBranchId: string;
+  members: Member[];
+  loading: boolean;
+  onRefresh: () => Promise<void>;
+}
+
+const inputClass =
+  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5] disabled:text-[#64748B]';
+
+const STATUS_FILTERS: Array<{ id: 'all' | MemberStatus; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'inactive', label: 'Inactive' },
+  { id: 'archived', label: 'Archived' },
+];
+
+export function MembersView({
+  church,
+  profile,
+  branches,
+  allBranches,
+  selectedBranchId,
+  members,
+  loading,
+  onRefresh,
+}: MembersViewProps) {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | MemberStatus>('all');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<Member | null>(null);
+  const [transferTarget, setTransferTarget] = useState<Member | null>(null);
+  const [transferBranchId, setTransferBranchId] = useState('');
+  const [transferReason, setTransferReason] = useState('');
+  const [printingMember, setPrintingMember] = useState<Member | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors<keyof MemberFormValues>>({});
+
+  const defaultBranchId =
+    selectedBranchId !== ALL_BRANCHES_ID ? selectedBranchId : branches[0]?.branchId || '';
+
+  const [values, setValues] = useState<MemberFormValues>({
+    branchId: defaultBranchId,
+    firstName: '',
+    lastName: '',
+    gender: 'unspecified',
+    phone: '',
+    email: '',
+    dateOfBirth: '',
+    address: '',
+    occupation: '',
+    familyGroup: '',
+    emergencyContact: '',
+    joinDate: new Date().toISOString().slice(0, 10),
+    status: 'active',
+    notes: '',
+  });
+
+  const canWrite = canManageMembers(profile);
+  const hq = isHQAdmin(profile);
+  const allowExport = canExportData(profile);
+
+  const branchName = (branchId: string) =>
+    allBranches.find((b) => b.branchId === branchId)?.name || branchId;
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return members.filter((m) => {
+      if (selectedBranchId !== ALL_BRANCHES_ID && m.branchId !== selectedBranchId) return false;
+      if (statusFilter !== 'all' && m.status !== statusFilter) return false;
+      if (!q) return true;
+      return [m.firstName, m.lastName, m.memberCode, m.phone || '', m.email || '']
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [members, selectedBranchId, statusFilter, search]);
+
+  const activeCount = filtered.filter((m) => m.status === 'active').length;
+
+  const openCreate = () => {
+    setEditing(null);
+    setValues({
+      branchId: defaultBranchId,
+      firstName: '',
+      lastName: '',
+      gender: 'unspecified',
+      phone: '',
+      email: '',
+      dateOfBirth: '',
+      address: '',
+      occupation: '',
+      familyGroup: '',
+      emergencyContact: '',
+      joinDate: new Date().toISOString().slice(0, 10),
+      status: 'active',
+      notes: '',
+    });
+    setErrors({});
+    setFormOpen(true);
+  };
+
+  const openEdit = (m: Member) => {
+    setEditing(m);
+    setValues({
+      branchId: m.branchId,
+      firstName: m.firstName,
+      lastName: m.lastName,
+      gender: m.gender,
+      phone: m.phone || '',
+      email: m.email || '',
+      dateOfBirth: m.dateOfBirth || '',
+      address: m.address || '',
+      occupation: m.occupation || '',
+      familyGroup: m.familyGroup || '',
+      emergencyContact: m.emergencyContact || '',
+      joinDate: m.joinDate || '',
+      status: m.status,
+      notes: m.notes || '',
+    });
+    setErrors({});
+    setFormOpen(true);
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const errs = validateMemberForm(values);
+    if (Object.keys(errs).length > 0) {
+      setErrors(errs);
+      return;
+    }
+    setSaving(true);
+    try {
+      if (editing) {
+        await updateMember(profile, editing, values);
+        toast.success(`Updated ${values.firstName} ${values.lastName}.`);
+      } else {
+        const created = await createMember(profile, values);
+        toast.success(`Registered ${created.firstName} ${created.lastName} (${created.memberCode}).`);
+      }
+      setFormOpen(false);
+      await onRefresh();
+    } catch {
+      toast.error('Could not save member record. Check branch permissions and try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTransfer = async () => {
+    if (!transferTarget || !transferBranchId) return;
+    setSaving(true);
+    try {
+      await transferMember(
+        profile,
+        transferTarget,
+        transferBranchId,
+        branchName(transferBranchId),
+        transferReason
+      );
+      toast.success(
+        `Transferred ${transferTarget.firstName} to ${branchName(transferBranchId)}.`
+      );
+      setTransferTarget(null);
+      setTransferBranchId('');
+      setTransferReason('');
+      await onRefresh();
+    } catch {
+      toast.error('Transfer failed. Only headquarters administrators can transfer across branches.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleArchive = async (m: Member) => {
+    try {
+      await setMemberStatus(profile, m, m.status === 'archived' ? 'active' : 'archived');
+      toast.success(
+        `${m.firstName} ${m.lastName} marked as ${m.status === 'archived' ? 'active' : 'archived'}.`
+      );
+      await onRefresh();
+    } catch {
+      toast.error('Unable to update member status.');
+    }
+  };
+
+  const handleExport = () => {
+    downloadCsv(
+      `gracelove-members-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Member Code', 'First Name', 'Last Name', 'Branch', 'Gender', 'Phone', 'Email', 'Status', 'Joined'],
+      filtered.map((m) => [
+        m.memberCode,
+        m.firstName,
+        m.lastName,
+        branchName(m.branchId),
+        m.gender,
+        m.phone || '',
+        m.email || '',
+        m.status,
+        m.joinDate || '',
+      ])
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
+            Member Directory
+          </h1>
+          <p className="mt-1 text-sm text-[#64748B]">
+            <span className="tabular-nums font-medium text-[#172B18]">{filtered.length}</span> records
+            {' · '}
+            <span className="tabular-nums font-medium text-[#06602B]">{activeCount}</span> active members
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          {allowExport && filtered.length > 0 && (
+            <Button variant="outline" onClick={handleExport}>
+              <Download className="h-4 w-4" />
+              Export CSV
+            </Button>
+          )}
+          {canWrite && branches.length > 0 && (
+            <Button onClick={openCreate}>
+              <Plus className="h-4 w-4" />
+              Register Member
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Filter Toolbar */}
+      <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search name, member ID, phone, or email…"
+            className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#E2E8E2] bg-[#F5F7F5] focus:bg-white text-sm text-[#172B18] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+          />
+        </div>
+        <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] self-start md:self-auto">
+          {STATUS_FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setStatusFilter(f.id)}
+              className={`px-3 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                statusFilter === f.id
+                  ? 'bg-white text-[#06602B] shadow-xs'
+                  : 'text-[#64748B] hover:text-[#172B18]'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Members Table */}
+      <div className="glc-card overflow-hidden">
+        {loading ? (
+          <div className="p-6 space-y-3">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-12 text-center">
+            <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+              <UsersRound className="h-5 w-5" />
+            </div>
+            <h2 className="text-base font-semibold text-[#172B18]">No members recorded yet</h2>
+            <p className="mt-1 text-sm text-[#64748B] max-w-md mx-auto">
+              Register church members directly to start tracking ministries, attendance, and branch transfers.
+            </p>
+            {canWrite && branches.length > 0 && (
+              <div className="mt-5">
+                <Button onClick={openCreate}>
+                  <Plus className="h-4 w-4" />
+                  Register First Member
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                  <th className="px-5 py-3.5">Member</th>
+                  <th className="px-4 py-3.5">Member ID</th>
+                  <th className="px-4 py-3.5">Branch</th>
+                  <th className="px-4 py-3.5">Contact</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-5 py-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8E2]">
+                {filtered.map((m) => (
+                  <tr key={m.id} className="hover:bg-[#F5F7F5]/75 transition-colors">
+                    <td className="px-5 py-3.5">
+                      <p className="font-semibold text-[#172B18] whitespace-nowrap">
+                        {m.firstName} {m.lastName}
+                      </p>
+                      <p className="text-xs text-[#64748B] capitalize">
+                        {m.gender}{m.familyGroup ? ` · ${m.familyGroup}` : ''}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3.5 text-xs font-medium text-[#172B18] tabular-nums whitespace-nowrap">
+                      {m.memberCode}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-[#172B18] whitespace-nowrap">
+                      {branchName(m.branchId)}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-[#64748B] whitespace-nowrap">
+                      {m.phone || m.email || 'Not provided'}
+                    </td>
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span
+                        className={`text-xs font-semibold capitalize ${
+                          m.status === 'active'
+                            ? 'text-[#06602B]'
+                            : m.status === 'inactive'
+                            ? 'text-[#8A6100]'
+                            : 'text-[#64748B]'
+                        }`}
+                      >
+                        {m.status}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setPrintingMember(m)}
+                          title="Print member record"
+                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                        >
+                          <Printer className="h-4 w-4" />
+                        </button>
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => openEdit(m)}
+                            title="Edit member"
+                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                          >
+                            <Edit3 className="h-4 w-4" />
+                          </button>
+                        )}
+                        {hq && allBranches.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTransferTarget(m);
+                              const other = allBranches.find((b) => b.branchId !== m.branchId && b.status === 'active');
+                              setTransferBranchId(other?.branchId || '');
+                            }}
+                            title="Transfer branch"
+                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#FFF8E3] hover:text-[#8A6100] cursor-pointer"
+                          >
+                            <ArrowLeftRight className="h-4 w-4" />
+                          </button>
+                        )}
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => void handleArchive(m)}
+                            title={m.status === 'archived' ? 'Restore member' : 'Archive member'}
+                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#F5F7F5] hover:text-[#172B18] cursor-pointer"
+                          >
+                            <Archive className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Add / Edit Member Modal */}
+      <Modal
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        title={editing ? `Edit ${editing.firstName} ${editing.lastName}` : 'Register New Member'}
+        description="Official member profile stored under GraceLove Chapel’s branch-isolated registry."
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setFormOpen(false)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button type="submit" form="glc-member-form" disabled={saving}>
+              {saving ? 'Saving…' : editing ? 'Save Changes' : 'Register Member'}
+            </Button>
+          </>
+        }
+      >
+        <form id="glc-member-form" onSubmit={(e) => void handleSubmit(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-4" noValidate>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Branch *</label>
+            <select
+              disabled={Boolean(editing)}
+              value={values.branchId}
+              onChange={(e) => setValues((p) => ({ ...p, branchId: e.target.value }))}
+              className={inputClass}
+            >
+              {branches.map((b) => (
+                <option key={b.branchId} value={b.branchId}>{b.name}</option>
+              ))}
+            </select>
+            {errors.branchId && <p className="mt-1 text-xs text-[#B91C1C]">{errors.branchId}</p>}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">First Name *</label>
+            <input
+              type="text"
+              value={values.firstName}
+              onChange={(e) => setValues((p) => ({ ...p, firstName: e.target.value }))}
+              className={inputClass}
+            />
+            {errors.firstName && <p className="mt-1 text-xs text-[#B91C1C]">{errors.firstName}</p>}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Last Name *</label>
+            <input
+              type="text"
+              value={values.lastName}
+              onChange={(e) => setValues((p) => ({ ...p, lastName: e.target.value }))}
+              className={inputClass}
+            />
+            {errors.lastName && <p className="mt-1 text-xs text-[#B91C1C]">{errors.lastName}</p>}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Gender</label>
+            <select
+              value={values.gender}
+              onChange={(e) => setValues((p) => ({ ...p, gender: e.target.value as MemberGender }))}
+              className={inputClass}
+            >
+              <option value="unspecified">Prefer not to specify</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Membership Status</label>
+            <select
+              value={values.status}
+              onChange={(e) => setValues((p) => ({ ...p, status: e.target.value as MemberStatus }))}
+              className={inputClass}
+            >
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+              <option value="archived">Archived</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Telephone</label>
+            <input
+              type="tel"
+              value={values.phone}
+              onChange={(e) => setValues((p) => ({ ...p, phone: e.target.value }))}
+              placeholder="+233 ..."
+              className={inputClass}
+            />
+            {errors.phone && <p className="mt-1 text-xs text-[#B91C1C]">{errors.phone}</p>}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Email</label>
+            <input
+              type="email"
+              value={values.email}
+              onChange={(e) => setValues((p) => ({ ...p, email: e.target.value }))}
+              placeholder="member@example.org"
+              className={inputClass}
+            />
+            {errors.email && <p className="mt-1 text-xs text-[#B91C1C]">{errors.email}</p>}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Date of Birth</label>
+            <input
+              type="date"
+              value={values.dateOfBirth}
+              onChange={(e) => setValues((p) => ({ ...p, dateOfBirth: e.target.value }))}
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Join Date</label>
+            <input
+              type="date"
+              value={values.joinDate}
+              onChange={(e) => setValues((p) => ({ ...p, joinDate: e.target.value }))}
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Household / Family Group</label>
+            <input
+              type="text"
+              value={values.familyGroup}
+              onChange={(e) => setValues((p) => ({ ...p, familyGroup: e.target.value }))}
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Occupation</label>
+            <input
+              type="text"
+              value={values.occupation}
+              onChange={(e) => setValues((p) => ({ ...p, occupation: e.target.value }))}
+              className={inputClass}
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Residential Address</label>
+            <input
+              type="text"
+              value={values.address}
+              onChange={(e) => setValues((p) => ({ ...p, address: e.target.value }))}
+              className={inputClass}
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Emergency Contact</label>
+            <input
+              type="text"
+              value={values.emergencyContact}
+              onChange={(e) => setValues((p) => ({ ...p, emergencyContact: e.target.value }))}
+              placeholder="Name & telephone"
+              className={inputClass}
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Pastoral / Administrative Notes</label>
+            <textarea
+              rows={2}
+              value={values.notes}
+              onChange={(e) => setValues((p) => ({ ...p, notes: e.target.value }))}
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Transfer Member Modal */}
+      <Modal
+        open={Boolean(transferTarget)}
+        onClose={() => setTransferTarget(null)}
+        title={transferTarget ? `Transfer ${transferTarget.firstName} ${transferTarget.lastName}` : 'Transfer Member'}
+        description="Creates an immutable branch transfer record and preserves member history."
+        size="md"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setTransferTarget(null)} disabled={saving}>Cancel</Button>
+            <Button onClick={() => void handleTransfer()} disabled={saving || !transferBranchId}>
+              {saving ? 'Transferring…' : 'Confirm Transfer'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-[#64748B]">
+            Current branch: <strong className="text-[#172B18]">{transferTarget ? branchName(transferTarget.branchId) : ''}</strong>
+          </p>
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Destination Branch</label>
+            <select
+              value={transferBranchId}
+              onChange={(e) => setTransferBranchId(e.target.value)}
+              className={inputClass}
+            >
+              <option value="">Select destination branch…</option>
+              {allBranches
+                .filter((b) => b.branchId !== transferTarget?.branchId && b.status === 'active')
+                .map((b) => (
+                  <option key={b.branchId} value={b.branchId}>{b.name} ({b.code})</option>
+                ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Transfer Reason (optional)</label>
+            <textarea
+              rows={2}
+              value={transferReason}
+              onChange={(e) => setTransferReason(e.target.value)}
+              placeholder="e.g. Relocation, campus graduation…"
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] text-sm focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Printable Member Record */}
+      <Modal
+        open={Boolean(printingMember)}
+        onClose={() => setPrintingMember(null)}
+        title="Member Record Card"
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPrintingMember(null)}>Close</Button>
+            <Button onClick={() => window.print()}>
+              <Printer className="h-4 w-4" />
+              Print / Save PDF
+            </Button>
+          </>
+        }
+      >
+        {printingMember && (
+          <div className="print-surface border border-[#E2E8E2] rounded-xl p-6 bg-white space-y-5">
+            <div className="flex items-center justify-between gap-4 pb-4 border-b-2 border-[#06602B]">
+              <div>
+                <BrandLogo src={church?.logoUrl} size="md" />
+                <p className="text-xs text-[#64748B] mt-1">{church?.tagline || CHURCH_TAGLINE}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs font-semibold text-[#06602B]">Member Profile</p>
+                <p className="text-lg font-bold text-[#172B18]">{printingMember.firstName} {printingMember.lastName}</p>
+                <p className="text-xs text-[#64748B] tabular-nums">{printingMember.memberCode}</p>
+              </div>
+            </div>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              {[
+                ['Branch', branchName(printingMember.branchId)],
+                ['Status', printingMember.status],
+                ['Phone', printingMember.phone || 'Not provided'],
+                ['Email', printingMember.email || 'Not provided'],
+                ['Gender', printingMember.gender],
+                ['Date of Birth', formatDateOnly(printingMember.dateOfBirth)],
+                ['Joined', formatDateOnly(printingMember.joinDate)],
+                ['Household', printingMember.familyGroup || 'Not specified'],
+              ].map(([k, v]) => (
+                <div key={k} className="pb-2 border-b border-[#E2E8E2]">
+                  <dt className="text-xs text-[#64748B]">{k}</dt>
+                  <dd className="font-medium text-[#172B18] capitalize mt-0.5">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-[11px] text-[#64748B]">{church?.name || CHURCH_NAME} — Official Member Registry</p>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

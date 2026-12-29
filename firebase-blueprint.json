@@ -1,0 +1,429 @@
+{
+  "entities": {
+    "Church": {
+      "title": "Church",
+      "description": "Top-level church organization record for GraceLove Chapel.",
+      "type": "object",
+      "properties": {
+        "churchId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "tagline": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "headquartersLocation": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "contactEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "contactPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "website": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["GHS"]
+        },
+        "currencySymbol": {
+          "type": "string",
+          "enum": ["GH₵"]
+        },
+        "primaryColor": {
+          "type": "string",
+          "enum": ["#06602B"]
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["#FEBF29"]
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "initialized": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["churchId", "name", "tagline", "currency", "currencySymbol", "primaryColor", "accentColor", "initialized", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Dynamically managed church branch under GraceLove Chapel.",
+      "type": "object",
+      "properties": {
+        "branchId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "churchId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "contactNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "pastorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "adminName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "openingDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive", "archived"]
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "isInitialBranch": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["branchId", "churchId", "name", "code", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, role assignment, branch authorization, and granular permissions.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "churchId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin",
+            "head_office_admin",
+            "general_overseer",
+            "branch_pastor",
+            "branch_admin",
+            "treasurer",
+            "department_head",
+            "attendance_officer",
+            "general_member"
+          ]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "pending", "suspended"]
+        },
+        "branchIds": {
+          "type": "array",
+          "description": "Assigned branch IDs (bounded to max 50 branches per user)."
+        },
+        "canView": { "type": "boolean" },
+        "canCreate": { "type": "boolean" },
+        "canEdit": { "type": "boolean" },
+        "canApprove": { "type": "boolean" },
+        "canExport": { "type": "boolean" },
+        "canArchive": { "type": "boolean" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "churchId", "displayName", "email", "role", "accountStatus", "branchIds", "canView", "canCreate", "canEdit", "canApprove", "canExport", "canArchive", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit trail record for branch, organization, and RBAC actions.",
+      "type": "object",
+      "properties": {
+        "churchId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actorEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "organization_initialized",
+            "organization_updated",
+            "branch_created",
+            "branch_updated",
+            "branch_activated",
+            "branch_deactivated",
+            "branch_archived",
+            "user_access_updated"
+          ]
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["church", "branch", "user"]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["churchId", "branchId", "actorUid", "actorEmail", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "PhasePlaceholderRecord": {
+      "title": "PhasePlaceholderRecord",
+      "description": "Protected placeholder schema for upcoming Phase 3-5 collections (members, departments, attendance, visitors, finance, events, announcements).",
+      "type": "object",
+      "properties": {
+        "churchId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["churchId", "branchId", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/churches/{churchId}": {
+      "schema": { "$ref": "#/entities/Church" },
+      "description": "GraceLove Chapel top-level organization configuration and brand lock settings."
+    },
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Dynamic church branches directory (initialized with Duase Branch and KNUST Branch)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User accounts, roles, multi-branch assignments, and granular permissions (PII protected)."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit trail for sensitive administrative actions."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 3 member management (locked to verified HQ admins until Phase 3 launch)."
+    },
+    "/memberTransfers/{transferId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 3 member branch transfer history."
+    },
+    "/departments/{departmentId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 3 department and ministry management."
+    },
+    "/departmentMemberships/{membershipId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 3 department membership links."
+    },
+    "/attendanceSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 3 attendance sessions."
+    },
+    "/attendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 3 attendance records."
+    },
+    "/visitors/{visitorId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 3 visitor management."
+    },
+    "/followUps/{followUpId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 3 visitor follow-up history."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 4 GH₵ financial ledger transactions."
+    },
+    "/pledges/{pledgeId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 4 pledge management."
+    },
+    "/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 4 branch budgets."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 3 events and programmes."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Reserved for Phase 5 announcements centre."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Dashboard notifications center (branch-scoped)."
+    },
+    "/eventNotificationCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Event email invitation, reminder, update, and cancellation campaign records with idempotency keys."
+    },
+    "/eventInvitations/{invitationId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Recipient-level event invitation delivery tracking records (queued, awaiting_provider, accepted, delivered, bounced, failed)."
+    },
+    "/eventRSVPs/{rsvpId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Member RSVP responses (attending, not_attending, maybe) linked securely to events."
+    },
+    "/memberNotificationPreferences/{memberId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Member-level email notification and reminder opt-in/opt-out preferences."
+    },
+    "/emailUsageDaily/{dateKey}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Daily Brevo free-plan usage counters (300 sends/day cap, UTC/GMT reset)."
+    },
+    "/emailQueue/{queueId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Prioritized transactional email queue for Brevo free-plan quota deferral and retry handling."
+    }
+  }
+}
