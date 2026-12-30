@@ -74,6 +74,7 @@ import type {
 import { BrandLogo } from '../ui/BrandLogo';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SaasPageHeader } from '../ui/SaasPrimitives';
 
 interface FinanceWorkspaceViewProps {
   mode: Extract<
@@ -418,48 +419,48 @@ export function FinanceWorkspaceView({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
-            {activeHeader.title}
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">{activeHeader.desc}</p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {allowExport && mode !== 'finance-pledges' && visibleTransactions.length > 0 && (
-            <Button variant="outline" onClick={handleExportCsv}>
-              <Download className="h-4 w-4" />
-              Export CSV
-            </Button>
-          )}
-          {mode === 'finance-reports' && (
-            <Button variant="outline" onClick={() => window.print()}>
-              <Printer className="h-4 w-4" />
-              Print Statement
-            </Button>
-          )}
-          {canCreate && branches.length > 0 && mode === 'finance-pledges' && (
-            <Button onClick={() => { setPledgeValues((p) => ({ ...p, branchId: defaultBranchId })); setPledgeModalOpen(true); }}>
-              <Plus className="h-4 w-4" />
-              New Pledge
-            </Button>
-          )}
-          {canCreate && branches.length > 0 && mode === 'finance-reports' && (
-            <Button onClick={() => { setBudgetValues((p) => ({ ...p, branchId: defaultBranchId })); setBudgetModalOpen(true); }}>
-              <Plus className="h-4 w-4" />
-              Set Budget
-            </Button>
-          )}
-          {canCreate && branches.length > 0 && mode !== 'finance-pledges' && mode !== 'finance-reports' && (
-            <Button onClick={() => openNewTransaction()}>
-              <Plus className="h-4 w-4" />
-              {mode === 'finance-expenditure' ? 'Record Expense' : 'Record Transaction'}
-            </Button>
-          )}
-        </div>
-      </div>
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard' },
+          { label: 'Giving' },
+        ]}
+        title={activeHeader.title}
+        description={activeHeader.desc}
+        actions={
+          <>
+            {allowExport && mode !== 'finance-pledges' && visibleTransactions.length > 0 && (
+              <Button variant="outline" onClick={handleExportCsv}>
+                <Download className="h-4 w-4" />
+                Export CSV
+              </Button>
+            )}
+            {mode === 'finance-reports' && (
+              <Button variant="outline" onClick={() => window.print()}>
+                <Printer className="h-4 w-4" />
+                Print Statement
+              </Button>
+            )}
+            {canCreate && branches.length > 0 && mode === 'finance-pledges' && (
+              <Button onClick={() => { setPledgeValues((p) => ({ ...p, branchId: defaultBranchId })); setPledgeModalOpen(true); }}>
+                <Plus className="h-4 w-4" />
+                New Pledge
+              </Button>
+            )}
+            {canCreate && branches.length > 0 && mode === 'finance-reports' && (
+              <Button onClick={() => { setBudgetValues((p) => ({ ...p, branchId: defaultBranchId })); setBudgetModalOpen(true); }}>
+                <Plus className="h-4 w-4" />
+                Set Budget
+              </Button>
+            )}
+            {canCreate && branches.length > 0 && mode !== 'finance-pledges' && mode !== 'finance-reports' && (
+              <Button onClick={() => openNewTransaction()}>
+                <Plus className="h-4 w-4" />
+                {mode === 'finance-expenditure' ? 'Record Expense' : 'Record Transaction'}
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -517,11 +518,11 @@ export function FinanceWorkspaceView({
             <ResponsiveContainer width="100%" height={260}>
               <BarChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
-                <XAxis dataKey="name" tick={{ fill: '#172B18', fontSize: 12, fontFamily: 'Inter' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
-                <YAxis tick={{ fill: '#64748B', fontSize: 12, fontFamily: 'Inter' }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="name" tick={{ fill: '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
+                <YAxis tick={{ fill: '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
                 <Tooltip
                   formatter={(value) => formatGHS(Number(value))}
-                  contentStyle={{ fontFamily: 'Inter', fontSize: 12, borderRadius: 10, border: '1px solid #E2E8E2' }}
+                  contentStyle={{ fontFamily: '"Plus Jakarta Sans"', fontSize: 12, borderRadius: 10, border: '1px solid #E2E8E2' }}
                 />
                 <Bar dataKey="income" name="Income (GH₵)" fill="#06602B" radius={[4, 4, 0, 0]} maxBarSize={42} />
                 <Bar dataKey="expenditure" name="Expenditure (GH₵)" fill="#FEBF29" radius={[4, 4, 0, 0]} maxBarSize={42} />

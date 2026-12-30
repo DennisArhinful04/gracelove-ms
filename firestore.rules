@@ -109,26 +109,53 @@ service cloud.firestore {
         && isAssignedToBranch(branchId);
     }
 
+    function isBranchPastorFor(branchId) {
+      return isActiveUser()
+        && currentUserData().role == 'branch_pastor'
+        && isAssignedToBranch(branchId);
+    }
+
+    function isFinancialSecretaryRole(role) {
+      return role in ['financial_secretary', 'treasurer'];
+    }
+
     function isMemberWriterFor(branchId) {
       return isHQAdmin()
         || (isActiveUser()
-          && currentUserData().role in ['branch_admin', 'branch_pastor']
+          && currentUserData().role in ['branch_admin', 'branch_pastor', 'general_secretary']
           && (currentUserData().canCreate == true || currentUserData().canEdit == true)
+          && isAssignedToBranch(branchId));
+    }
+
+    function isDepartmentViewerFor(branchId) {
+      return isHQViewer()
+        || (isActiveUser()
+          && !isFinancialSecretaryRole(currentUserData().role)
+          && currentUserData().role != 'general_member'
           && isAssignedToBranch(branchId));
     }
 
     function isAttendanceWriterFor(branchId) {
       return isHQAdmin()
         || (isActiveUser()
-          && currentUserData().role in ['branch_admin', 'branch_pastor', 'attendance_officer', 'department_head']
+          && currentUserData().role in ['branch_admin', 'branch_pastor', 'general_secretary', 'attendance_officer', 'department_head']
           && currentUserData().canCreate == true
+          && isAssignedToBranch(branchId));
+    }
+
+    function isDepartmentEmailWriterFor(branchId) {
+      return isHQAdmin()
+        || (isActiveUser()
+          && !isFinancialSecretaryRole(currentUserData().role)
+          && currentUserData().role in ['branch_admin', 'branch_pastor', 'general_secretary', 'department_head']
+          && (currentUserData().canCreate == true || currentUserData().canEdit == true)
           && isAssignedToBranch(branchId));
     }
 
     function isFinanceViewerFor(branchId) {
       return isHQViewer()
         || (isActiveUser()
-          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
           && currentUserData().canView == true
           && isAssignedToBranch(branchId));
     }
@@ -136,7 +163,7 @@ service cloud.firestore {
     function isFinanceWriterFor(branchId) {
       return isHQAdmin()
         || (isActiveUser()
-          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
           && currentUserData().canCreate == true
           && isAssignedToBranch(branchId));
     }
@@ -144,7 +171,7 @@ service cloud.firestore {
     function isFinanceApproverFor(branchId) {
       return isHQAdmin()
         || (isActiveUser()
-          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
           && currentUserData().canApprove == true
           && isAssignedToBranch(branchId));
     }
@@ -233,7 +260,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'churchId', 'displayName', 'email', 'photoURL', 'role',
-          'accountStatus', 'branchIds', 'canView', 'canCreate',
+          'accountStatus', 'branchIds', 'departmentIds', 'canView', 'canCreate',
           'canEdit', 'canApprove', 'canExport', 'canArchive',
           'createdAt', 'updatedAt'
         ])
@@ -244,11 +271,12 @@ service cloud.firestore {
         && isSafeOptionalUrl(data, 'photoURL', 500)
         && data.role in [
           'super_admin', 'head_office_admin', 'general_overseer',
-          'branch_pastor', 'branch_admin', 'treasurer',
-          'department_head', 'attendance_officer', 'general_member'
+          'branch_pastor', 'branch_admin', 'financial_secretary', 'treasurer',
+          'general_secretary', 'department_head', 'attendance_officer', 'general_member'
         ]
         && data.accountStatus in ['active', 'pending', 'suspended']
         && isValidBranchIdsList(data.branchIds)
+        && (!('departmentIds' in data) || isValidBranchIdsList(data.departmentIds))
         && data.canView is bool
         && data.canCreate is bool
         && data.canEdit is bool
@@ -288,14 +316,18 @@ service cloud.firestore {
           'event_rsvp_recorded', 'event_preferences_updated',
           'transaction_created', 'transaction_approved', 'transaction_rejected', 'transaction_voided',
           'pledge_created', 'pledge_payment_recorded', 'budget_saved',
-          'announcement_created', 'announcement_updated', 'announcement_archived', 'report_exported'
+          'announcement_created', 'announcement_updated', 'announcement_archived', 'report_exported',
+          'registration_batch_started', 'registration_batch_closed', 'qr_member_imported',
+          'scheduled_email_created', 'scheduled_email_updated', 'department_email_sent',
+          'sample_data_seeded'
         ]
         && data.targetType in [
           'church', 'branch', 'user',
           'member', 'department', 'visitor', 'attendance', 'event',
           'event_campaign', 'event_rsvp', 'event_preferences',
           'transaction', 'pledge', 'budget',
-          'announcement', 'notification', 'report'
+          'announcement', 'notification', 'report',
+          'registration_batch', 'qr_registration', 'scheduled_email'
         ]
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
         && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 300
@@ -311,6 +343,7 @@ service cloud.firestore {
           'id', 'memberCode', 'churchId', 'branchId', 'firstName', 'lastName',
           'gender', 'phone', 'email', 'dateOfBirth', 'address', 'occupation',
           'familyGroup', 'emergencyContact', 'joinDate', 'status', 'notes',
+          'registrationSource', 'registrationBatchId', 'departmentOfInterest', 'createdByName',
           'createdBy', 'createdAt', 'updatedAt'
         ])
         && data.churchId == 'gracelove-chapel'
@@ -329,6 +362,10 @@ service cloud.firestore {
         && isValidOptionalString(data, 'emergencyContact', 120)
         && isValidOptionalString(data, 'joinDate', 20)
         && isValidOptionalString(data, 'notes', 500)
+        && (!('registrationSource' in data) || data.registrationSource in ['MANUAL', 'BATCH_QR', 'SINGLE_QR'])
+        && isValidOptionalString(data, 'registrationBatchId', 128)
+        && isValidOptionalString(data, 'departmentOfInterest', 100)
+        && isValidOptionalString(data, 'createdByName', 120)
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -453,9 +490,18 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (
-        request.auth.uid == userId || isHQAdmin()
+        request.auth.uid == userId
+        || isHQAdmin()
+        || (isActiveUser()
+          && currentUserData().role == 'branch_pastor'
+          && (existing().role == 'general_member' || existing().branchIds.hasAny(currentUserData().branchIds)))
       );
-      allow list: if isSignedIn() && isHQAdmin() && resource.data.churchId == 'gracelove-chapel';
+      allow list: if isSignedIn() && resource.data.churchId == 'gracelove-chapel' && (
+        isHQAdmin()
+        || (isActiveUser()
+          && currentUserData().role == 'branch_pastor'
+          && (resource.data.role == 'general_member' || resource.data.branchIds.hasAny(currentUserData().branchIds)))
+      );
       allow create: if isEmailVerified()
         && isValidId(userId)
         && isValidUserProfile(incoming())
@@ -493,9 +539,21 @@ service cloud.firestore {
         && (
           (isHQAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'photoURL', 'role', 'accountStatus',
-            'branchIds', 'canView', 'canCreate', 'canEdit',
+            'branchIds', 'departmentIds', 'canView', 'canCreate', 'canEdit',
             'canApprove', 'canExport', 'canArchive', 'updatedAt'
           ]))
+          ||
+          // Branch Pastor may strictly assign/revoke local roles within their own branch only
+          (isActiveUser()
+            && currentUserData().role == 'branch_pastor'
+            && !(existing().role in ['super_admin', 'head_office_admin', 'general_overseer', 'branch_pastor'])
+            && incoming().role in ['financial_secretary', 'treasurer', 'general_secretary', 'department_head', 'attendance_officer', 'general_member']
+            && incoming().branchIds.size() <= 1
+            && (incoming().branchIds.size() == 0 || incoming().branchIds[0] in currentUserData().branchIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'accountStatus', 'branchIds', 'departmentIds',
+              'canView', 'canCreate', 'canEdit', 'canApprove', 'canExport', 'updatedAt'
+            ]))
           ||
           (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'photoURL', 'updatedAt'
@@ -539,6 +597,24 @@ service cloud.firestore {
               'pledge_created', 'pledge_payment_recorded', 'budget_saved',
               'announcement_created', 'announcement_updated', 'announcement_archived', 'report_exported'
             ]
+          )
+          || (
+            isMemberWriterFor(incoming().branchId)
+            && incoming().action in [
+              'member_created', 'member_updated', 'member_archived',
+              'department_created', 'department_updated',
+              'registration_batch_started', 'registration_batch_closed', 'qr_member_imported',
+              'scheduled_email_created', 'scheduled_email_updated', 'department_email_sent',
+              'announcement_created', 'announcement_updated', 'announcement_archived'
+            ]
+          )
+          || (
+            isBranchPastorFor(incoming().branchId)
+            && incoming().action == 'user_access_updated'
+          )
+          || (
+            isDepartmentEmailWriterFor(incoming().branchId)
+            && incoming().action in ['scheduled_email_created', 'scheduled_email_updated', 'department_email_sent']
           )
           || (
             isAttendanceWriterFor(incoming().branchId)
@@ -624,10 +700,13 @@ service cloud.firestore {
     }
 
     match /departments/{departmentId} {
-      allow get: if isSignedIn() && isValidId(departmentId) && canReadBranch(existing().branchId);
+      allow get: if isSignedIn() && isValidId(departmentId) && isDepartmentViewerFor(existing().branchId);
       allow list: if isSignedIn() && (
         isHQViewer()
-        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+        || (isActiveUser()
+          && !isFinancialSecretaryRole(currentUserData().role)
+          && currentUserData().role != 'general_member'
+          && resource.data.branchId in currentUserData().branchIds)
       );
       allow create: if isEmailVerified()
         && isValidId(departmentId)
@@ -654,10 +733,13 @@ service cloud.firestore {
     }
 
     match /departmentMemberships/{membershipId} {
-      allow get: if isSignedIn() && isValidId(membershipId) && canReadBranch(existing().branchId);
+      allow get: if isSignedIn() && isValidId(membershipId) && isDepartmentViewerFor(existing().branchId);
       allow list: if isSignedIn() && (
         isHQViewer()
-        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+        || (isActiveUser()
+          && !isFinancialSecretaryRole(currentUserData().role)
+          && currentUserData().role != 'general_member'
+          && resource.data.branchId in currentUserData().branchIds)
       );
       allow create: if isEmailVerified()
         && isValidId(membershipId)
@@ -833,7 +915,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         isHQViewer()
         || (isActiveUser()
-          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
           && currentUserData().canView == true
           && resource.data.branchId in currentUserData().branchIds)
       );
@@ -889,7 +971,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         isHQViewer()
         || (isActiveUser()
-          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
           && currentUserData().canView == true
           && resource.data.branchId in currentUserData().branchIds)
       );
@@ -925,7 +1007,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         isHQViewer()
         || (isActiveUser()
-          && currentUserData().role in ['treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
           && currentUserData().canView == true
           && resource.data.branchId in currentUserData().branchIds)
       );
@@ -1294,6 +1376,241 @@ service cloud.firestore {
         && incoming().status in ['queued', 'deferred_quota', 'awaiting_provider', 'processing', 'sent', 'failed']
         && incoming().updatedAt == request.time
         && (isHQAdmin() || isMemberWriterFor(existing().branchId));
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 8: Multi-Flow QR Member Registration & Scheduled Department Emails
+    // ------------------------------------------------------------------
+
+    function isValidRegistrationBatch(data) {
+      return data.keys().hasAll([
+          'id', 'token', 'churchId', 'branchId', 'branchName', 'branchCode',
+          'title', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'token', 'churchId', 'branchId', 'branchName', 'branchCode',
+          'title', 'status', 'expiresAt', 'createdBy', 'createdByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.churchId == 'gracelove-chapel'
+        && isValidId(data.id)
+        && data.token == data.id
+        && isValidId(data.branchId)
+        && data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 120
+        && data.branchCode is string && data.branchCode.size() >= 2 && data.branchCode.size() <= 24
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.status in ['active', 'closed']
+        && isValidOptionalString(data, 'expiresAt', 40)
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicBranchCode(data) {
+      return data.keys().hasAll([
+          'branchCode', 'branchId', 'branchName', 'churchId', 'status', 'departmentNames', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'branchCode', 'branchId', 'branchName', 'churchId', 'status', 'departmentNames', 'updatedAt'
+        ])
+        && data.churchId == 'gracelove-chapel'
+        && data.branchCode is string && data.branchCode.size() >= 2 && data.branchCode.size() <= 24 && data.branchCode.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.branchId)
+        && data.branchName is string && data.branchName.size() >= 2 && data.branchName.size() <= 120
+        && data.status in ['active', 'inactive', 'archived']
+        && data.departmentNames is list
+        && data.departmentNames.size() <= 40
+        && (data.departmentNames.size() == 0 || data.departmentNames[0] is string)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQrRegistration(data) {
+      return data.keys().hasAll([
+          'id', 'churchId', 'branchId', 'branchCode', 'source', 'fullName',
+          'phone', 'gender', 'status', 'submittedAtIso', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'churchId', 'branchId', 'branchCode', 'source', 'batchToken',
+          'fullName', 'phone', 'email', 'gender', 'departmentOfInterest',
+          'status', 'importedMemberId', 'submittedAtIso', 'createdAt'
+        ])
+        && data.churchId == 'gracelove-chapel'
+        && isValidId(data.id)
+        && isValidId(data.branchId)
+        && data.branchCode is string && data.branchCode.size() >= 2 && data.branchCode.size() <= 24
+        && data.source in ['BATCH_QR', 'SINGLE_QR']
+        && isValidOptionalString(data, 'batchToken', 128)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && isValidOptionalEmail(data, 'email', 160)
+        && data.gender in ['male', 'female', 'unspecified']
+        && isValidOptionalString(data, 'departmentOfInterest', 100)
+        && data.status in ['pending', 'imported', 'duplicate_flagged', 'dismissed']
+        && isValidOptionalString(data, 'importedMemberId', 128)
+        && data.submittedAtIso is string && data.submittedAtIso.size() >= 10 && data.submittedAtIso.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidScheduledEmail(data) {
+      return data.keys().hasAll([
+          'id', 'churchId', 'branchId', 'departmentId', 'departmentName',
+          'subject', 'message', 'meetingDate', 'meetingTime', 'recurrence',
+          'nextRunAt', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'churchId', 'branchId', 'departmentId', 'departmentName',
+          'subject', 'message', 'meetingDate', 'meetingTime', 'venue',
+          'recurrence', 'nextRunAt', 'lastSentAt', 'lastSentCount', 'status',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.churchId == 'gracelove-chapel'
+        && isValidId(data.id)
+        && isValidId(data.branchId)
+        && isValidId(data.departmentId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 120
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 140
+        && data.message is string && data.message.size() >= 4 && data.message.size() <= 2000
+        && data.meetingDate is string && data.meetingDate.size() >= 8 && data.meetingDate.size() <= 20
+        && data.meetingTime is string && data.meetingTime.size() >= 2 && data.meetingTime.size() <= 20
+        && isValidOptionalString(data, 'venue', 160)
+        && data.recurrence in ['once', 'weekly', 'monthly']
+        && data.nextRunAt is string && data.nextRunAt.size() >= 10 && data.nextRunAt.size() <= 40
+        && isValidOptionalString(data, 'lastSentAt', 40)
+        && (!('lastSentCount' in data) || isNonNegativeInt(data.lastSentCount))
+        && data.status in ['active', 'paused', 'completed']
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Zero-PII branch code lookup for evergreen single QR self-registration
+    match /publicBranchCodes/{branchCode} {
+      allow get: if branchCode.matches('^[A-Z0-9\\-]+$') && (
+        existing().status == 'active'
+        || (isSignedIn() && canReadBranch(existing().branchId))
+      );
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create, update: if isEmailVerified()
+        && branchCode.matches('^[A-Z0-9\\-]+$')
+        && isValidPublicBranchCode(incoming())
+        && incoming().branchCode == branchCode
+        && incoming().updatedAt == request.time
+        && isMemberWriterFor(incoming().branchId);
+      allow delete: if false;
+    }
+
+    // Live Batch QR sessions (public get strictly for active batches; zero PII)
+    match /registrationBatches/{batchId} {
+      allow get: if isValidId(batchId) && (
+        existing().status == 'active'
+        || (isSignedIn() && canReadBranch(existing().branchId))
+      );
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser() && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(batchId)
+        && isValidRegistrationBatch(incoming())
+        && incoming().id == batchId
+        && branchExists(incoming().branchId)
+        && incoming().status == 'active'
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isMemberWriterFor(incoming().branchId);
+      allow update: if isEmailVerified()
+        && isValidId(batchId)
+        && isValidRegistrationBatch(incoming())
+        && incoming().id == existing().id
+        && incoming().token == existing().token
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'title', 'expiresAt', 'updatedAt'])
+        && isMemberWriterFor(existing().branchId);
+      allow delete: if false;
+    }
+
+    // Incoming QR self-registrations: write-only for public scanners, read strictly by authorized branch staff
+    match /qrRegistrations/{regId} {
+      allow get: if isSignedIn() && isValidId(regId) && isMemberWriterFor(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser()
+          && currentUserData().role in ['branch_admin', 'branch_pastor', 'general_secretary']
+          && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isValidId(regId)
+        && isValidQrRegistration(incoming())
+        && incoming().id == regId
+        && incoming().status == 'pending'
+        && !('importedMemberId' in incoming())
+        && incoming().createdAt == request.time
+        && (
+          (incoming().source == 'BATCH_QR'
+            && 'batchToken' in incoming()
+            && isValidId(incoming().batchToken)
+            && exists(/databases/$(database)/documents/registrationBatches/$(incoming().batchToken))
+            && get(/databases/$(database)/documents/registrationBatches/$(incoming().batchToken)).data.status == 'active'
+            && get(/databases/$(database)/documents/registrationBatches/$(incoming().batchToken)).data.branchId == incoming().branchId)
+          ||
+          (incoming().source == 'SINGLE_QR'
+            && exists(/databases/$(database)/documents/publicBranchCodes/$(incoming().branchCode))
+            && get(/databases/$(database)/documents/publicBranchCodes/$(incoming().branchCode)).data.status == 'active'
+            && get(/databases/$(database)/documents/publicBranchCodes/$(incoming().branchCode)).data.branchId == incoming().branchId)
+        );
+      allow update: if isEmailVerified()
+        && isValidId(regId)
+        && isValidQrRegistration(incoming())
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().source == existing().source
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'importedMemberId'])
+        && isMemberWriterFor(existing().branchId);
+      allow delete: if false;
+    }
+
+    // Scheduled Department Meeting Email Jobs (blocked for Financial Secretary)
+    match /scheduledEmails/{scheduleId} {
+      allow get: if isSignedIn() && isValidId(scheduleId) && isDepartmentViewerFor(existing().branchId);
+      allow list: if isSignedIn() && (
+        isHQViewer()
+        || (isActiveUser()
+          && !isFinancialSecretaryRole(currentUserData().role)
+          && currentUserData().role != 'general_member'
+          && resource.data.branchId in currentUserData().branchIds)
+      );
+      allow create: if isEmailVerified()
+        && isValidId(scheduleId)
+        && isValidScheduledEmail(incoming())
+        && incoming().id == scheduleId
+        && branchExists(incoming().branchId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isDepartmentEmailWriterFor(incoming().branchId);
+      allow update: if isEmailVerified()
+        && isValidId(scheduleId)
+        && isValidScheduledEmail(incoming())
+        && incoming().id == existing().id
+        && incoming().churchId == existing().churchId
+        && incoming().branchId == existing().branchId
+        && incoming().departmentId == existing().departmentId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isDepartmentEmailWriterFor(existing().branchId);
       allow delete: if false;
     }
   }

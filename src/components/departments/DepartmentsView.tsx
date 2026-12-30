@@ -1,16 +1,27 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Building2, Edit3, Plus, UserMinus, UserPlus } from 'lucide-react';
+import { Building2, ClipboardCheck, Edit3, Mail, Plus, Shield, Sparkles, UserMinus, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { ALL_BRANCHES_ID } from '../../lib/constants';
 import { DEPARTMENT_CATEGORIES } from '../../lib/phase34Utils';
 import { validateDepartmentForm } from '../../lib/phase34Validation';
-import { canManageMembers } from '../../lib/rbac';
+import {
+  canAccessDepartment,
+  canManageDepartmentEmails,
+  canManageMembers,
+  canRecordAttendance,
+  canViewDepartments,
+} from '../../lib/rbac';
 import {
   assignMemberToDepartment,
   createDepartment,
   removeDepartmentMembership,
   updateDepartment,
 } from '../../services/phase3Service';
+import {
+  recordDepartmentAttendanceBatch,
+  seedStandardDepartmentsForBranch,
+  syncDepartmentMembershipToSql,
+} from '../../services/registrationService';
 import type {
   Branch,
   Department,
@@ -22,6 +33,7 @@ import type {
 } from '../../types/chms';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SaasPageHeader } from '../ui/SaasPrimitives';
 
 interface DepartmentsViewProps {
   profile: UserProfile;
@@ -32,6 +44,7 @@ interface DepartmentsViewProps {
   members: Member[];
   loading: boolean;
   onRefresh: () => Promise<void>;
+  onOpenScheduler?: () => void;
 }
 
 const inputClass =
@@ -46,14 +59,23 @@ export function DepartmentsView({
   members,
   loading,
   onRefresh,
+  onOpenScheduler,
 }: DepartmentsViewProps) {
+  const allowed = canViewDepartments(profile);
   const canWrite = canManageMembers(profile);
+  const canEmail = canManageDepartmentEmails(profile);
+  const canRollCall = canRecordAttendance(profile);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Department | null>(null);
   const [assignDept, setAssignDept] = useState<Department | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState('');
   const [roleLabel, setRoleLabel] = useState('');
+  const [rollCallDept, setRollCallDept] = useState<Department | null>(null);
+  const [rollCallDate, setRollCallDate] = useState(new Date().toISOString().slice(0, 10));
+  const [rollCallTitle, setRollCallTitle] = useState('Weekly Department Meeting');
+  const [rollCallMarks, setRollCallMarks] = useState<Record<string, 'present' | 'absent' | 'excused'>>({});
   const [saving, setSaving] = useState(false);
+  const [seeding, setSeeding] = useState(false);
 
   const defaultBranchId =
     selectedBranchId !== ALL_BRANCHES_ID ? selectedBranchId : branches[0]?.branchId || '';
@@ -72,11 +94,38 @@ export function DepartmentsView({
 
   const filtered = useMemo(
     () =>
-      departments.filter((d) =>
-        selectedBranchId === ALL_BRANCHES_ID ? true : d.branchId === selectedBranchId
-      ),
-    [departments, selectedBranchId]
+      departments.filter((d) => {
+        if (selectedBranchId !== ALL_BRANCHES_ID && d.branchId !== selectedBranchId) return false;
+        return canAccessDepartment(profile, d.id);
+      }),
+    [departments, selectedBranchId, profile]
   );
+
+  const handleSeedStandard = async () => {
+    const targets =
+      selectedBranchId !== ALL_BRANCHES_ID
+        ? branches.filter((b) => b.branchId === selectedBranchId)
+        : branches;
+    if (targets.length === 0) return;
+    setSeeding(true);
+    try {
+      let totalCreated = 0;
+      for (const b of targets) {
+        const createdCount = await seedStandardDepartmentsForBranch(profile, b, departments);
+        totalCreated += createdCount;
+      }
+      if (totalCreated === 0) {
+        toast.info('Standard departments (Choir, Ushers, Youth, Media, Protocol) are already set up.');
+      } else {
+        toast.success(`Added ${totalCreated} standard department${totalCreated === 1 ? '' : 's'}.`);
+      }
+      await onRefresh();
+    } catch {
+      toast.error('Could not seed standard departments. Check branch permissions.');
+    } finally {
+      setSeeding(false);
+    }
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -138,12 +187,71 @@ export function DepartmentsView({
     setSaving(true);
     try {
       await assignMemberToDepartment(profile, assignDept, member, roleLabel);
+      const branch = branches.find((b) => b.branchId === assignDept.branchId);
+      void syncDepartmentMembershipToSql({
+        membershipId: `${assignDept.id}_${member.id}`,
+        branchId: assignDept.branchId,
+        branchName: branch?.name,
+        branchCode: branch?.code,
+        departmentId: assignDept.id,
+        departmentName: assignDept.name,
+        memberId: member.id,
+        memberName: `${member.firstName} ${member.lastName}`.trim(),
+        memberEmail: member.email || '',
+        roleLabel: roleLabel.trim(),
+      });
       toast.success(`Assigned ${member.firstName} to ${assignDept.name}.`);
       setSelectedMemberId('');
       setRoleLabel('');
       await onRefresh();
     } catch {
       toast.error('Could not assign member.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openRollCall = (dept: Department) => {
+    const deptMembers = memberships.filter((mm) => mm.departmentId === dept.id);
+    const initial: Record<string, 'present' | 'absent' | 'excused'> = {};
+    for (const mm of deptMembers) initial[mm.memberId] = 'present';
+    setRollCallDept(dept);
+    setRollCallDate(new Date().toISOString().slice(0, 10));
+    setRollCallTitle(`${dept.name} Meeting`);
+    setRollCallMarks(initial);
+  };
+
+  const handleSaveRollCall = async () => {
+    if (!rollCallDept) return;
+    const branch = branches.find((b) => b.branchId === rollCallDept.branchId);
+    const deptMembers = memberships.filter((mm) => mm.departmentId === rollCallDept.id);
+    if (!branch || deptMembers.length === 0) {
+      toast.info('Assign members to this department before taking roll call.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const entries = deptMembers.map((mm) => ({
+        memberId: mm.memberId,
+        memberName: mm.memberName,
+        status: rollCallMarks[mm.memberId] || 'present',
+      }));
+      await recordDepartmentAttendanceBatch({
+        actor: profile,
+        branch,
+        department: rollCallDept,
+        sessionDate: rollCallDate,
+        serviceTitle: rollCallTitle,
+        entries,
+      });
+      const presentCount = entries.filter((e) => e.status === 'present').length;
+      toast.success(
+        `Roll call saved for ${rollCallDept.name}: ${presentCount}/${entries.length} present.`
+      );
+      setRollCallDept(null);
+      await onRefresh();
+    } catch {
+      toast.error('Could not save roll call.');
     } finally {
       setSaving(false);
     }
@@ -159,25 +267,64 @@ export function DepartmentsView({
     }
   };
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
-            Departments & Ministries
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
-            Organize choir, ushering, media, prayer, youth, welfare, and outreach teams across branches.
+  if (!allowed) {
+    return (
+      <div className="space-y-5">
+        <SaasPageHeader
+          breadcrumbs={[
+            { label: 'Dashboard' },
+            { label: 'Groups & Departments' },
+          ]}
+          title="Groups & Departments"
+          description="Department coordination and ministry rosters."
+        />
+        <div className="glc-card p-10 text-center max-w-2xl">
+          <div className="mx-auto mb-3 h-11 w-11 rounded-full bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+            <Shield className="h-5 w-5" />
+          </div>
+          <h2 className="text-base font-semibold text-[#172B18]">
+            Restricted Module
+          </h2>
+          <p className="mt-1.5 text-sm text-[#64748B] leading-relaxed">
+            Department coordination is not available for Financial Secretary accounts in accordance with role separation controls.
           </p>
         </div>
-
-        {canWrite && branches.length > 0 && (
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" />
-            New Department
-          </Button>
-        )}
       </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard' },
+          { label: 'Groups & Departments' },
+        ]}
+        title="Groups & Departments"
+        description="Coordinate leaders, members, and meeting schedules for ministries across every branch."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {canEmail && onOpenScheduler && (
+              <Button variant="outline" onClick={onOpenScheduler}>
+                <Mail className="h-4 w-4" />
+                Email Scheduler
+              </Button>
+            )}
+            {canWrite && branches.length > 0 && (
+              <Button variant="outline" onClick={() => void handleSeedStandard()} disabled={seeding}>
+                <Sparkles className="h-4 w-4" />
+                {seeding ? 'Seeding…' : 'Seed Standard Departments'}
+              </Button>
+            )}
+            {canWrite && branches.length > 0 && (
+              <Button onClick={openCreate}>
+                <Plus className="h-4 w-4" />
+                New Department
+              </Button>
+            )}
+          </div>
+        }
+      />
 
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -236,7 +383,13 @@ export function DepartmentsView({
                   </dl>
                 </div>
 
-                <div className="flex items-center gap-2 pt-3 border-t border-[#E2E8E2]">
+                <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#E2E8E2]">
+                  {canRollCall && (
+                    <Button variant="outline" size="sm" onClick={() => openRollCall(dept)}>
+                      <ClipboardCheck className="h-3.5 w-3.5" />
+                      Roll Call
+                    </Button>
+                  )}
                   {canWrite && (
                     <>
                       <Button variant="outline" size="sm" onClick={() => setAssignDept(dept)}>
@@ -416,6 +569,103 @@ export function DepartmentsView({
                 </ul>
               )}
             </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Department Attendance Roll Call Modal */}
+      <Modal
+        open={Boolean(rollCallDept)}
+        onClose={() => setRollCallDept(null)}
+        title={rollCallDept ? `${rollCallDept.name} — Attendance Roll Call` : 'Attendance Roll Call'}
+        description="Mark each member Present, Absent, or Excused for this meeting."
+        size="md"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setRollCallDept(null)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void handleSaveRollCall()}
+              disabled={saving || !rollCallDept || memberships.filter((m) => m.departmentId === rollCallDept?.id).length === 0}
+            >
+              {saving ? 'Saving…' : 'Save Roll Call'}
+            </Button>
+          </>
+        }
+      >
+        {rollCallDept && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#172B18] mb-1">Meeting Date</label>
+                <input
+                  type="date"
+                  value={rollCallDate}
+                  onChange={(e) => setRollCallDate(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#172B18] mb-1">Service / Meeting</label>
+                <input
+                  type="text"
+                  value={rollCallTitle}
+                  onChange={(e) => setRollCallTitle(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            {memberships.filter((mm) => mm.departmentId === rollCallDept.id).length === 0 ? (
+              <p className="text-xs text-[#64748B] py-6 text-center">
+                No members are assigned to this department yet. Add members to take roll call.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#E2E8E2] border border-[#E2E8E2] rounded-xl overflow-hidden">
+                {memberships
+                  .filter((mm) => mm.departmentId === rollCallDept.id)
+                  .map((mm) => {
+                    const current = rollCallMarks[mm.memberId] || 'present';
+                    return (
+                      <li
+                        key={mm.id}
+                        className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-[#172B18] truncate">{mm.memberName}</p>
+                          {mm.roleLabel && <p className="text-xs text-[#64748B]">{mm.roleLabel}</p>}
+                        </div>
+                        <div className="inline-flex rounded-full border border-[#E2E8E2] p-0.5 bg-[#F5F7F5] shrink-0">
+                          {(['present', 'absent', 'excused'] as const).map((st) => {
+                            const active = current === st;
+                            const activeStyle =
+                              st === 'present'
+                                ? 'bg-[#06602B] text-white'
+                                : st === 'absent'
+                                ? 'bg-[#B91C1C] text-white'
+                                : 'bg-[#FEBF29] text-[#172B18]';
+                            return (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() =>
+                                  setRollCallMarks((prev) => ({ ...prev, [mm.memberId]: st }))
+                                }
+                                className={`px-3 py-1 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
+                                  active ? activeStyle : 'text-[#475569] hover:text-[#172B18]'
+                                }`}
+                              >
+                                {st}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </li>
+                    );
+                  })}
+              </ul>
+            )}
           </div>
         )}
       </Modal>

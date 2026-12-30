@@ -1,44 +1,59 @@
+import { useMemo } from 'react';
 import {
   ArrowRight,
   Building2,
   Calendar,
-  CheckCircle2,
-  ClipboardCheck,
   History,
+  MapPin,
   Plus,
   ShieldCheck,
-  UserPlus,
-  Users,
-  UsersRound,
-  Wallet,
 } from 'lucide-react';
 import {
-  Bar,
-  BarChart,
+  Area,
+  AreaChart,
   CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import { computeBranchSummary } from '../../lib/branchUtils';
-import { ALL_BRANCHES_ID, CHURCH_TAGLINE, ROLE_MAP } from '../../lib/constants';
+import { ALL_BRANCHES_ID, CHURCH_TAGLINE } from '../../lib/constants';
+import {
+  buildAttendanceSparkline,
+  buildAttendanceTrend,
+  buildBranchStatusSegments,
+  buildMemberSparkline,
+  buildVisitorSparkline,
+  computeMonthlyGivingSummary,
+  GLC_CHART_PALETTE,
+  selectUpcomingEvents,
+} from '../../lib/dashboardCharts';
 import { formatGHS } from '../../lib/phase34Utils';
-import { canCreateBranch, isHQAdmin } from '../../lib/rbac';
-import { formatTimestamp } from '../../lib/utils';
+import { canCreateBranch, canViewFinance, isHQAdmin } from '../../lib/rbac';
+import { downloadCsv, formatDateOnly, formatTimestamp } from '../../lib/utils';
 import type {
+  AttendanceSession,
   AuditLog,
   Branch,
   Church,
+  ChurchEvent,
+  FinanceTransaction,
+  Member,
   ModuleId,
   UserProfile,
+  Visitor,
 } from '../../types/chms';
-import { Button } from '../ui/Button';
-import { AnimatedNumber, FadeIn } from '../ui/MotionPrimitives';
 import { useInteractionPreferences } from '../../contexts/InteractionPreferencesContext';
+import { Button } from '../ui/Button';
+import { FadeIn } from '../ui/MotionPrimitives';
+import {
+  CollapsibleOverviewCard,
+  SaasPageHeader,
+  SemicircleGaugeChart,
+  SoftStatusLabel,
+  SparklineStatCard,
+} from '../ui/SaasPrimitives';
 
 interface DashboardViewProps {
   church: Church | null;
@@ -53,23 +68,15 @@ interface DashboardViewProps {
   upcomingEventsCount?: number;
   netBalanceGHS?: number | null;
   pendingApprovals?: number;
+  members?: Member[];
+  visitors?: Visitor[];
+  attendanceSessions?: AttendanceSession[];
+  events?: ChurchEvent[];
+  transactions?: FinanceTransaction[];
   loadingAudit: boolean;
   initializing: boolean;
   onInitializeOrg: () => Promise<void>;
   onNavigate: (moduleId: ModuleId) => void;
-}
-
-function getBranchConfiguredCount(b: Branch): { configured: number; total: number } {
-  const fields = [
-    Boolean(b.location?.trim()),
-    Boolean(b.address?.trim()),
-    Boolean(b.contactNumber?.trim()),
-    Boolean(b.email?.trim()),
-    Boolean(b.pastorName?.trim()),
-    Boolean(b.adminName?.trim()),
-    Boolean(b.openingDate?.trim()),
-  ];
-  return { configured: fields.filter(Boolean).length, total: fields.length };
 }
 
 function getGreeting(): string {
@@ -79,32 +86,22 @@ function getGreeting(): string {
   return 'Good evening';
 }
 
-const ROADMAP_ITEMS: Array<{
-  id: ModuleId;
-  title: string;
-  phase: string;
-  icon: typeof UsersRound;
-}> = [
-  { id: 'members', title: 'Members', phase: 'Phase 3', icon: UsersRound },
-  { id: 'attendance', title: 'Attendance', phase: 'Phase 3', icon: ClipboardCheck },
-  { id: 'visitors', title: 'Visitors', phase: 'Phase 3', icon: UserPlus },
-  { id: 'finance', title: 'Finance (GH₵)', phase: 'Phase 4', icon: Wallet },
-  { id: 'events', title: 'Events', phase: 'Phase 3', icon: Calendar },
-];
-
 export function DashboardView({
   church,
   profile,
   branches,
   selectedBranchId,
   auditLogs,
-  userCount,
   memberCount = 0,
   visitorCount = 0,
   attendanceAvg = 0,
-  upcomingEventsCount = 0,
   netBalanceGHS = null,
   pendingApprovals = 0,
+  members = [],
+  visitors = [],
+  attendanceSessions = [],
+  events = [],
+  transactions = [],
   loadingAudit,
   initializing,
   onInitializeOrg,
@@ -113,116 +110,130 @@ export function DashboardView({
   const { effectiveReducedMotion } = useInteractionPreferences();
   const hq = isHQAdmin(profile);
   const canAdd = canCreateBranch(profile);
+  const financeAllowed = canViewFinance(profile);
   const isAll = selectedBranchId === ALL_BRANCHES_ID;
-  const scopedBranches = isAll
-    ? branches
-    : branches.filter((b) => b.branchId === selectedBranchId);
-  const summary = computeBranchSummary(scopedBranches);
+  const scopedBranches = useMemo(
+    () => (isAll ? branches : branches.filter((b) => b.branchId === selectedBranchId)),
+    [branches, isAll, selectedBranchId]
+  );
   const activeBranch = !isAll ? scopedBranches[0] : null;
   const orgInitialized = Boolean(church?.initialized);
+  const branchSummary = useMemo(() => computeBranchSummary(scopedBranches), [scopedBranches]);
+  const branchStatusData = useMemo(() => buildBranchStatusSegments(scopedBranches), [scopedBranches]);
+
+  const memberSpark = useMemo(() => buildMemberSparkline(members), [members]);
+  const attendanceTrend = useMemo(
+    () => buildAttendanceTrend(attendanceSessions, 8),
+    [attendanceSessions]
+  );
+  const attendanceSpark = useMemo(
+    () => buildAttendanceSparkline(attendanceSessions),
+    [attendanceSessions]
+  );
+  const visitorSpark = useMemo(() => buildVisitorSparkline(visitors), [visitors]);
+  const givingSummary = useMemo(
+    () => computeMonthlyGivingSummary(transactions),
+    [transactions]
+  );
+  const upcomingEvents = useMemo(() => selectUpcomingEvents(events, 5), [events]);
+
+  const latestAttendanceTotal =
+    attendanceTrend.length > 0 ? attendanceTrend[attendanceTrend.length - 1].total : attendanceAvg;
+  const prevAttendanceTotal =
+    attendanceTrend.length > 1 ? attendanceTrend[attendanceTrend.length - 2].total : 0;
+  const attendanceDeltaPct =
+    prevAttendanceTotal > 0
+      ? Math.round(((latestAttendanceTotal - prevAttendanceTotal) / prevAttendanceTotal) * 1000) / 10
+      : null;
 
   const firstName = (profile.displayName || 'Administrator').trim().split(/\s+/)[0];
-  const todayLabel = new Intl.DateTimeFormat('en-GH', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  }).format(new Date());
+  const scopeLabel = isAll ? 'All Branches' : activeBranch?.name || 'Branch Scope';
 
-  const readinessChartData = scopedBranches.map((b) => {
-    const { configured, total } = getBranchConfiguredCount(b);
-    return {
-      name: b.name.replace(' Branch', ''),
-      configured,
-      remaining: total - configured,
-    };
-  });
-
-  const statusDistribution = [
-    { name: 'Active', value: summary.active, color: '#06602B' },
-    { name: 'Inactive', value: summary.inactive, color: '#FEBF29' },
-    { name: 'Archived', value: summary.archived, color: '#94A3B8' },
-  ].filter((item) => item.value > 0);
-
-  const avgCompletionPct =
-    scopedBranches.length === 0
-      ? 0
-      : Math.round(
-          (scopedBranches.reduce((acc, b) => {
-            const c = getBranchConfiguredCount(b);
-            return acc + c.configured / c.total;
-          }, 0) /
-            scopedBranches.length) *
-            100
-        );
+  const handleExportSummary = () => {
+    downloadCsv(
+      `gracelove-dashboard-summary-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Metric', 'Scope', 'Value'],
+      [
+        ['Total Members', scopeLabel, String(memberCount)],
+        ['Average Service Attendance', scopeLabel, String(attendanceAvg)],
+        ['Latest Service Attendance', scopeLabel, String(latestAttendanceTotal)],
+        [
+          'Approved Giving This Month (GH₵)',
+          scopeLabel,
+          financeAllowed ? String(givingSummary.totalThisMonth) : 'Restricted',
+        ],
+        ['New Visitors Logged', scopeLabel, String(visitorCount)],
+        ['Active Branches', scopeLabel, String(branchSummary.active)],
+        ['Upcoming Events', scopeLabel, String(upcomingEvents.length)],
+      ]
+    );
+  };
 
   return (
     <div className="space-y-6">
-      {/* Executive Welcome Hero */}
+      {/* Page Header: Breadcrumbs + Title + Primary CTA */}
       <FadeIn>
-        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-[#E2E8E2]">
-          <div>
-            <p className="text-xs font-medium text-[#64748B]">
-              {todayLabel} · {isAll ? 'All Branches' : activeBranch?.name || 'Branch Scope'}
-            </p>
-            <h1 className="mt-1.5 text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-[#172B18]">
-              {getGreeting()}, {firstName}
-            </h1>
-            <p className="mt-1 text-sm text-[#64748B]">
-              {church?.tagline || CHURCH_TAGLINE}.{' '}
-              {isAll
-                ? 'Live multi-branch overview calculated directly from Cloud Firestore.'
-                : 'Profile readiness and verified activity scoped strictly to this branch.'}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Button variant="outline" size="md" onClick={() => onNavigate('audit')}>
-              <History className="h-4 w-4 text-[#64748B]" />
-              Audit Log
-            </Button>
-            {canAdd && orgInitialized && (
-              <Button size="md" onClick={() => onNavigate('branches')}>
-                <Plus className="h-4 w-4" />
-                Manage Branches
-              </Button>
-            )}
-            {hq && !orgInitialized && (
-              <Button
-                variant="gold"
-                size="md"
-                disabled={initializing}
-                onClick={() => void onInitializeOrg()}
-              >
-                {initializing ? 'Initializing…' : 'Initialize GraceLove Chapel'}
-              </Button>
-            )}
-          </div>
-        </section>
+        <SaasPageHeader
+          breadcrumbs={[
+            { label: church?.name || 'GraceLove Chapel' },
+            { label: 'Dashboard' },
+          ]}
+          title={`${getGreeting()}, ${firstName}`}
+          description={`${church?.tagline || CHURCH_TAGLINE}. Overview of members, attendance, giving, and upcoming programmes for ${scopeLabel}.`}
+          actions={
+            <>
+              {hq && !orgInitialized ? (
+                <Button
+                  variant="gold"
+                  size="md"
+                  disabled={initializing}
+                  onClick={() => void onInitializeOrg()}
+                >
+                  {initializing ? 'Initializing…' : 'Initialize GraceLove Chapel'}
+                </Button>
+              ) : (
+                <>
+                  <Button variant="outline" size="md" onClick={() => onNavigate('attendance')}>
+                    Record Attendance
+                  </Button>
+                  {canAdd ? (
+                    <Button size="md" onClick={() => onNavigate('branches')}>
+                      <Plus className="h-4 w-4" />
+                      Add Location
+                    </Button>
+                  ) : (
+                    <Button size="md" onClick={() => onNavigate('members')}>
+                      <Plus className="h-4 w-4" />
+                      Members
+                    </Button>
+                  )}
+                </>
+              )}
+            </>
+          }
+        />
       </FadeIn>
 
-      {/* First-Run Initialization Banner */}
+      {/* First-Run Initialization Prompt */}
       {!orgInitialized && (
         <FadeIn delay={0.04}>
-          <div className="glc-card p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="bg-white border border-[#F5DF9A] rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-[0_1px_3px_rgba(23,43,24,0.03)]">
             <div className="max-w-2xl">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#06602B]">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#8A6100]">
                 <ShieldCheck className="h-4 w-4 text-[#FEBF29]" />
-                <span>Phase 2 Database Initialization</span>
+                <span>Organization Setup Required</span>
               </div>
-              <h2 className="mt-1.5 text-lg font-semibold text-[#172B18]">
+              <h2 className="mt-1 text-base font-semibold text-[#172B18]">
                 Set up GraceLove Chapel with Duase Branch and KNUST Branch
               </h2>
-              <p className="mt-1 text-sm text-[#64748B] leading-relaxed">
-                This one-time action creates the organization document and initializes both
-                active branches in Cloud Firestore. Optional profile details stay blank until
-                configured by an authorized administrator.
+              <p className="mt-1 text-sm text-[#64748B]">
+                Run this one-time setup to create the organization profile and initialize both active branches in Cloud Firestore.
               </p>
             </div>
             {hq && (
               <Button
                 variant="gold"
-                size="lg"
+                size="md"
                 disabled={initializing}
                 onClick={() => void onInitializeOrg()}
                 className="shrink-0"
@@ -234,417 +245,301 @@ export function DashboardView({
         </FadeIn>
       )}
 
-      {/* Asymmetric Executive KPI Grid */}
-      <section
-        aria-label="Key organization metrics"
-        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-4"
+      {/* Collapsible Overview Section with Sparkline KPIs + Attendance Trend + Status Gauge */}
+      <CollapsibleOverviewCard
+        title="Church Overview"
+        filterSlot={
+          <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#ECF4EF] border border-[#DCE6DE] text-xs font-semibold text-[#06602B]">
+            <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {scopeLabel}
+          </span>
+        }
+        updatedLabel="Live from Firestore"
+        onExport={handleExportSummary}
+        exportLabel="Export"
       >
-        {/* Dominant Brand Highlight Card */}
-        <FadeIn delay={0.05} className="xl:col-span-4">
-          <div
-            className="h-full rounded-2xl bg-[#06602B] text-white p-6 flex flex-col justify-between gap-5 relative overflow-hidden"
-            style={{ boxShadow: 'var(--glc-shadow-card)' }}
-          >
-            <div
-              aria-hidden="true"
-              className="absolute -bottom-16 -right-12 h-40 w-40 rounded-full border-[20px] border-[#FEBF29]/12 pointer-events-none"
+        {/* 4 Sparkline KPI Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <SparklineStatCard
+            kicker="Congregation"
+            label="Total Members"
+            value={memberCount}
+            subtitle={isAll ? `${branchSummary.active} active branches` : activeBranch?.code || 'Branch'}
+            data={memberSpark}
+            strokeColor={GLC_CHART_PALETTE.greenDeep}
+            fillId="glc-spark-members"
+            reducedMotion={effectiveReducedMotion}
+            onClick={() => onNavigate('members')}
+          />
+
+          <SparklineStatCard
+            kicker="Services"
+            label="Weekly Attendance"
+            value={latestAttendanceTotal}
+            deltaPct={attendanceDeltaPct}
+            subtitle={`Avg ${attendanceAvg} per service`}
+            data={attendanceSpark}
+            strokeColor={GLC_CHART_PALETTE.greenMid}
+            fillId="glc-spark-attendance"
+            reducedMotion={effectiveReducedMotion}
+            onClick={() => onNavigate('attendance')}
+          />
+
+          <SparklineStatCard
+            kicker="Stewardship"
+            label="Giving This Month"
+            value={financeAllowed ? givingSummary.totalThisMonth : 0}
+            formatter={financeAllowed ? formatGHS : () => 'Restricted'}
+            deltaPct={financeAllowed && givingSummary.totalPreviousMonth > 0 ? givingSummary.deltaPct : null}
+            subtitle={
+              financeAllowed
+                ? pendingApprovals > 0
+                  ? `${pendingApprovals} pending approval`
+                  : netBalanceGHS !== null
+                  ? `Net ${formatGHS(netBalanceGHS)}`
+                  : 'Approved income (GH₵)'
+                : 'Finance role required'
+            }
+            data={givingSummary.sparkline}
+            strokeColor={GLC_CHART_PALETTE.gold}
+            fillId="glc-spark-giving"
+            reducedMotion={effectiveReducedMotion}
+            onClick={() => onNavigate('finance')}
+          />
+
+          <SparklineStatCard
+            kicker="Outreach"
+            label="New Visitors"
+            value={visitorCount}
+            subtitle={`${visitors.filter((v) => v.status === 'new' || v.status === 'contacted').length} open follow-up`}
+            data={visitorSpark}
+            strokeColor={GLC_CHART_PALETTE.greenLight}
+            fillId="glc-spark-visitors"
+            reducedMotion={effectiveReducedMotion}
+            onClick={() => onNavigate('visitors')}
+          />
+        </div>
+
+        {/* Attendance Trend + Branch Network Semicircle Gauge */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+          <div className="xl:col-span-8 bg-[#FBFCFB] border border-[#E2E8E2] rounded-xl p-5 flex flex-col">
+            <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+              <div>
+                <p className="text-[11px] font-medium text-[#64748B]">Analytics</p>
+                <h3 className="mt-0.5 text-[15px] font-semibold text-[#172B18]">
+                  Attendance Trend
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('attendance')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#06602B] hover:underline cursor-pointer whitespace-nowrap"
+              >
+                Open Attendance
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {attendanceTrend.length === 0 ? (
+              <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center text-center border border-dashed border-[#DCE6DE] rounded-xl p-6">
+                <p className="text-sm font-medium text-[#172B18]">No attendance sessions yet</p>
+                <p className="mt-1 text-xs text-[#64748B] max-w-sm">
+                  Record your first Sunday or midweek service to see live attendance trends here.
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => onNavigate('attendance')}
+                >
+                  Record Service Attendance
+                </Button>
+              </div>
+            ) : (
+              <div className="flex-1 min-h-[230px] w-full">
+                <ResponsiveContainer width="100%" height={230}>
+                  <AreaChart
+                    data={attendanceTrend}
+                    margin={{ top: 8, right: 12, left: -16, bottom: 2 }}
+                  >
+                    <defs>
+                      <linearGradient id="glc-att-area-total" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#06602B" stopOpacity={0.22} />
+                        <stop offset="95%" stopColor="#06602B" stopOpacity={0.01} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fill: '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }}
+                      axisLine={{ stroke: '#E2E8E2' }}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fill: '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#172B18',
+                        border: 'none',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        fontFamily: '"Plus Jakarta Sans", sans-serif',
+                        color: '#FFFFFF',
+                        boxShadow: '0 8px 20px rgba(23,43,24,0.2)',
+                      }}
+                      itemStyle={{ color: '#FFFFFF' }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="total"
+                      name="Total Attendance"
+                      stroke="#06602B"
+                      strokeWidth={2.5}
+                      fillOpacity={1}
+                      fill="url(#glc-att-area-total)"
+                      isAnimationActive={!effectiveReducedMotion}
+                      animationDuration={480}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="adults"
+                      name="Adults"
+                      stroke="#FEBF29"
+                      strokeWidth={2}
+                      fillOpacity={0}
+                      isAnimationActive={!effectiveReducedMotion}
+                      animationDuration={480}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center gap-5 text-xs text-[#64748B]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#06602B]" aria-hidden="true" />
+                Total Attendance
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#FEBF29]" aria-hidden="true" />
+                Adults
+              </span>
+            </div>
+          </div>
+
+          <div className="xl:col-span-4">
+            <SemicircleGaugeChart
+              kicker="Network"
+              title="Church Locations"
+              centerLabel="Total Count"
+              centerValue={branchStatusData.total}
+              segments={branchStatusData.segments}
+              footerItems={[
+                { label: 'Active', value: branchStatusData.active, color: GLC_CHART_PALETTE.greenDeep },
+                { label: 'Inactive', value: branchStatusData.inactive, color: GLC_CHART_PALETTE.gold },
+                { label: 'Archived', value: branchStatusData.archived, color: GLC_CHART_PALETTE.slateMuted },
+              ]}
+              reducedMotion={effectiveReducedMotion}
             />
-            <div className="relative z-10 flex items-center justify-between gap-3">
-              <p className="text-xs font-medium text-white/80">
-                {isAll ? 'Active Branches' : 'Branch Profile Readiness'}
-              </p>
-              <div className="h-8 w-8 rounded-lg bg-white/10 text-[#FEBF29] flex items-center justify-center shrink-0">
-                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              </div>
-            </div>
-
-            <div className="relative z-10">
-              <div className="h-0.5 w-8 bg-[#FEBF29] rounded-full mb-3" aria-hidden="true" />
-              <p className="text-4xl font-bold tracking-[-0.03em] tabular-nums">
-                {isAll ? (
-                  <AnimatedNumber value={summary.active} />
-                ) : (
-                  <>
-                    <AnimatedNumber value={avgCompletionPct} />
-                    <span>%</span>
-                  </>
-                )}
-              </p>
-              <p className="mt-1.5 text-xs text-white/80">
-                {isAll
-                  ? `${summary.initialCount} initial · ${summary.addedCount} added · ${avgCompletionPct}% avg readiness`
-                  : activeBranch
-                  ? `${activeBranch.name} (${activeBranch.code})`
-                  : 'Select a branch to inspect details'}
-              </p>
-            </div>
           </div>
-        </FadeIn>
+        </div>
+      </CollapsibleOverviewCard>
 
-        {/* Secondary Crisp White Metric Cards */}
-        <FadeIn delay={0.09} className="xl:col-span-8">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 h-full">
-            <div className="glc-card p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-[#64748B]">
-                  {isAll ? 'Total Branches' : 'Branch Code'}
-                </p>
-                <Building2 className="h-4 w-4 text-[#06602B] shrink-0" aria-hidden="true" />
-              </div>
-              <div>
-                <p className="text-3xl font-bold tracking-[-0.025em] text-[#172B18] tabular-nums">
-                  {isAll ? (
-                    <AnimatedNumber value={summary.total} />
-                  ) : (
-                    activeBranch?.code || '—'
-                  )}
-                </p>
-                <p className="mt-1 text-xs text-[#64748B] truncate">
-                  {isAll
-                    ? `${summary.inactive} inactive · ${summary.archived} archived`
-                    : activeBranch
-                    ? `Status: ${activeBranch.status}`
-                    : 'No branch selected'}
-                </p>
-              </div>
-            </div>
-
-            <div className="glc-card p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-[#64748B]">
-                  {isAll ? 'Registered Users' : 'Role Scope'}
-                </p>
-                <Users className="h-4 w-4 text-[#06602B] shrink-0" aria-hidden="true" />
-              </div>
-              <div>
-                <p className="text-3xl font-bold tracking-[-0.025em] text-[#172B18] tabular-nums">
-                  {isAll ? (
-                    userCount === null ? (
-                      '—'
-                    ) : (
-                      <AnimatedNumber value={userCount} />
-                    )
-                  ) : (
-                    ROLE_MAP[profile.role]?.scope || 'Branch'
-                  )}
-                </p>
-                <p className="mt-1 text-xs text-[#64748B] truncate">
-                  {isAll
-                    ? userCount === null
-                      ? 'Visible to HQ admins'
-                      : 'Verified portal accounts'
-                    : ROLE_MAP[profile.role]?.label || profile.role}
-                </p>
-              </div>
-            </div>
-
-            <div className="glc-card p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-[#64748B]">
-                  {netBalanceGHS === null ? 'Reporting Currency' : 'Approved Net Balance'}
-                </p>
-                <Wallet className="h-4 w-4 text-[#06602B] shrink-0" aria-hidden="true" />
-              </div>
-              <div>
-                <p className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-[#172B18] tabular-nums truncate">
-                  {netBalanceGHS === null ? (
-                    church?.currencySymbol || 'GH₵'
-                  ) : (
-                    <AnimatedNumber value={netBalanceGHS} formatter={formatGHS} />
-                  )}
-                </p>
-                <p className="mt-1 text-xs text-[#64748B] truncate">
-                  {netBalanceGHS === null
-                    ? 'Restricted to finance roles'
-                    : pendingApprovals > 0
-                    ? `${pendingApprovals} pending approval${pendingApprovals === 1 ? '' : 's'}`
-                    : 'Ghana Cedis (GH₵) ledger'}
-                </p>
-              </div>
-            </div>
-          </div>
-        </FadeIn>
-      </section>
-
-      {/* Visualizations Row: Readiness Bar Chart + Status Distribution Donut */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        <div className="xl:col-span-8 glc-card p-6 flex flex-col">
-          <div className="flex items-start justify-between gap-4 mb-5">
+      {/* Bottom Row: Upcoming Events + Activity Timeline */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+        {/* Upcoming Events Card */}
+        <section className="xl:col-span-7 bg-white border border-[#E2E8E2] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] overflow-hidden flex flex-col">
+          <div className="px-6 py-4 border-b border-[#E2E8E2] flex items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-semibold text-[#172B18]">
-                Branch Configuration Readiness
-              </h2>
+              <h2 className="text-[15px] font-semibold text-[#172B18]">Upcoming Events</h2>
               <p className="mt-0.5 text-xs text-[#64748B]">
-                Configured vs. pending optional profile fields across authorized branches (max 7 fields per branch)
+                Published and scheduled programmes across {scopeLabel}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('branches')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#06602B] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => onNavigate('events')}
+              className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[#ECF4EF] hover:bg-[#DFECE4] text-xs font-semibold text-[#06602B] transition-colors cursor-pointer whitespace-nowrap"
             >
-              Open Directory
+              View Calendar
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {readinessChartData.length === 0 ? (
-            <div className="flex-1 min-h-[240px] flex items-center justify-center text-sm text-[#64748B] border border-dashed border-[#E2E8E2] rounded-xl">
-              Initialize branches to view configuration readiness.
-            </div>
-          ) : (
-            <div className="flex-1 min-h-[250px] w-full">
-              <ResponsiveContainer width="100%" height={250}>
-                <BarChart
-                  data={readinessChartData}
-                  margin={{ top: 8, right: 12, left: -16, bottom: 4 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
-                  <XAxis
-                    dataKey="name"
-                    tick={{ fill: '#172B18', fontSize: 12, fontFamily: 'Inter' }}
-                    axisLine={{ stroke: '#E2E8E2' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    allowDecimals={false}
-                    domain={[0, 7]}
-                    tick={{ fill: '#64748B', fontSize: 12, fontFamily: 'Inter' }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    cursor={{ fill: '#F5F7F5' }}
-                    contentStyle={{
-                      fontFamily: 'Inter, sans-serif',
-                      fontSize: '12px',
-                      borderRadius: '10px',
-                      border: '1px solid #E2E8E2',
-                      boxShadow: '0 8px 24px -10px rgba(23,43,24,0.16)',
-                      color: '#172B18',
-                    }}
-                  />
-                  <Bar
-                    dataKey="configured"
-                    name="Configured fields"
-                    stackId="a"
-                    fill="#06602B"
-                    maxBarSize={48}
-                    isAnimationActive={!effectiveReducedMotion}
-                    animationDuration={460}
-                  />
-                  <Bar
-                    dataKey="remaining"
-                    name="Pending setup"
-                    stackId="a"
-                    fill="#FEBF29"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={48}
-                    isAnimationActive={!effectiveReducedMotion}
-                    animationDuration={460}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-
-          <div className="mt-3 flex flex-wrap items-center gap-5 text-xs text-[#64748B]">
-            <span className="inline-flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[#06602B]" aria-hidden="true" />
-              Configured fields
-            </span>
-            <span className="inline-flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[#FEBF29]" aria-hidden="true" />
-              Pending setup
-            </span>
-          </div>
-        </div>
-
-        {/* Status Distribution Donut */}
-        <div className="xl:col-span-4 glc-card p-6 flex flex-col justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-[#172B18]">
-              Branch Status Mix
-            </h2>
-            <p className="mt-0.5 text-xs text-[#64748B]">
-              Distribution across active, inactive, and archived records
-            </p>
-          </div>
-
-          {statusDistribution.length === 0 ? (
-            <div className="flex-1 min-h-[200px] flex items-center justify-center text-sm text-[#64748B] border border-dashed border-[#E2E8E2] rounded-xl my-4">
-              No branch records yet.
-            </div>
-          ) : (
-            <div className="relative h-[200px] w-full my-2">
-              <ResponsiveContainer width="100%" height={200}>
-                <PieChart>
-                  <Pie
-                    data={statusDistribution}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={58}
-                    outerRadius={82}
-                    paddingAngle={2}
-                    strokeWidth={0}
-                    isAnimationActive={!effectiveReducedMotion}
-                    animationDuration={480}
-                  >
-                    {statusDistribution.map((entry) => (
-                      <Cell key={entry.name} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      fontFamily: 'Inter, sans-serif',
-                      fontSize: '12px',
-                      borderRadius: '10px',
-                      border: '1px solid #E2E8E2',
-                      color: '#172B18',
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-2xl font-bold text-[#172B18] tabular-nums">
-                  {summary.total}
-                </span>
-                <span className="text-[11px] text-[#64748B]">
-                  {summary.total === 1 ? 'Branch' : 'Branches'}
-                </span>
+          {upcomingEvents.length === 0 ? (
+            <div className="flex-1 p-10 flex flex-col items-center justify-center text-center">
+              <div className="h-10 w-10 rounded-full bg-[#ECF4EF] text-[#06602B] flex items-center justify-center mb-3">
+                <Calendar className="h-5 w-5" />
               </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-3 gap-2 pt-3 border-t border-[#E2E8E2] text-xs">
-            {[
-              { label: 'Active', value: summary.active, color: '#06602B' },
-              { label: 'Inactive', value: summary.inactive, color: '#FEBF29' },
-              { label: 'Archived', value: summary.archived, color: '#94A3B8' },
-            ].map((item) => (
-              <div key={item.label} className="text-center">
-                <span className="inline-flex items-center gap-1.5 text-[#64748B]">
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: item.color }}
-                    aria-hidden="true"
-                  />
-                  {item.label}
-                </span>
-                <p className="mt-0.5 text-sm font-bold text-[#172B18] tabular-nums">
-                  {item.value}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Branch Snapshot Table + Timeline Activity Feed */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        <div className="xl:col-span-7 glc-card overflow-hidden flex flex-col">
-          <div className="px-6 py-4 border-b border-[#E2E8E2] flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-semibold text-[#172B18]">
-                {isAll ? 'Branch Directory Snapshot' : 'Selected Branch Profile'}
-              </h2>
-              <p className="mt-0.5 text-xs text-[#64748B]">
-                Live Firestore branch records with configuration progress
+              <p className="text-sm font-medium text-[#172B18]">No upcoming events scheduled</p>
+              <p className="mt-1 text-xs text-[#64748B] max-w-sm">
+                Publish a church programme to display it here and send member invitations.
               </p>
-            </div>
-            <Button variant="outline" size="sm" onClick={() => onNavigate('branches')}>
-              View All
-            </Button>
-          </div>
-
-          {scopedBranches.length === 0 ? (
-            <div className="flex-1 p-10 flex items-center justify-center text-sm text-[#64748B]">
-              No branch records available for your current scope.
+              <Button variant="outline" size="sm" className="mt-3" onClick={() => onNavigate('events')}>
+                Create Event
+              </Button>
             </div>
           ) : (
-            <div className="overflow-x-auto flex-1">
-              <table className="w-full text-sm text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
-                    <th className="px-6 py-3">Branch</th>
-                    <th className="px-4 py-3">Code</th>
-                    <th className="px-4 py-3">Setup</th>
-                    <th className="px-6 py-3 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8E2]">
-                  {scopedBranches.map((branch) => {
-                    const { configured, total } = getBranchConfiguredCount(branch);
-                    const pct = Math.round((configured / total) * 100);
-                    return (
-                      <tr
-                        key={branch.branchId}
-                        onClick={() => onNavigate('branches')}
-                        className="hover:bg-[#F5F7F5]/75 transition-colors cursor-pointer"
-                      >
-                        <td className="px-6 py-3.5">
-                          <p className="font-semibold text-[#172B18] whitespace-nowrap">
-                            {branch.name}
-                          </p>
-                          <p className="text-xs text-[#64748B] truncate max-w-[180px]">
-                            {branch.pastorName || branch.location || 'Details pending'}
-                          </p>
-                        </td>
-                        <td className="px-4 py-3.5 text-xs font-medium text-[#172B18] tabular-nums whitespace-nowrap">
-                          {branch.code}
-                        </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap">
-                          <div className="flex items-center gap-2.5 min-w-[110px]">
-                            <div className="flex-1 h-1.5 rounded-full bg-[#E2E8E2] overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-[#06602B] transition-all duration-300"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                            <span className="text-xs text-[#64748B] tabular-nums w-8 text-right">
-                              {configured}/{total}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-6 py-3.5 text-right whitespace-nowrap">
-                          <span
-                            className={`text-xs font-semibold capitalize ${
-                              branch.status === 'active'
-                                ? 'text-[#06602B]'
-                                : branch.status === 'inactive'
-                                ? 'text-[#8A6100]'
-                                : 'text-[#64748B]'
-                            }`}
-                          >
-                            {branch.status}
+            <div className="divide-y divide-[#E2E8E2] flex-1">
+              {upcomingEvents.map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => onNavigate('events')}
+                  className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#F8FAF8] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="h-11 w-11 rounded-xl bg-[#ECF4EF] border border-[#DCE6DE] text-[#06602B] flex flex-col items-center justify-center shrink-0">
+                      <Calendar className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#172B18] truncate">{ev.title}</p>
+                      <p className="mt-0.5 text-xs text-[#64748B] truncate flex items-center gap-2">
+                        <span className="tabular-nums">{formatDateOnly(ev.startDate)}</span>
+                        {ev.venue && (
+                          <span className="inline-flex items-center gap-1 truncate">
+                            <MapPin className="h-3 w-3 shrink-0" />
+                            {ev.venue}
                           </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <SoftStatusLabel
+                    tone={
+                      (ev.publicationStatus || ev.status) === 'published' ||
+                      ev.status === 'upcoming'
+                        ? 'green'
+                        : ev.publicationStatus === 'scheduled'
+                        ? 'gold'
+                        : 'slate'
+                    }
+                  >
+                    {ev.publicationStatus || ev.status}
+                  </SoftStatusLabel>
+                </button>
+              ))}
             </div>
           )}
-        </div>
+        </section>
 
-        {/* Vertical Timeline Activity Feed */}
-        <div className="xl:col-span-5 glc-card p-6 flex flex-col">
+        {/* Activity Timeline */}
+        <section className="xl:col-span-5 bg-white border border-[#E2E8E2] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] p-6 flex flex-col">
           <div className="flex items-start justify-between gap-4 mb-5">
             <div>
-              <h2 className="text-base font-semibold text-[#172B18]">
-                Activity Timeline
-              </h2>
+              <h2 className="text-[15px] font-semibold text-[#172B18]">Activity Timeline</h2>
               <p className="mt-0.5 text-xs text-[#64748B]">
-                Immutable entries recorded in Firestore
+                Recent verified updates from Cloud Firestore
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('audit')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#06602B] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#06602B] hover:underline whitespace-nowrap cursor-pointer"
             >
               View All
               <ArrowRight className="h-3.5 w-3.5" />
@@ -654,20 +549,20 @@ export function DashboardView({
           {loadingAudit ? (
             <div className="space-y-3 py-2">
               {[1, 2, 3, 4].map((n) => (
-                <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />
+                <div key={n} className="h-12 rounded-xl bg-[#F5F7F5] animate-pulse" />
               ))}
             </div>
           ) : auditLogs.length === 0 ? (
-            <div className="flex-1 min-h-[200px] flex flex-col items-center justify-center text-center border border-dashed border-[#E2E8E2] rounded-xl p-6">
+            <div className="flex-1 min-h-[180px] flex flex-col items-center justify-center text-center border border-dashed border-[#DCE6DE] rounded-xl p-6">
               <History className="h-5 w-5 text-[#64748B] mb-2" />
               <p className="text-sm font-medium text-[#172B18]">No activity recorded yet</p>
               <p className="mt-1 text-xs text-[#64748B]">
-                Organization initialization, branch edits, and access changes appear here automatically.
+                Member updates, branch changes, and approvals appear here automatically.
               </p>
             </div>
           ) : (
             <ol className="relative flex-1 space-y-4 pl-5 before:content-[''] before:absolute before:left-[6px] before:top-2 before:bottom-2 before:w-px before:bg-[#E2E8E2]">
-              {auditLogs.slice(0, 6).map((entry) => (
+              {auditLogs.slice(0, 5).map((entry) => (
                 <li key={entry.id} className="relative">
                   <span
                     aria-hidden="true"
@@ -681,61 +576,8 @@ export function DashboardView({
               ))}
             </ol>
           )}
-        </div>
-      </section>
-
-      {/* Quick Access to Live Operational Modules */}
-      <section aria-label="Church management modules">
-        <div className="flex items-center justify-between gap-4 mb-3">
-          <h2 className="text-sm font-semibold text-[#172B18]">
-            Operational Modules
-          </h2>
-          <span className="text-xs text-[#64748B]">
-            Live branch-scoped Firestore records
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {ROADMAP_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const subtitle =
-              item.id === 'members'
-                ? `${memberCount} registered`
-                : item.id === 'attendance'
-                ? attendanceAvg > 0
-                  ? `${attendanceAvg} avg attendance`
-                  : 'Log services'
-                : item.id === 'visitors'
-                ? `${visitorCount} logged`
-                : item.id === 'finance'
-                ? netBalanceGHS === null
-                  ? 'Role-gated (GH₵)'
-                  : pendingApprovals > 0
-                  ? `${pendingApprovals} pending review`
-                  : formatGHS(netBalanceGHS)
-                : `${upcomingEventsCount} upcoming`;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onNavigate(item.id)}
-                className="glc-card-interactive p-4 text-left flex flex-col justify-between gap-3 cursor-pointer group"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="h-8 w-8 rounded-lg bg-[#ECF4EF] text-[#06602B] flex items-center justify-center shrink-0">
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <ArrowRight className="h-3.5 w-3.5 text-[#94A3B8] group-hover:text-[#06602B] group-hover:translate-x-0.5 transition-all" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-[#172B18]">{item.title}</p>
-                  <p className="text-[11px] text-[#64748B] mt-0.5 tabular-nums truncate">{subtitle}</p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   );
 }

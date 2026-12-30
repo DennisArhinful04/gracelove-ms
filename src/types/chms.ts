@@ -6,7 +6,9 @@ export type UserRole =
   | 'general_overseer'
   | 'branch_pastor'
   | 'branch_admin'
+  | 'financial_secretary'
   | 'treasurer'
+  | 'general_secretary'
   | 'department_head'
   | 'attendance_officer'
   | 'general_member';
@@ -57,7 +59,14 @@ export type AuditAction =
   | 'event_invitation_campaign_created'
   | 'event_reminder_sent'
   | 'event_rsvp_recorded'
-  | 'event_preferences_updated';
+  | 'event_preferences_updated'
+  | 'registration_batch_started'
+  | 'registration_batch_closed'
+  | 'qr_member_imported'
+  | 'scheduled_email_created'
+  | 'scheduled_email_updated'
+  | 'department_email_sent'
+  | 'sample_data_seeded';
 
 export type ActiveModuleId =
   | 'dashboard'
@@ -66,6 +75,8 @@ export type ActiveModuleId =
   | 'audit'
   | 'settings'
   | 'members'
+  | 'members-new'
+  | 'qr-registration'
   | 'departments'
   | 'attendance'
   | 'visitors'
@@ -77,6 +88,7 @@ export type ActiveModuleId =
   | 'finance-pledges'
   | 'finance-reports'
   | 'announcements'
+  | 'email-scheduler'
   | 'reports';
 
 export type ModuleId = ActiveModuleId;
@@ -130,6 +142,7 @@ export interface UserProfile {
   role: UserRole;
   accountStatus: AccountStatus;
   branchIds: string[];
+  departmentIds?: string[];
   canView: boolean;
   canCreate: boolean;
   canEdit: boolean;
@@ -157,7 +170,10 @@ export type AuditTargetType =
   | 'report'
   | 'event_campaign'
   | 'event_rsvp'
-  | 'event_preferences';
+  | 'event_preferences'
+  | 'registration_batch'
+  | 'qr_registration'
+  | 'scheduled_email';
 
 export interface AuditLog {
   id: string;
@@ -231,6 +247,10 @@ export interface Member {
   joinDate?: string;
   status: MemberStatus;
   notes?: string;
+  registrationSource?: RegistrationSource;
+  registrationBatchId?: string;
+  departmentOfInterest?: string;
+  createdByName?: string;
   createdBy: string;
   createdAt: unknown;
   updatedAt: unknown;
@@ -326,6 +346,8 @@ export interface AttendanceSession {
   childrenCount: number;
   visitorsCount: number;
   totalCount: number;
+  departmentId?: string;
+  departmentName?: string;
   notes?: string;
   createdBy: string;
   createdAt: unknown;
@@ -341,6 +363,8 @@ export interface AttendanceSessionFormValues {
   womenCount: string;
   childrenCount: string;
   visitorsCount: string;
+  departmentId?: string;
+  departmentName?: string;
   notes: string;
 }
 
@@ -856,3 +880,100 @@ export interface AppNotification {
   createdAt: unknown;
 }
 
+// ------------------------------------------------------------------
+// Multi-Flow QR Member Registration & Scheduled Department Emails
+// ------------------------------------------------------------------
+
+export type RegistrationSource = 'MANUAL' | 'BATCH_QR' | 'SINGLE_QR';
+
+export type RegistrationBatchStatus = 'active' | 'closed';
+
+export interface RegistrationBatch {
+  id: string; // Also serves as URL-safe token for /register/batch/[token]
+  token: string;
+  churchId: string;
+  branchId: string;
+  branchName: string;
+  branchCode: string;
+  title: string;
+  status: RegistrationBatchStatus;
+  expiresAt?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export type QrSubmissionStatus = 'pending' | 'imported' | 'duplicate_flagged' | 'dismissed';
+
+export interface QrRegistrationSubmission {
+  id: string;
+  churchId: string;
+  branchId: string;
+  branchCode: string;
+  source: 'BATCH_QR' | 'SINGLE_QR';
+  batchToken?: string;
+  fullName: string;
+  phone: string;
+  email?: string;
+  gender: MemberGender;
+  departmentOfInterest?: string;
+  status: QrSubmissionStatus;
+  importedMemberId?: string;
+  submittedAtIso: string;
+  createdAt: unknown;
+}
+
+export interface PublicBranchCodeEntry {
+  branchCode: string;
+  branchId: string;
+  branchName: string;
+  churchId: string;
+  status: BranchStatus;
+  departmentNames: string[];
+  updatedAt: unknown;
+}
+
+export type EmailRecurrence = 'once' | 'weekly' | 'monthly';
+
+export type ScheduledEmailStatus = 'active' | 'paused' | 'completed';
+
+export interface ScheduledDepartmentEmail {
+  id: string;
+  churchId: string;
+  branchId: string;
+  departmentId: string;
+  departmentName: string;
+  subject: string;
+  message: string;
+  meetingDate: string;
+  meetingTime: string;
+  venue?: string;
+  recurrence: EmailRecurrence;
+  nextRunAt: string;
+  lastSentAt?: string;
+  lastSentCount?: number;
+  status: ScheduledEmailStatus;
+  createdBy: string;
+  createdByName: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface ScheduledEmailFormValues {
+  branchId: string;
+  departmentId: string;
+  subject: string;
+  message: string;
+  meetingDate: string;
+  meetingTime: string;
+  venue: string;
+  recurrence: EmailRecurrence;
+  nextRunAt: string;
+}
+
+export interface DuplicateMatchResult {
+  isDuplicate: boolean;
+  reason?: 'phone' | 'email' | 'both';
+  matchedMember?: Member;
+}

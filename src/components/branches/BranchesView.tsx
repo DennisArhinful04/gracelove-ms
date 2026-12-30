@@ -26,6 +26,13 @@ import {
 } from 'recharts';
 import { filterBranches } from '../../lib/branchUtils';
 import {
+  buildBranchCategorySegments,
+  buildBranchReadinessSparkline,
+  buildBranchStatusSegments,
+  getBranchSetupProgress,
+  GLC_CHART_PALETTE,
+} from '../../lib/dashboardCharts';
+import {
   canChangeBranchStatus,
   canCreateBranch,
   canEditBranch,
@@ -40,8 +47,17 @@ import type {
   Church,
   UserProfile,
 } from '../../types/chms';
+import { useInteractionPreferences } from '../../contexts/InteractionPreferencesContext';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import {
+  CollapsibleOverviewCard,
+  SaasPageHeader,
+  SemicircleBreakdownChart,
+  SemicircleGaugeChart,
+  SoftStatusLabel,
+  SparklineStatCard,
+} from '../ui/SaasPrimitives';
 import { BranchFormModal } from './BranchFormModal';
 import { BranchPrintModal } from './BranchPrintModal';
 
@@ -60,19 +76,6 @@ interface BranchesViewProps {
   externalCreateTrigger?: number;
 }
 
-const STATUS_FILTERS: Array<{ id: 'all' | BranchStatus; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'active', label: 'Active' },
-  { id: 'inactive', label: 'Inactive' },
-  { id: 'archived', label: 'Archived' },
-];
-
-const statusTextStyle: Record<BranchStatus, string> = {
-  active: 'text-[#06602B] font-semibold',
-  inactive: 'text-[#8A6100] font-semibold',
-  archived: 'text-[#64748B] font-medium',
-};
-
 function getConfigStats(branch: Branch) {
   const fields = [
     { key: 'location', label: 'Location', ok: Boolean(branch.location?.trim()) },
@@ -83,13 +86,14 @@ function getConfigStats(branch: Branch) {
     { key: 'admin', label: 'Administrator', ok: Boolean(branch.adminName?.trim()) },
     { key: 'opening', label: 'Opening Date', ok: Boolean(branch.openingDate?.trim()) },
   ];
-  const configured = fields.filter((f) => f.ok).length;
-  return {
-    fields,
-    configured,
-    total: fields.length,
-    pct: Math.round((configured / fields.length) * 100),
-  };
+  const progress = getBranchSetupProgress(branch);
+  return { fields, ...progress };
+}
+
+function statusToTone(status: BranchStatus): 'green' | 'gold' | 'red' {
+  if (status === 'active') return 'green';
+  if (status === 'inactive') return 'gold';
+  return 'red';
 }
 
 export function BranchesView({
@@ -106,6 +110,7 @@ export function BranchesView({
   onShowAllBranches,
   externalCreateTrigger = 0,
 }: BranchesViewProps) {
+  const { effectiveReducedMotion } = useInteractionPreferences();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | BranchStatus>('all');
   const [viewMode, setViewMode] = useState<'table' | 'grid' | 'compare'>('table');
@@ -133,6 +138,19 @@ export function BranchesView({
   const filtered = useMemo(
     () => filterBranches(branches, search, statusFilter),
     [branches, search, statusFilter]
+  );
+
+  const statusMetrics = useMemo(() => buildBranchStatusSegments(branches), [branches]);
+  const categorySegments = useMemo(() => buildBranchCategorySegments(branches), [branches]);
+  const readinessSpark = useMemo(() => buildBranchReadinessSparkline(branches), [branches]);
+
+  const configuredCount = useMemo(
+    () => branches.filter((b) => getBranchSetupProgress(b).configured >= 5).length,
+    [branches]
+  );
+  const pendingSetupCount = useMemo(
+    () => Math.max(0, branches.length - configuredCount),
+    [branches.length, configuredCount]
   );
 
   const comparisonData = useMemo(
@@ -180,10 +198,11 @@ export function BranchesView({
 
   const handleExportCsv = () => {
     downloadCsv(
-      `gracelove-branches-${new Date().toISOString().slice(0, 10)}.csv`,
+      `gracelove-locations-${new Date().toISOString().slice(0, 10)}.csv`,
       [
         'Branch ID',
         'Branch Name',
+        'Category',
         'Code',
         'Status',
         'Location',
@@ -197,6 +216,7 @@ export function BranchesView({
       filtered.map((b) => [
         b.branchId,
         b.name,
+        b.isInitialBranch ? 'Core Branch' : 'Added Branch',
         b.code,
         b.status,
         b.location || '',
@@ -212,37 +232,28 @@ export function BranchesView({
 
   return (
     <div className="space-y-6">
-      {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
-            Branch Directory
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
-            Dynamically manage GraceLove Chapel branches. Historical branches are deactivated or archived—never permanently deleted.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          {allowExport && branches.length > 0 && (
-            <Button variant="outline" size="md" onClick={handleExportCsv}>
-              <Download className="h-4 w-4" />
-              Export CSV
-            </Button>
-          )}
-          {allowCreate && initialized && (
+      {/* Screenshot-inspired Header: Breadcrumbs + Title + Primary CTA */}
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard', onClick: onShowAllBranches },
+          { label: 'Locations' },
+        ]}
+        title="Locations"
+        description="View, add, or manage all GraceLove Chapel branches across your network. Keep every location up to date and accessible."
+        actions={
+          allowCreate && initialized ? (
             <Button size="md" onClick={handleOpenCreate}>
               <Plus className="h-4 w-4" />
-              Add New Branch
+              Add Location
             </Button>
-          )}
-        </div>
-      </div>
+          ) : null
+        }
+      />
 
       {isFilteredByHeader && onShowAllBranches && (
         <div className="bg-[#ECF4EF] border border-[#C6DFCF] rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm text-[#172B18]">
           <span>
-            Showing only the branch selected in the header ({branches[0]?.name || 'Filtered scope'}).
+            Showing only the branch selected in the top bar ({branches[0]?.name || 'Filtered scope'}).
           </span>
           <button
             type="button"
@@ -254,9 +265,8 @@ export function BranchesView({
         </div>
       )}
 
-      {/* Initialization prompt if org hasn't been initialized yet */}
       {!initialized && hq && (
-        <div className="glc-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="bg-white border border-[#F5DF9A] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_1px_3px_rgba(23,43,24,0.03)]">
           <div>
             <h2 className="text-base font-semibold text-[#172B18]">
               Initialize initial GraceLove Chapel branches
@@ -271,440 +281,481 @@ export function BranchesView({
         </div>
       )}
 
-      {/* Toolbar */}
-      <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
-          <div className="relative flex-1 max-w-md">
-            <Search
-              className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
+      {/* Screenshot-inspired Collapsible Location Overview Card */}
+      <CollapsibleOverviewCard
+        title="Location Overview"
+        filterSlot={
+          <div className="inline-flex items-center gap-2">
+            <label htmlFor="loc-status-filter" className="sr-only">
+              Filter locations by status
+            </label>
+            <select
+              id="loc-status-filter"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | BranchStatus)}
+              className="h-8 pl-3 pr-7 rounded-lg bg-[#ECF4EF] border border-[#DCE6DE] text-xs font-semibold text-[#06602B] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 cursor-pointer"
+            >
+              <option value="all">All Statuses</option>
+              <option value="active">Active Only</option>
+              <option value="inactive">Inactive Only</option>
+              <option value="archived">Archived Only</option>
+            </select>
+          </div>
+        }
+        updatedLabel="Synced with Firestore"
+        onExport={allowExport && branches.length > 0 ? handleExportCsv : undefined}
+        exportLabel="Export"
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          {/* Left Column: Stacked Sparkline KPI Cards */}
+          <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
+            <SparklineStatCard
+              kicker="Statistics"
+              label="Configured Locations"
+              value={configuredCount}
+              subtitle={`${branches.length > 0 ? Math.round((configuredCount / branches.length) * 100) : 0}% ready`}
+              data={readinessSpark}
+              strokeColor={GLC_CHART_PALETTE.greenDeep}
+              fillId="glc-loc-configured"
+              reducedMotion={effectiveReducedMotion}
             />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search branch name, code, location, or pastor…"
-              aria-label="Search branches"
-              className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#E2E8E2] bg-[#F5F7F5] focus:bg-white text-sm text-[#172B18] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+            <SparklineStatCard
+              kicker="Statistics"
+              label="Pending Setup Details"
+              value={pendingSetupCount}
+              subtitle="Optional fields incomplete"
+              data={readinessSpark.map((p) => ({ label: p.label, value: Math.max(0, 100 - p.value) }))}
+              strokeColor={GLC_CHART_PALETTE.gold}
+              fillId="glc-loc-pending"
+              reducedMotion={effectiveReducedMotion}
             />
           </div>
 
-          <div
-            className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] shrink-0 overflow-x-auto"
-            role="tablist"
-            aria-label="Filter branches by status"
-          >
-            {STATUS_FILTERS.map((f) => {
-              const active = statusFilter === f.id;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setStatusFilter(f.id)}
-                  className={`px-3 h-8 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-white text-[#06602B] shadow-xs'
-                      : 'text-[#64748B] hover:text-[#172B18]'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              );
-            })}
+          {/* Center Column: Segmented Semicircle Breakdown Chart */}
+          <div className="lg:col-span-4">
+            <SemicircleBreakdownChart
+              title="Total"
+              total={branches.length}
+              totalLabel="Locations"
+              deltaPct={branches.length > 0 ? Math.round((statusMetrics.active / branches.length) * 100) : 0}
+              comparisonLabel="ACTIVE SHARE"
+              segments={categorySegments}
+              reducedMotion={effectiveReducedMotion}
+            />
+          </div>
+
+          {/* Right Column: Rounded Semicircle Status Gauge */}
+          <div className="lg:col-span-4">
+            <SemicircleGaugeChart
+              kicker="Statistics"
+              title="Total organization"
+              centerLabel="Total Count"
+              centerValue={statusMetrics.total}
+              segments={statusMetrics.segments}
+              footerItems={[
+                { label: 'Active', value: statusMetrics.active, color: GLC_CHART_PALETTE.greenDeep },
+                { label: 'Inactive', value: statusMetrics.inactive, color: GLC_CHART_PALETTE.gold },
+                { label: 'Archived', value: statusMetrics.archived, color: GLC_CHART_PALETTE.slateMuted },
+              ]}
+              reducedMotion={effectiveReducedMotion}
+            />
           </div>
         </div>
+      </CollapsibleOverviewCard>
 
-        {/* Table / Grid / Comparison Switcher */}
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] self-start md:self-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => setViewMode('table')}
-            aria-label="Table view"
-            title="Table view"
-            aria-pressed={viewMode === 'table'}
-            className={`h-8 px-2.5 rounded-md flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors ${
-              viewMode === 'table'
-                ? 'bg-white text-[#06602B] shadow-xs'
-                : 'text-[#64748B] hover:text-[#172B18]'
-            }`}
-          >
-            <List className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Table</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('grid')}
-            aria-label="Card grid view"
-            title="Card grid view"
-            aria-pressed={viewMode === 'grid'}
-            className={`h-8 px-2.5 rounded-md flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors ${
-              viewMode === 'grid'
-                ? 'bg-white text-[#06602B] shadow-xs'
-                : 'text-[#64748B] hover:text-[#172B18]'
-            }`}
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Cards</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('compare')}
-            aria-label="Branch comparison view"
-            title="Comparison view"
-            aria-pressed={viewMode === 'compare'}
-            className={`h-8 px-2.5 rounded-md flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors ${
-              viewMode === 'compare'
-                ? 'bg-white text-[#06602B] shadow-xs'
-                : 'text-[#64748B] hover:text-[#172B18]'
-            }`}
-          >
-            <BarChart3 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Compare</span>
-          </button>
-        </div>
-      </div>
+      {/* Location List Table Card */}
+      <section className="bg-white border border-[#E2E8E2] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] overflow-hidden">
+        <div className="px-5 sm:px-6 py-4 border-b border-[#E2E8E2] flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <h2 className="text-[15px] font-semibold text-[#172B18]">Location List</h2>
 
-      {/* Directory Content */}
-      {filtered.length === 0 ? (
-        <div className="glc-card p-12 text-center">
-          <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
-            <Building2 className="h-5 w-5" />
-          </div>
-          <h2 className="text-base font-semibold text-[#172B18]">
-            {branches.length === 0 ? 'No branches found' : 'No matching branches'}
-          </h2>
-          <p className="mt-1 text-sm text-[#64748B] max-w-md mx-auto">
-            {branches.length === 0
-              ? 'Initialize the Duase and KNUST branches or add a new branch to populate the directory.'
-              : 'Adjust your search query or status filter to view other branches.'}
-          </p>
-        </div>
-      ) : viewMode === 'table' ? (
-        <div className="glc-card overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
-                  <th className="px-5 py-3.5 whitespace-nowrap">Branch</th>
-                  <th className="px-4 py-3.5 whitespace-nowrap">Code</th>
-                  <th className="px-4 py-3.5 whitespace-nowrap">Location</th>
-                  <th className="px-4 py-3.5 whitespace-nowrap">Pastor</th>
-                  <th className="px-4 py-3.5 whitespace-nowrap">Readiness</th>
-                  <th className="px-4 py-3.5 whitespace-nowrap">Status</th>
-                  <th className="px-5 py-3.5 text-right whitespace-nowrap">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8E2]">
-                {filtered.map((branch) => {
-                  const canEdit = canEditBranch(profile, branch);
-                  const stats = getConfigStats(branch);
-                  return (
-                    <tr
-                      key={branch.branchId}
-                      className="hover:bg-[#F5F7F5]/75 transition-colors"
-                    >
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-3 min-w-[180px]">
-                          {branch.logoUrl ? (
-                            <img
-                              src={branch.logoUrl}
-                              alt={branch.name}
-                              referrerPolicy="no-referrer"
-                              className="h-9 w-9 rounded-lg object-cover border border-[#E2E8E2] shrink-0"
-                            />
-                          ) : (
-                            <div className="h-9 w-9 rounded-lg bg-[#ECF4EF] text-[#06602B] font-semibold text-xs flex items-center justify-center shrink-0">
-                              {branch.name.slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <p className="font-semibold text-[#172B18] truncate">
-                              {branch.name}
-                            </p>
-                            <p className="text-xs text-[#64748B] truncate">
-                              {branch.isInitialBranch ? 'Initial branch' : 'Added branch'}
-                              {branch.openingDate ? ` · Opened ${formatDateOnly(branch.openingDate)}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 font-medium text-[#172B18] tabular-nums whitespace-nowrap">
-                        {branch.code}
-                      </td>
-                      <td className="px-4 py-4 text-[#172B18] whitespace-nowrap">
-                        {branch.location || <span className="text-[#64748B]">Not configured</span>}
-                      </td>
-                      <td className="px-4 py-4 text-[#172B18] whitespace-nowrap">
-                        {branch.pastorName || <span className="text-[#64748B]">Unassigned</span>}
-                      </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
-                        <div className="flex items-center gap-2 min-w-[104px]">
-                          <div className="flex-1 h-1.5 rounded-full bg-[#E2E8E2] overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-[#06602B] transition-all duration-300"
-                              style={{ width: `${stats.pct}%` }}
-                            />
-                          </div>
-                          <span className="text-xs text-[#64748B] tabular-nums w-7 text-right">
-                            {stats.configured}/{stats.total}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
-                        <span className={`text-xs capitalize ${statusTextStyle[branch.status]}`}>
-                          {branch.status}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setPrintingBranch(branch)}
-                            aria-label={`Print profile for ${branch.name}`}
-                            title="Printable profile"
-                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] transition-colors cursor-pointer"
-                          >
-                            <Printer className="h-4 w-4" />
-                          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 sm:flex-none sm:w-64">
+              <Search
+                className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search locations…"
+                aria-label="Search branches"
+                className="w-full h-9 pl-9 pr-3 rounded-full border border-[#E2E8E2] bg-[#F8FAF8] focus:bg-white text-xs text-[#172B18] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+              />
+            </div>
 
-                          {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(branch)}
-                              aria-label={`Edit ${branch.name}`}
-                              title="Edit branch"
-                              className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] transition-colors cursor-pointer"
-                            >
-                              <Edit3 className="h-4 w-4" />
-                            </button>
-                          )}
-
-                          {allowStatus && branch.status !== 'active' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingStatusAction({ branch, targetStatus: 'active' })
-                              }
-                              aria-label={`Activate ${branch.name}`}
-                              title="Activate branch"
-                              className="h-8 w-8 rounded-md flex items-center justify-center text-[#06602B] hover:bg-[#ECF4EF] transition-colors cursor-pointer"
-                            >
-                              <RotateCcw className="h-4 w-4" />
-                            </button>
-                          )}
-
-                          {allowStatus && branch.status === 'active' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingStatusAction({ branch, targetStatus: 'inactive' })
-                              }
-                              aria-label={`Deactivate ${branch.name}`}
-                              title="Deactivate branch"
-                              className="h-8 w-8 rounded-md flex items-center justify-center text-[#8A6100] hover:bg-[#FFF8E3] transition-colors cursor-pointer"
-                            >
-                              <Power className="h-4 w-4" />
-                            </button>
-                          )}
-
-                          {allowStatus && branch.status !== 'archived' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingStatusAction({ branch, targetStatus: 'archived' })
-                              }
-                              aria-label={`Archive ${branch.name}`}
-                              title="Archive branch"
-                              className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#F5F7F5] hover:text-[#172B18] transition-colors cursor-pointer"
-                            >
-                              <Archive className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div className="px-5 py-3 border-t border-[#E2E8E2] bg-[#FAFBFA] text-xs text-[#64748B] flex items-center justify-between">
-            <span className="tabular-nums">
-              Showing {filtered.length} of {branches.length} branches
-            </span>
-            <span>Historical records safeguard active (no permanent delete)</span>
-          </div>
-        </div>
-      ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filtered.map((branch) => {
-            const canEdit = canEditBranch(profile, branch);
-            const stats = getConfigStats(branch);
-            return (
-              <article
-                key={branch.branchId}
-                className="glc-card-interactive p-5 flex flex-col justify-between gap-4"
+            <div className="inline-flex items-center gap-0.5 p-1 rounded-full bg-[#F5F7F5] border border-[#E2E8E2]">
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                aria-label="Table view"
+                aria-pressed={viewMode === 'table'}
+                className={`h-7 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors ${
+                  viewMode === 'table'
+                    ? 'bg-white text-[#06602B] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#172B18]'
+                }`}
               >
-                <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {branch.logoUrl ? (
-                        <img
-                          src={branch.logoUrl}
-                          alt={branch.name}
-                          referrerPolicy="no-referrer"
-                          className="h-10 w-10 rounded-xl object-cover border border-[#E2E8E2] shrink-0"
-                        />
-                      ) : (
-                        <div className="h-10 w-10 rounded-xl bg-[#ECF4EF] text-[#06602B] font-bold text-xs flex items-center justify-center shrink-0">
-                          {branch.name.slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
+                <List className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                aria-label="Card grid view"
+                aria-pressed={viewMode === 'grid'}
+                className={`h-7 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors ${
+                  viewMode === 'grid'
+                    ? 'bg-white text-[#06602B] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#172B18]'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Cards</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('compare')}
+                aria-label="Branch comparison view"
+                aria-pressed={viewMode === 'compare'}
+                className={`h-7 px-2.5 rounded-full flex items-center gap-1 text-xs font-medium cursor-pointer transition-colors ${
+                  viewMode === 'compare'
+                    ? 'bg-white text-[#06602B] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#172B18]'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Compare</span>
+              </button>
+            </div>
+
+            {allowExport && branches.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#ECF4EF] hover:bg-[#DFECE4] text-[#06602B] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export
+              </button>
+            )}
+          </div>
+        </div>
+
+        {filtered.length === 0 ? (
+          <div className="p-12 text-center">
+            <div className="mx-auto mb-3 h-11 w-11 rounded-full bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+              <Building2 className="h-5 w-5" />
+            </div>
+            <h3 className="text-base font-semibold text-[#172B18]">
+              {branches.length === 0 ? 'No locations found' : 'No matching locations'}
+            </h3>
+            <p className="mt-1 text-sm text-[#64748B] max-w-md mx-auto">
+              {branches.length === 0
+                ? 'Initialize the Duase and KNUST branches or add a new branch to populate the directory.'
+                : 'Adjust your search query or status filter to view other locations.'}
+            </p>
+          </div>
+        ) : viewMode === 'table' ? (
+          <>
+            {/* Desktop Clean Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-sm text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#E2E8E2] bg-[#F8FAF8] text-[11px] font-semibold text-[#64748B]">
+                    <th className="px-6 py-3.5 whitespace-nowrap">Location</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">Name</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">Category</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">Leader</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">Code</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">Status</th>
+                    <th className="px-6 py-3.5 text-right whitespace-nowrap">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8E2]">
+                  {filtered.map((branch) => {
+                    const canEdit = canEditBranch(profile, branch);
+                    return (
+                      <tr
+                        key={branch.branchId}
+                        className="hover:bg-[#F8FAF8] transition-colors"
+                      >
+                        <td className="px-6 py-4 text-[#172B18] whitespace-nowrap">
+                          {branch.location || <span className="text-[#64748B]">Pending</span>}
+                        </td>
+                        <td className="px-4 py-4">
+                          <div className="min-w-[160px]">
+                            <p className="font-semibold text-[#172B18] truncate">{branch.name}</p>
+                            {branch.openingDate && (
+                              <p className="text-[11px] text-[#64748B]">
+                                Opened {formatDateOnly(branch.openingDate)}
+                              </p>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-4 whitespace-nowrap">
+                          <SoftStatusLabel tone={branch.isInitialBranch ? 'green' : 'gold'}>
+                            {branch.isInitialBranch ? 'Core Branch' : 'Added Branch'}
+                          </SoftStatusLabel>
+                        </td>
+                        <td className="px-4 py-4 text-[#172B18] whitespace-nowrap">
+                          {branch.pastorName || <span className="text-[#64748B]">—</span>}
+                        </td>
+                        <td className="px-4 py-4 text-xs font-semibold text-[#64748B] tabular-nums whitespace-nowrap">
+                          {branch.code}
+                        </td>
+                        <td className="px-4 py-4 whitespace-nowrap">
+                          <SoftStatusLabel tone={statusToTone(branch.status)}>
+                            {branch.status}
+                          </SoftStatusLabel>
+                        </td>
+                        <td className="px-6 py-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPrintingBranch(branch)}
+                              aria-label={`View printable profile for ${branch.name}`}
+                              className="h-7 px-3 rounded-full border border-[#DCE6DE] bg-white hover:bg-[#ECF4EF] hover:text-[#06602B] text-[11px] font-medium text-[#172B18] transition-colors cursor-pointer"
+                            >
+                              View
+                            </button>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(branch)}
+                                aria-label={`Edit ${branch.name}`}
+                                title="Edit location"
+                                className="h-7 w-7 rounded-full flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] transition-colors cursor-pointer"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {allowStatus && branch.status !== 'active' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingStatusAction({ branch, targetStatus: 'active' })
+                                }
+                                aria-label={`Activate ${branch.name}`}
+                                title="Activate location"
+                                className="h-7 w-7 rounded-full flex items-center justify-center text-[#06602B] hover:bg-[#ECF4EF] transition-colors cursor-pointer"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {allowStatus && branch.status === 'active' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingStatusAction({ branch, targetStatus: 'inactive' })
+                                }
+                                aria-label={`Deactivate ${branch.name}`}
+                                title="Deactivate location"
+                                className="h-7 w-7 rounded-full flex items-center justify-center text-[#8A6100] hover:bg-[#FFF8E3] transition-colors cursor-pointer"
+                              >
+                                <Power className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {allowStatus && branch.status !== 'archived' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingStatusAction({ branch, targetStatus: 'archived' })
+                                }
+                                aria-label={`Archive ${branch.name}`}
+                                title="Archive location"
+                                className="h-7 w-7 rounded-full flex items-center justify-center text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card List (responsive table replacement) */}
+            <div className="md:hidden divide-y divide-[#E2E8E2]">
+              {filtered.map((branch) => {
+                const canEdit = canEditBranch(profile, branch);
+                const stats = getConfigStats(branch);
+                return (
+                  <article key={branch.branchId} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h2 className="text-base font-semibold text-[#172B18] truncate">
+                        <h3 className="text-sm font-semibold text-[#172B18] truncate">
                           {branch.name}
-                        </h2>
+                        </h3>
                         <p className="text-xs text-[#64748B] tabular-nums">
-                          {branch.code} · {branch.isInitialBranch ? 'Initial' : 'Added'}
+                          {branch.code} · {branch.location || 'Location pending'}
+                        </p>
+                      </div>
+                      <SoftStatusLabel tone={statusToTone(branch.status)}>
+                        {branch.status}
+                      </SoftStatusLabel>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div>
+                        <span className="text-[#64748B]">Category</span>
+                        <p className="font-medium text-[#172B18]">
+                          {branch.isInitialBranch ? 'Core Branch' : 'Added Branch'}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[#64748B]">Leader</span>
+                        <p className="font-medium text-[#172B18] truncate">
+                          {branch.pastorName || 'Unassigned'}
                         </p>
                       </div>
                     </div>
-                    <span className={`text-xs capitalize shrink-0 ${statusTextStyle[branch.status]}`}>
-                      {branch.status}
-                    </span>
-                  </div>
-
-                  {/* Profile Readiness Progress */}
-                  <div className="mt-4 pt-3 border-t border-[#E2E8E2]">
-                    <div className="flex items-center justify-between text-xs mb-1.5">
-                      <span className="text-[#64748B]">Configuration readiness</span>
-                      <span className="font-semibold text-[#172B18] tabular-nums">
-                        {stats.configured}/{stats.total} fields ({stats.pct}%)
+                    <div className="flex items-center justify-between pt-2 border-t border-[#E2E8E2]">
+                      <span className="text-[11px] text-[#64748B] tabular-nums">
+                        Setup: {stats.configured}/{stats.total} ({stats.pct}%)
                       </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPrintingBranch(branch)}
+                          className="h-8 px-3 rounded-full border border-[#DCE6DE] text-xs font-medium text-[#172B18]"
+                        >
+                          View
+                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(branch)}
+                            className="h-8 px-3 rounded-full bg-[#ECF4EF] text-xs font-semibold text-[#06602B]"
+                          >
+                            Edit
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="h-1.5 rounded-full bg-[#E2E8E2] overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#06602B] transition-all duration-300"
-                        style={{ width: `${stats.pct}%` }}
-                      />
+                  </article>
+                );
+              })}
+            </div>
+          </>
+        ) : viewMode === 'grid' ? (
+          <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filtered.map((branch) => {
+              const canEdit = canEditBranch(profile, branch);
+              const stats = getConfigStats(branch);
+              return (
+                <article
+                  key={branch.branchId}
+                  className="bg-[#FBFCFB] border border-[#E2E8E2] rounded-2xl p-5 flex flex-col justify-between gap-4 hover:bg-white transition-colors"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="h-10 w-10 rounded-xl bg-[#ECF4EF] text-[#06602B] font-bold text-xs flex items-center justify-center shrink-0">
+                          {branch.name.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-semibold text-[#172B18] truncate">
+                            {branch.name}
+                          </h3>
+                          <p className="text-xs text-[#64748B] tabular-nums">{branch.code}</p>
+                        </div>
+                      </div>
+                      <SoftStatusLabel tone={statusToTone(branch.status)}>
+                        {branch.status}
+                      </SoftStatusLabel>
                     </div>
+
+                    <div className="mt-4 pt-3 border-t border-[#E2E8E2]">
+                      <div className="flex items-center justify-between text-xs mb-1.5">
+                        <span className="text-[#64748B]">Setup progress</span>
+                        <span className="font-semibold text-[#172B18] tabular-nums">
+                          {stats.pct}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[#E2E8E2] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#06602B] transition-all duration-300"
+                          style={{ width: `${stats.pct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <dl className="mt-4 space-y-1.5 text-xs">
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-[#64748B]">Location</dt>
+                        <dd className="text-[#172B18] font-medium truncate">
+                          {branch.location || 'Pending'}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-[#64748B]">Pastor</dt>
+                        <dd className="text-[#172B18] font-medium truncate">
+                          {branch.pastorName || 'Unassigned'}
+                        </dd>
+                      </div>
+                    </dl>
                   </div>
 
-                  <dl className="mt-4 space-y-2 text-xs">
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-[#64748B]">Location</dt>
-                      <dd className="text-[#172B18] font-medium truncate">
-                        {branch.location || 'Not configured'}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-[#64748B]">Pastor</dt>
-                      <dd className="text-[#172B18] font-medium truncate">
-                        {branch.pastorName || 'Unassigned'}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-[#64748B]">Administrator</dt>
-                      <dd className="text-[#172B18] font-medium truncate">
-                        {branch.adminName || 'Unassigned'}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-[#64748B]">Contact</dt>
-                      <dd className="text-[#172B18] font-medium truncate">
-                        {branch.contactNumber || branch.email || 'Not configured'}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#E2E8E2]">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 pt-3 border-t border-[#E2E8E2]">
                     {canEdit && (
                       <Button variant="outline" size="sm" onClick={() => handleOpenEdit(branch)}>
                         <Edit3 className="h-3.5 w-3.5" />
                         Edit
                       </Button>
                     )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setPrintingBranch(branch)}
-                    >
+                    <Button variant="ghost" size="sm" onClick={() => setPrintingBranch(branch)}>
                       <Printer className="h-3.5 w-3.5" />
                       Print
                     </Button>
                   </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      ) : (
-        /* Branch Comparison View */
-        <div className="space-y-5">
-          <div className="glc-card p-6">
-            <div className="mb-5">
-              <h2 className="text-base font-semibold text-[#172B18]">
-                Branch Configuration Comparison
-              </h2>
-              <p className="mt-0.5 text-xs text-[#64748B]">
-                Side-by-side comparison of completed vs. pending setup fields derived directly from Cloud Firestore records.
-              </p>
-            </div>
-            <div className="h-[280px] w-full">
-              <ResponsiveContainer width="100%" height={280}>
-                <BarChart
-                  data={comparisonData}
-                  margin={{ top: 8, right: 16, left: -12, bottom: 4 }}
-                >
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="p-5 sm:p-6 space-y-5">
+            <div className="h-[260px] w-full">
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart data={comparisonData} margin={{ top: 8, right: 16, left: -12, bottom: 4 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
                   <XAxis
                     dataKey="name"
-                    tick={{ fill: '#172B18', fontSize: 12, fontFamily: 'Inter' }}
+                    tick={{ fill: '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }}
                     axisLine={{ stroke: '#E2E8E2' }}
                     tickLine={false}
                   />
                   <YAxis
                     allowDecimals={false}
                     domain={[0, 7]}
-                    tick={{ fill: '#64748B', fontSize: 12, fontFamily: 'Inter' }}
+                    tick={{ fill: '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
                     cursor={{ fill: '#F5F7F5' }}
                     contentStyle={{
-                      fontFamily: 'Inter, sans-serif',
-                      fontSize: '12px',
+                      backgroundColor: '#172B18',
+                      border: 'none',
                       borderRadius: '10px',
-                      border: '1px solid #E2E8E2',
-                      color: '#172B18',
+                      fontSize: '12px',
+                      color: '#FFFFFF',
                     }}
+                    itemStyle={{ color: '#FFFFFF' }}
                   />
                   <Bar dataKey="configured" name="Configured" fill="#06602B" radius={[4, 4, 0, 0]} maxBarSize={44} />
                   <Bar dataKey="pending" name="Pending setup" fill="#FEBF29" radius={[4, 4, 0, 0]} maxBarSize={44} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
-          </div>
 
-          <div className="glc-card overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#E2E8E2]">
-              <h2 className="text-base font-semibold text-[#172B18]">
-                Setup Field Matrix
-              </h2>
-              <p className="mt-0.5 text-xs text-[#64748B]">
-                Verify which branches have completed each operational profile field.
-              </p>
-            </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto border border-[#E2E8E2] rounded-xl">
               <table className="w-full text-sm text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
-                    <th className="px-6 py-3">Branch</th>
+                  <tr className="border-b border-[#E2E8E2] bg-[#F8FAF8] text-[11px] font-semibold text-[#64748B]">
+                    <th className="px-5 py-3">Branch</th>
                     <th className="px-3 py-3 text-center">Location</th>
                     <th className="px-3 py-3 text-center">Address</th>
                     <th className="px-3 py-3 text-center">Phone</th>
@@ -712,38 +763,31 @@ export function BranchesView({
                     <th className="px-3 py-3 text-center">Pastor</th>
                     <th className="px-3 py-3 text-center">Admin</th>
                     <th className="px-3 py-3 text-center">Opened</th>
-                    <th className="px-6 py-3 text-right">Score</th>
+                    <th className="px-5 py-3 text-right">Score</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8E2]">
                   {filtered.map((branch) => {
                     const stats = getConfigStats(branch);
                     return (
-                      <tr key={branch.branchId} className="hover:bg-[#F5F7F5]/65">
-                        <td className="px-6 py-3.5 whitespace-nowrap">
-                          <p className="font-semibold text-[#172B18]">{branch.name}</p>
-                          <p className="text-xs text-[#64748B] tabular-nums">{branch.code}</p>
+                      <tr key={branch.branchId} className="hover:bg-[#F8FAF8]">
+                        <td className="px-5 py-3 whitespace-nowrap font-semibold text-[#172B18]">
+                          {branch.name}
                         </td>
                         {stats.fields.map((f) => (
-                          <td key={f.key} className="px-3 py-3.5 text-center">
+                          <td key={f.key} className="px-3 py-3 text-center">
                             {f.ok ? (
-                              <span
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#ECF4EF] text-[#06602B]"
-                                aria-label={`${f.label} configured`}
-                              >
+                              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#ECF4EF] text-[#06602B]">
                                 <Check className="h-3.5 w-3.5" />
                               </span>
                             ) : (
-                              <span
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#F5F7F5] text-[#94A3B8]"
-                                aria-label={`${f.label} pending`}
-                              >
+                              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#F5F7F5] text-[#94A3B8]">
                                 <Minus className="h-3.5 w-3.5" />
                               </span>
                             )}
                           </td>
                         ))}
-                        <td className="px-6 py-3.5 text-right font-semibold text-[#172B18] tabular-nums whitespace-nowrap">
+                        <td className="px-5 py-3 text-right font-semibold text-[#172B18] tabular-nums">
                           {stats.pct}%
                         </td>
                       </tr>
@@ -753,10 +797,17 @@ export function BranchesView({
               </table>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Add / Edit Branch Modal */}
+        <div className="px-6 py-3 border-t border-[#E2E8E2] bg-[#F8FAF8] text-xs text-[#64748B] flex flex-wrap items-center justify-between gap-2">
+          <span className="tabular-nums">
+            Showing {filtered.length} of {branches.length} locations
+          </span>
+          <span>Historical records safeguarded (deactivate or archive instead of delete)</span>
+        </div>
+      </section>
+
+      {/* Modals */}
       <BranchFormModal
         open={formOpen}
         onClose={() => setFormOpen(false)}
@@ -766,14 +817,12 @@ export function BranchesView({
         onSubmit={handleFormSubmit}
       />
 
-      {/* Printable Branch Profile Modal */}
       <BranchPrintModal
         branch={printingBranch}
         church={church}
         onClose={() => setPrintingBranch(null)}
       />
 
-      {/* Status Confirmation Modal */}
       <Modal
         open={Boolean(pendingStatusAction)}
         onClose={() => setPendingStatusAction(null)}
@@ -810,7 +859,7 @@ export function BranchesView({
       >
         <p className="text-sm text-[#64748B] leading-relaxed">
           {pendingStatusAction?.targetStatus === 'archived'
-            ? 'Archiving hides this branch from the active branch selector while strictly preserving its historical profile and audit records.'
+            ? 'Archiving hides this branch from active selectors while strictly preserving its historical profile and audit records.'
             : pendingStatusAction?.targetStatus === 'inactive'
             ? 'Deactivating marks this branch as inactive. Administrators may reactivate it at any time.'
             : 'Activating restores this branch as an active location across all modules and selectors.'}

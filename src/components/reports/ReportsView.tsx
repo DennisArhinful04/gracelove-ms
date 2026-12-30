@@ -394,11 +394,11 @@ export function ReportsView({
                 <ResponsiveContainer width="100%" height={240}>
                   <BarChart data={chartData} margin={{ top: 8, right: 8, left: -16, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fill: '#172B18', fontSize: 12, fontFamily: 'Inter' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
-                    <YAxis allowDecimals={false} tick={{ fill: '#64748B', fontSize: 12, fontFamily: 'Inter' }} axisLine={false} tickLine={false} />
+                    <XAxis dataKey="name" tick={{ fill: '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fill: '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
                     <Tooltip
                       contentStyle={{
-                        fontFamily: 'Inter, sans-serif',
+                        fontFamily: '"Plus Jakarta Sans", sans-serif',
                         fontSize: '12px',
                         borderRadius: '10px',
                         border: '1px solid #E2E8E2',
@@ -431,12 +431,12 @@ export function ReportsView({
                   <ResponsiveContainer width="100%" height={240}>
                     <BarChart data={financeChartData} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
-                      <XAxis dataKey="name" tick={{ fill: '#172B18', fontSize: 12, fontFamily: 'Inter' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
-                      <YAxis tick={{ fill: '#64748B', fontSize: 11, fontFamily: 'Inter' }} axisLine={false} tickLine={false} />
+                      <XAxis dataKey="name" tick={{ fill: '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
+                      <YAxis tick={{ fill: '#64748B', fontSize: 11, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
                       <Tooltip
                         formatter={(val) => formatGHS(Number(val || 0))}
                         contentStyle={{
-                          fontFamily: 'Inter, sans-serif',
+                          fontFamily: '"Plus Jakarta Sans", sans-serif',
                           fontSize: '12px',
                           borderRadius: '10px',
                           border: '1px solid #E2E8E2',

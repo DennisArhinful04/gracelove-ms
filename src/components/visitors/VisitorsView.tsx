@@ -22,6 +22,7 @@ import type {
 } from '../../types/chms';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SaasPageHeader } from '../ui/SaasPrimitives';
 
 interface VisitorsViewProps {
   profile: UserProfile;
@@ -128,38 +129,37 @@ export function VisitorsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
-            Visitors & Follow-Up
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
-            Welcome first-time guests, track follow-up touchpoints, and convert returning visitors into members.
-          </p>
-        </div>
-
-        {canLog && branches.length > 0 && (
-          <Button
-            onClick={() => {
-              setValues({
-                branchId: defaultBranchId,
-                fullName: '',
-                phone: '',
-                email: '',
-                visitDate: new Date().toISOString().slice(0, 10),
-                serviceType: 'sunday_service',
-                invitedBy: '',
-                assignedOfficer: '',
-                notes: '',
-              });
-              setFormOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" />
-            Log Visitor
-          </Button>
-        )}
-      </div>
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard' },
+          { label: 'Visitors' },
+        ]}
+        title="Visitors & Follow-Up"
+        description="Welcome first-time guests, track follow-up touchpoints, and convert returning visitors into members."
+        actions={
+          canLog && branches.length > 0 ? (
+            <Button
+              onClick={() => {
+                setValues({
+                  branchId: defaultBranchId,
+                  fullName: '',
+                  phone: '',
+                  email: '',
+                  visitDate: new Date().toISOString().slice(0, 10),
+                  serviceType: 'sunday_service',
+                  invitedBy: '',
+                  assignedOfficer: '',
+                  notes: '',
+                });
+                setFormOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4" />
+              Log Visitor
+            </Button>
+          ) : null
+        }
+      />
 
       <div className="glc-card overflow-hidden">
         {loading ? (

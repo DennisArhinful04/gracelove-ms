@@ -40,9 +40,9 @@ export const ALL_BRANCHES_ID = 'all';
 export const ROLE_DEFINITIONS: RoleDefinition[] = [
   {
     id: 'super_admin',
-    label: 'Super Administrator',
+    label: 'Head Pastor (Global Admin)',
     scope: 'Headquarters',
-    description: 'Full church-wide control over branches, users, roles, settings, and audit records.',
+    description: 'Full read/write visibility across all branches and modules, including creating branches and assigning Branch Pastors.',
     defaultPermissions: {
       canView: true,
       canCreate: true,
@@ -82,9 +82,9 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
   },
   {
     id: 'branch_pastor',
-    label: 'Branch Pastor',
+    label: 'Branch Pastor (Branch Admin)',
     scope: 'Branch',
-    description: 'Pastoral leadership and authorized operational updates for assigned branches.',
+    description: 'Full access strictly scoped to their branch. Can manage departments, launch QR sessions, and assign local branch roles.',
     defaultPermissions: {
       canView: true,
       canCreate: true,
@@ -109,6 +109,20 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     },
   },
   {
+    id: 'financial_secretary',
+    label: 'Financial Secretary',
+    scope: 'Branch',
+    description: 'Branch-scoped read/write access to Financial Records (tithes, offerings, pledges, expenses). Blocked from pastoral notes & departments.',
+    defaultPermissions: {
+      canView: true,
+      canCreate: true,
+      canEdit: true,
+      canApprove: false,
+      canExport: true,
+      canArchive: false,
+    },
+  },
+  {
     id: 'treasurer',
     label: 'Treasurer',
     scope: 'Branch',
@@ -123,10 +137,24 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     },
   },
   {
-    id: 'department_head',
-    label: 'Department Head',
+    id: 'general_secretary',
+    label: 'General Secretary',
     scope: 'Branch',
-    description: 'Department and ministry coordination within assigned branch scope.',
+    description: 'Full branch access to members, QR registration, department rosters, attendance, and meeting email scheduling. Blocked from finances.',
+    defaultPermissions: {
+      canView: true,
+      canCreate: true,
+      canEdit: true,
+      canApprove: false,
+      canExport: true,
+      canArchive: false,
+    },
+  },
+  {
+    id: 'department_head',
+    label: 'Department Leader',
+    scope: 'Branch',
+    description: 'Scoped to assigned branch and department(s). View roster, record department attendance, and send department meeting reminders.',
     defaultPermissions: {
       canView: true,
       canCreate: true,

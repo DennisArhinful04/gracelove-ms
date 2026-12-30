@@ -1,26 +1,35 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   Archive,
   ArrowLeftRight,
   Download,
   Edit3,
   Plus,
   Printer,
+  QrCode,
   Search,
   UsersRound,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ALL_BRANCHES_ID, CHURCH_NAME, CHURCH_TAGLINE } from '../../lib/constants';
+import { findBranchDuplicateMember } from '../../lib/memberRegistration';
 import { validateMemberForm } from '../../lib/phase34Validation';
-import { canExportData, canManageMembers, isHQAdmin } from '../../lib/rbac';
+import {
+  canExportData,
+  canManageMembers,
+  canManageRegistrationBatches,
+  canViewPastoralNotes,
+  isHQAdmin,
+} from '../../lib/rbac';
 import { downloadCsv, formatDateOnly } from '../../lib/utils';
 import type { FieldErrors } from '../../lib/validation';
 import {
-  createMember,
   setMemberStatus,
   transferMember,
   updateMember,
 } from '../../services/phase3Service';
+import { createMemberWithSource } from '../../services/registrationService';
 import type {
   Branch,
   Church,
@@ -33,6 +42,7 @@ import type {
 import { BrandLogo } from '../ui/BrandLogo';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SaasPageHeader } from '../ui/SaasPrimitives';
 
 interface MembersViewProps {
   church: Church | null;
@@ -43,6 +53,7 @@ interface MembersViewProps {
   members: Member[];
   loading: boolean;
   onRefresh: () => Promise<void>;
+  onOpenRegistrationCenter?: (tab: 'batch' | 'single' | 'manual') => void;
 }
 
 const inputClass =
@@ -64,6 +75,7 @@ export function MembersView({
   members,
   loading,
   onRefresh,
+  onOpenRegistrationCenter,
 }: MembersViewProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | MemberStatus>('all');
@@ -97,8 +109,21 @@ export function MembersView({
   });
 
   const canWrite = canManageMembers(profile);
+  const canQr = canManageRegistrationBatches(profile);
+  const showPastoralNotes = canViewPastoralNotes(profile);
   const hq = isHQAdmin(profile);
   const allowExport = canExportData(profile);
+
+  const duplicateMatch = useMemo(() => {
+    if (editing || !formOpen) return null;
+    if (!values.phone.trim() && !values.email.trim()) return null;
+    const match = findBranchDuplicateMember(members, {
+      branchId: values.branchId,
+      phone: values.phone,
+      email: values.email,
+    });
+    return match.isDuplicate && match.matchedMember ? match : null;
+  }, [editing, formOpen, members, values.branchId, values.phone, values.email]);
 
   const branchName = (branchId: string) =>
     allBranches.find((b) => b.branchId === branchId)?.name || branchId;
@@ -175,7 +200,10 @@ export function MembersView({
         await updateMember(profile, editing, values);
         toast.success(`Updated ${values.firstName} ${values.lastName}.`);
       } else {
-        const created = await createMember(profile, values);
+        const created = await createMemberWithSource(profile, {
+          ...values,
+          registrationSource: 'MANUAL',
+        });
         toast.success(`Registered ${created.firstName} ${created.lastName} (${created.memberCode}).`);
       }
       setFormOpen(false);
@@ -244,33 +272,36 @@ export function MembersView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
-            Member Directory
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
-            <span className="tabular-nums font-medium text-[#172B18]">{filtered.length}</span> records
-            {' · '}
-            <span className="tabular-nums font-medium text-[#06602B]">{activeCount}</span> active members
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          {allowExport && filtered.length > 0 && (
-            <Button variant="outline" onClick={handleExport}>
-              <Download className="h-4 w-4" />
-              Export CSV
-            </Button>
-          )}
-          {canWrite && branches.length > 0 && (
-            <Button onClick={openCreate}>
-              <Plus className="h-4 w-4" />
-              Register Member
-            </Button>
-          )}
-        </div>
-      </div>
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard' },
+          { label: 'Members' },
+        ]}
+        title="Members"
+        description={`${filtered.length} records · ${activeCount} active members across your authorized branch scope.`}
+        actions={
+          <>
+            {allowExport && filtered.length > 0 && (
+              <Button variant="outline" onClick={handleExport}>
+                <Download className="h-4 w-4" />
+                Export CSV
+              </Button>
+            )}
+            {canQr && onOpenRegistrationCenter && branches.length > 0 && (
+              <Button variant="outline" onClick={() => onOpenRegistrationCenter('batch')}>
+                <QrCode className="h-4 w-4" />
+                QR Registration
+              </Button>
+            )}
+            {canWrite && branches.length > 0 && (
+              <Button onClick={openCreate}>
+                <Plus className="h-4 w-4" />
+                Add Member
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {/* Filter Toolbar */}
       <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -349,7 +380,9 @@ export function MembersView({
                         {m.firstName} {m.lastName}
                       </p>
                       <p className="text-xs text-[#64748B] capitalize">
-                        {m.gender}{m.familyGroup ? ` · ${m.familyGroup}` : ''}
+                        {m.gender}
+                        {m.familyGroup ? ` · ${m.familyGroup}` : ''}
+                        {m.registrationSource ? ` · ${m.registrationSource.replace('_', ' ')}` : ''}
                       </p>
                     </td>
                     <td className="px-4 py-3.5 text-xs font-medium text-[#172B18] tabular-nums whitespace-nowrap">
@@ -447,6 +480,18 @@ export function MembersView({
         }
       >
         <form id="glc-member-form" onSubmit={(e) => void handleSubmit(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-4" noValidate>
+          {duplicateMatch && duplicateMatch.matchedMember && (
+            <div className="sm:col-span-2 flex items-start gap-2.5 rounded-xl border border-[#FEBF29]/60 bg-[#FFF8E3] px-3.5 py-2.5 text-xs text-[#8A6100]">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Possible duplicate in this branch</p>
+                <p className="mt-0.5">
+                  Matches {duplicateMatch.matchedMember.firstName} {duplicateMatch.matchedMember.lastName}{' '}
+                  ({duplicateMatch.matchedMember.memberCode}) by {duplicateMatch.reason || 'contact details'}.
+                </p>
+              </div>
+            </div>
+          )}
           <div className="sm:col-span-2">
             <label className="block text-xs font-medium text-[#172B18] mb-1.5">Branch *</label>
             <select
@@ -595,15 +640,17 @@ export function MembersView({
             />
           </div>
 
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Pastoral / Administrative Notes</label>
-            <textarea
-              rows={2}
-              value={values.notes}
-              onChange={(e) => setValues((p) => ({ ...p, notes: e.target.value }))}
-              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
-            />
-          </div>
+          {showPastoralNotes && (
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Pastoral / Administrative Notes</label>
+              <textarea
+                rows={2}
+                value={values.notes}
+                onChange={(e) => setValues((p) => ({ ...p, notes: e.target.value }))}
+                className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+              />
+            </div>
+          )}
         </form>
       </Modal>
 

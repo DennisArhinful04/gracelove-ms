@@ -443,6 +443,8 @@ export async function createAttendanceSession(
     childrenCount,
     visitorsCount,
     totalCount,
+    ...(values.departmentId ? { departmentId: values.departmentId } : {}),
+    ...(values.departmentName ? { departmentName: values.departmentName.slice(0, 100) } : {}),
     notes: values.notes.trim(),
     createdBy: actor.uid,
     createdAt: serverTimestamp(),

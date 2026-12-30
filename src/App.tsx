@@ -18,6 +18,7 @@ import { computeAttendanceSummary, computeFinanceSummary } from './lib/phase34Ut
 import {
   canManageUsers,
   canViewAllBranches,
+  canViewDepartments,
   canViewFinance,
   getAccessibleBranches,
   getSelectableHeaderBranches,
@@ -88,12 +89,15 @@ import { LoginScreen } from './components/auth/LoginScreen';
 import { PendingAccessScreen } from './components/auth/PendingAccessScreen';
 import { BranchesView } from './components/branches/BranchesView';
 import { DashboardView } from './components/dashboard/DashboardView';
+import { DepartmentEmailSchedulerView } from './components/departments/DepartmentEmailSchedulerView';
 import { DepartmentsView } from './components/departments/DepartmentsView';
 import { EventPublicPortal } from './components/events/EventPublicPortal';
 import { EventsView } from './components/events/EventsView';
 import { FinanceWorkspaceView } from './components/finance/FinanceWorkspaceView';
 import { AppShell } from './components/layout/AppShell';
 import { MembersView } from './components/members/MembersView';
+import { PublicQrRegistrationPage } from './components/members/PublicQrRegistrationPage';
+import { QrRegistrationCenter } from './components/members/QrRegistrationCenter';
 import { ReportsView } from './components/reports/ReportsView';
 import { SettingsView } from './components/settings/SettingsView';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -113,7 +117,13 @@ function GraceLovePortal() {
   const [church, setChurch] = useState<Church | null>(null);
   const [allBranches, setAllBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<string>(ALL_BRANCHES_ID);
-  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [activeModule, setActiveModule] = useState<ModuleId>(() => {
+    if (typeof window !== 'undefined' && window.location.pathname === '/admin/members/new') {
+      return 'members-new';
+    }
+    return 'dashboard';
+  });
+  const [qrCenterTab, setQrCenterTab] = useState<'batch' | 'single' | 'manual'>('batch');
 
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -296,7 +306,7 @@ function GraceLovePortal() {
     if (!profile || !canManageUsers(profile)) return;
     setLoadingUsers(true);
     try {
-      const list = await fetchUsers();
+      const list = await fetchUsers(profile);
       setUsers(list);
     } catch (err) {
       console.error('Failed to load users:', err);
@@ -310,10 +320,11 @@ function GraceLovePortal() {
     if (!profile || !isActiveAccount(profile)) return;
     setLoadingPhase3(true);
     try {
+      const allowDepts = canViewDepartments(profile);
       const [m, d, dm, att, v, f, ev] = await Promise.all([
         fetchMembers(profile),
-        fetchDepartments(profile),
-        fetchDepartmentMemberships(profile),
+        allowDepts ? fetchDepartments(profile) : Promise.resolve([]),
+        allowDepts ? fetchDepartmentMemberships(profile) : Promise.resolve([]),
         fetchAttendanceSessions(profile),
         fetchVisitors(profile),
         fetchFollowUps(profile),
@@ -550,6 +561,7 @@ function GraceLovePortal() {
       role: UserRole;
       accountStatus: AccountStatus;
       branchIds: string[];
+      departmentIds?: string[];
     } & Record<PermissionKey, boolean>
   ) => {
     if (!profile) return;
@@ -568,13 +580,53 @@ function GraceLovePortal() {
     }
   };
 
-  // Parse optional public RSVP or Preferences link query parameters
-  const urlParams = useMemo(() => {
-    if (typeof window === 'undefined') return { rsvp: null as string | null, prefs: null as string | null };
+  // Parse optional public RSVP, Preferences, or QR self-registration routes
+  const publicRoute = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return {
+        rsvp: null as string | null,
+        prefs: null as string | null,
+        qrMode: null as 'batch' | 'single' | null,
+        qrKey: '',
+      };
+    }
     const sp = new URLSearchParams(window.location.search);
-    return { rsvp: sp.get('rsvp'), prefs: sp.get('prefs') };
+    const pathname = window.location.pathname;
+    const batchMatch = pathname.match(/^\/register\/batch(?:\/([^/?#]*))?\/?$/i);
+    if (batchMatch) {
+      return {
+        rsvp: null,
+        prefs: null,
+        qrMode: 'batch' as const,
+        qrKey: batchMatch[1] ? decodeURIComponent(batchMatch[1]) : '',
+      };
+    }
+    if (/^\/register\/single\/?$/i.test(pathname)) {
+      return {
+        rsvp: null,
+        prefs: null,
+        qrMode: 'single' as const,
+        qrKey: (sp.get('branch') || '').trim(),
+      };
+    }
+    return {
+      rsvp: sp.get('rsvp'),
+      prefs: sp.get('prefs'),
+      qrMode: null,
+      qrKey: '',
+    };
   }, []);
   const [dismissedPortal, setDismissedPortal] = useState(false);
+
+  // Public self-registration QR route (100% unauthenticated — even missing/invalid tokens stay on Error Screen)
+  if (publicRoute.qrMode) {
+    return (
+      <PublicQrRegistrationPage
+        mode={publicRoute.qrMode}
+        tokenOrBranchCode={publicRoute.qrKey}
+      />
+    );
+  }
 
   // Loading state
   if (!authReady || profileLoading) {
@@ -582,11 +634,11 @@ function GraceLovePortal() {
   }
 
   // Verified RSVP or Email Preferences portal route (?rsvp=... or ?prefs=...)
-  if (!dismissedPortal && (urlParams.rsvp || urlParams.prefs)) {
+  if (!dismissedPortal && (publicRoute.rsvp || publicRoute.prefs)) {
     return (
       <EventPublicPortal
-        rsvpToken={urlParams.rsvp}
-        prefsToken={urlParams.prefs}
+        rsvpToken={publicRoute.rsvp}
+        prefsToken={publicRoute.prefs}
         authEmail={authUser?.email || null}
         authUid={authUser?.uid || null}
         profile={profile}
@@ -649,6 +701,11 @@ function GraceLovePortal() {
             upcomingEventsCount={scopedEvents.length}
             netBalanceGHS={financeSummary ? financeSummary.netBalance : null}
             pendingApprovals={financeSummary ? financeSummary.pendingCount : 0}
+            members={scopedMembers}
+            visitors={scopedVisitors}
+            attendanceSessions={scopedAttendance}
+            events={events.filter((e) => isAllScope || e.branchId === 'all' || e.branchId === selectedBranchId)}
+            transactions={canViewFinance(profile) ? scopedTransactions : []}
             loadingAudit={loadingAudit}
             initializing={initializing}
             onInitializeOrg={handleInitializeOrg}
@@ -666,6 +723,25 @@ function GraceLovePortal() {
             members={members}
             loading={loadingPhase3}
             onRefresh={refreshPhase3AndAudit}
+            onOpenRegistrationCenter={(tab) => {
+              setQrCenterTab(tab);
+              setActiveModule('qr-registration');
+            }}
+          />
+        );
+      case 'qr-registration':
+      case 'members-new':
+        return (
+          <QrRegistrationCenter
+            church={church}
+            profile={profile}
+            branches={accessibleBranches}
+            departments={departments}
+            selectedBranchId={selectedBranchId}
+            members={members}
+            initialTab={activeModule === 'members-new' ? 'manual' : qrCenterTab}
+            onMemberCreated={refreshPhase3AndAudit}
+            onNavigateMembers={() => setActiveModule('members')}
           />
         );
       case 'departments':
@@ -679,6 +755,18 @@ function GraceLovePortal() {
             members={members}
             loading={loadingPhase3}
             onRefresh={refreshPhase3AndAudit}
+            onOpenScheduler={() => setActiveModule('email-scheduler')}
+          />
+        );
+      case 'email-scheduler':
+        return (
+          <DepartmentEmailSchedulerView
+            profile={profile}
+            branches={accessibleBranches}
+            departments={departments}
+            memberships={departmentMemberships}
+            members={members}
+            selectedBranchId={selectedBranchId}
           />
         );
       case 'attendance':
@@ -686,6 +774,7 @@ function GraceLovePortal() {
           <AttendanceView
             profile={profile}
             branches={accessibleBranches}
+            departments={departments}
             selectedBranchId={selectedBranchId}
             sessions={attendanceSessions}
             loading={loadingPhase3}
@@ -764,6 +853,7 @@ function GraceLovePortal() {
             profile={profile}
             users={users}
             branches={allBranches}
+            departments={departments}
             loading={loadingUsers}
             onRefresh={loadUsers}
             onSaveUserAccess={handleSaveUserAccess}

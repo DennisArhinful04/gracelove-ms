@@ -24,7 +24,7 @@ import {
 } from '../lib/constants';
 import { createUniqueBranchId, sortBranches } from '../lib/branchUtils';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { isHQViewer } from '../lib/rbac';
+import { isBranchPastor, isHQAdmin, isHQViewer } from '../lib/rbac';
 import type {
   AccountStatus,
   AuditAction,
@@ -460,18 +460,54 @@ export async function setBranchStatus(
   }
 }
 
-export async function fetchUsers(): Promise<UserProfile[]> {
+export async function fetchUsers(actor?: UserProfile): Promise<UserProfile[]> {
   const path = 'users';
   try {
-    const q = query(
-      collection(db, path),
-      where('churchId', '==', CHURCH_ID),
-      limit(100)
-    );
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => d.data() as UserProfile)
-      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+    if (!actor || isHQAdmin(actor)) {
+      const q = query(
+        collection(db, path),
+        where('churchId', '==', CHURCH_ID),
+        limit(100)
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => d.data() as UserProfile)
+        .sort((a, b) => a.displayName.localeCompare(b.displayName));
+    }
+
+    if (isBranchPastor(actor)) {
+      const byUid = new Map<string, UserProfile>();
+      const queries = [
+        query(
+          collection(db, path),
+          where('churchId', '==', CHURCH_ID),
+          where('role', '==', 'general_member'),
+          limit(100)
+        ),
+      ];
+      if (actor.branchIds.length > 0) {
+        queries.push(
+          query(
+            collection(db, path),
+            where('churchId', '==', CHURCH_ID),
+            where('branchIds', 'array-contains-any', actor.branchIds.slice(0, 10)),
+            limit(100)
+          )
+        );
+      }
+      const snaps = await Promise.all(queries.map((q) => getDocs(q)));
+      for (const snap of snaps) {
+        for (const d of snap.docs) {
+          const data = d.data() as UserProfile;
+          byUid.set(data.uid, data);
+        }
+      }
+      return Array.from(byUid.values()).sort((a, b) =>
+        a.displayName.localeCompare(b.displayName)
+      );
+    }
+
+    return [];
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -484,15 +520,20 @@ export async function updateUserAccess(
     role: UserRole;
     accountStatus: AccountStatus;
     branchIds: string[];
+    departmentIds?: string[];
   } & Record<PermissionKey, boolean>
 ): Promise<void> {
   const userRef = doc(db, 'users', targetUser.uid);
   const logId = makeLogId();
   const batch = writeBatch(db);
+  const hq = isHQAdmin(actor);
 
-  const boundedBranchIds = Array.from(new Set(updates.branchIds)).slice(0, 50);
+  const boundedBranchIds = Array.from(new Set(updates.branchIds)).slice(0, hq ? 50 : 1);
+  const boundedDeptIds = Array.isArray(updates.departmentIds)
+    ? Array.from(new Set(updates.departmentIds)).slice(0, 50)
+    : undefined;
 
-  batch.update(userRef, {
+  const userUpdatePayload: Record<string, unknown> = {
     role: updates.role,
     accountStatus: updates.accountStatus,
     branchIds: boundedBranchIds,
@@ -501,13 +542,21 @@ export async function updateUserAccess(
     canEdit: updates.canEdit,
     canApprove: updates.canApprove,
     canExport: updates.canExport,
-    canArchive: updates.canArchive,
     updatedAt: serverTimestamp(),
-  });
+  };
+
+  if (hq) {
+    userUpdatePayload.canArchive = updates.canArchive;
+  }
+  if (boundedDeptIds !== undefined) {
+    userUpdatePayload.departmentIds = boundedDeptIds;
+  }
+
+  batch.update(userRef, userUpdatePayload);
 
   batch.set(doc(db, 'auditLogs', logId), {
     churchId: CHURCH_ID,
-    branchId: boundedBranchIds[0] || 'headquarters',
+    branchId: boundedBranchIds[0] || actor.branchIds[0] || 'headquarters',
     actorUid: actor.uid,
     actorEmail: actor.email,
     actorName: actor.displayName.slice(0, 120),

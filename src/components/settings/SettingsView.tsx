@@ -14,6 +14,7 @@ import { validateChurchForm, type FieldErrors } from '../../lib/validation';
 import type { Church, ChurchFormValues, UserProfile } from '../../types/chms';
 import { BrandLogo } from '../ui/BrandLogo';
 import { Button } from '../ui/Button';
+import { SaasPageHeader } from '../ui/SaasPrimitives';
 
 interface SettingsViewProps {
   church: Church | null;
@@ -86,14 +87,14 @@ export function SettingsView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#172B18]">
-          Organization & Brand Settings
-        </h1>
-        <p className="mt-1 text-sm text-[#64748B]">
-          Configure GraceLove Chapel organization contact details. Official brand colours and typography are protected against accidental changes.
-        </p>
-      </div>
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard' },
+          { label: 'Settings' },
+        ]}
+        title="Settings"
+        description="Manage GraceLove Chapel organization details and interaction preferences. Official brand colours and typography are preserved."
+      />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Church Profile Form */}

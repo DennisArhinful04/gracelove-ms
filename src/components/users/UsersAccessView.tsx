@@ -1,21 +1,24 @@
 import { useState } from 'react';
 import { RefreshCw, Shield, Users } from 'lucide-react';
 import { ROLE_DEFINITIONS, ROLE_MAP } from '../../lib/constants';
-import { canManageUsers } from '../../lib/rbac';
+import { canManageUsers, getAssignableRoles, isHQAdmin } from '../../lib/rbac';
 import type {
   AccountStatus,
   Branch,
+  Department,
   PermissionKey,
   UserProfile,
   UserRole,
 } from '../../types/chms';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SaasPageHeader } from '../ui/SaasPrimitives';
 
 interface UsersAccessViewProps {
   profile: UserProfile;
   users: UserProfile[];
   branches: Branch[];
+  departments?: Department[];
   loading: boolean;
   onRefresh: () => Promise<void>;
   onSaveUserAccess: (
@@ -24,6 +27,7 @@ interface UsersAccessViewProps {
       role: UserRole;
       accountStatus: AccountStatus;
       branchIds: string[];
+      departmentIds?: string[];
     } & Record<PermissionKey, boolean>
   ) => Promise<void>;
 }
@@ -41,15 +45,24 @@ export function UsersAccessView({
   profile,
   users,
   branches,
+  departments = [],
   loading,
   onRefresh,
   onSaveUserAccess,
 }: UsersAccessViewProps) {
   const allowed = canManageUsers(profile);
+  const hq = isHQAdmin(profile);
+  const assignableRoleIds = getAssignableRoles(profile);
+  const assignableRoleDefs = ROLE_DEFINITIONS.filter((r) => assignableRoleIds.includes(r.id));
+  const manageableBranches = hq
+    ? branches
+    : branches.filter((b) => profile.branchIds.includes(b.branchId));
+
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [role, setRole] = useState<UserRole>('general_member');
   const [accountStatus, setAccountStatus] = useState<AccountStatus>('pending');
   const [branchIds, setBranchIds] = useState<string[]>([]);
+  const [departmentIds, setDepartmentIds] = useState<string[]>([]);
   const [perms, setPerms] = useState<Record<PermissionKey, boolean>>({
     canView: false,
     canCreate: false,
@@ -64,7 +77,12 @@ export function UsersAccessView({
     setEditingUser(user);
     setRole(user.role);
     setAccountStatus(user.accountStatus);
-    setBranchIds(user.branchIds || []);
+    setBranchIds(
+      hq
+        ? user.branchIds || []
+        : (user.branchIds || []).filter((id) => profile.branchIds.includes(id)).slice(0, 1)
+    );
+    setDepartmentIds(user.departmentIds || []);
     setPerms({
       canView: user.canView,
       canCreate: user.canCreate,
@@ -79,11 +97,26 @@ export function UsersAccessView({
     setRole(nextRole);
     const defaults = ROLE_MAP[nextRole]?.defaultPermissions;
     if (defaults) setPerms({ ...defaults });
+    if (nextRole !== 'department_head') {
+      setDepartmentIds([]);
+    }
   };
 
   const toggleBranch = (branchId: string) => {
+    if (!hq) {
+      setBranchIds((prev) => (prev.includes(branchId) ? [] : [branchId]));
+      return;
+    }
     setBranchIds((prev) =>
       prev.includes(branchId) ? prev.filter((id) => id !== branchId) : [...prev, branchId]
+    );
+  };
+
+  const toggleDepartment = (departmentId: string) => {
+    setDepartmentIds((prev) =>
+      prev.includes(departmentId)
+        ? prev.filter((id) => id !== departmentId)
+        : [...prev, departmentId]
     );
   };
 
@@ -95,6 +128,7 @@ export function UsersAccessView({
         role,
         accountStatus,
         branchIds,
+        departmentIds: role === 'department_head' ? departmentIds : [],
         ...perms,
       });
       setEditingUser(null);
@@ -120,12 +154,12 @@ export function UsersAccessView({
             <Shield className="h-5 w-5" />
           </div>
           <h2 className="text-base font-semibold text-[#172B18]">
-            Restricted to Headquarters Administrators
+            Restricted to Head Pastors &amp; Branch Pastors
           </h2>
           <p className="mt-1.5 text-sm text-[#64748B] leading-relaxed">
             In accordance with branch isolation and Ghana’s Data Protection Act, 2012 (Act 843),
-            user directory records and permission assignments are restricted to Super Administrators
-            and Head Office Administrators.
+            user directory records and permission assignments are restricted to Head Pastors
+            (Global Admins) and Branch Pastors managing local roles within their assigned branch.
           </p>
         </div>
       </div>
@@ -134,21 +168,24 @@ export function UsersAccessView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#172B18]">
-            Users & Access Control
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
-            Assign official GraceLove Chapel roles, multiple authorized branches, and granular operational permissions.
-          </p>
-        </div>
-
-        <Button variant="outline" size="md" onClick={() => void onRefresh()} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          Refresh Users
-        </Button>
-      </div>
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard' },
+          { label: 'Users & Roles' },
+        ]}
+        title="Users & Roles"
+        description={
+          hq
+            ? 'Assign official GraceLove Chapel roles, multiple authorized branches, department scopes, and granular permissions.'
+            : 'Assign or revoke local roles (Financial Secretary, General Secretary, Department Leader) strictly within your assigned branch.'
+        }
+        actions={
+          <Button variant="outline" size="md" onClick={() => void onRefresh()} disabled={loading}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            Refresh Users
+          </Button>
+        }
+      />
 
       {/* Users Table */}
       <div className="glc-card overflow-hidden">
@@ -220,9 +257,16 @@ export function UsersAccessView({
                         </span>
                       </td>
                       <td className="px-5 py-4 text-right whitespace-nowrap">
-                        <Button variant="outline" size="sm" onClick={() => openEditor(u)}>
-                          Manage Access
-                        </Button>
+                        {hq ||
+                        !['super_admin', 'head_office_admin', 'general_overseer', 'branch_pastor'].includes(
+                          u.role
+                        ) ? (
+                          <Button variant="outline" size="sm" onClick={() => openEditor(u)}>
+                            Manage Access
+                          </Button>
+                        ) : (
+                          <span className="text-[11px] font-medium text-[#64748B]">HQ Managed</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -289,7 +333,7 @@ export function UsersAccessView({
                 onChange={(e) => handleRoleChange(e.target.value as UserRole)}
                 className="w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
               >
-                {ROLE_DEFINITIONS.map((r) => (
+                {assignableRoleDefs.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.label} ({r.scope})
                   </option>
@@ -322,11 +366,11 @@ export function UsersAccessView({
               <p className="text-xs text-[#64748B] bg-[#F5F7F5] border border-[#E2E8E2] rounded-lg px-3.5 py-2.5">
                 Headquarters roles automatically have oversight across all existing and newly created branches.
               </p>
-            ) : branches.length === 0 ? (
-              <p className="text-xs text-[#64748B]">No branches initialized yet.</p>
+            ) : manageableBranches.length === 0 ? (
+              <p className="text-xs text-[#64748B]">No branches available in your scope.</p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {branches.map((branch) => {
+                {manageableBranches.map((branch) => {
                   const checked = branchIds.includes(branch.branchId);
                   return (
                     <label
@@ -338,7 +382,8 @@ export function UsersAccessView({
                       }`}
                     >
                       <input
-                        type="checkbox"
+                        type={hq ? 'checkbox' : 'radio'}
+                        name={hq ? undefined : 'branch-pastor-target-branch'}
                         checked={checked}
                         onChange={() => toggleBranch(branch.branchId)}
                         className="h-4 w-4 accent-[#06602B]"
@@ -361,12 +406,57 @@ export function UsersAccessView({
               )}
           </div>
 
+          {role === 'department_head' && (
+            <div>
+              <p className="text-xs font-medium text-[#172B18] mb-2">
+                Assigned Departments (Department Leader scope)
+              </p>
+              {departments.filter((d) => branchIds.length === 0 || branchIds.includes(d.branchId)).length === 0 ? (
+                <p className="text-xs text-[#64748B] bg-[#F5F7F5] border border-[#E2E8E2] rounded-lg px-3.5 py-2.5">
+                  No departments created in the selected branch yet. Create or seed departments first to scope this leader.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {departments
+                    .filter((d) => branchIds.length === 0 || branchIds.includes(d.branchId))
+                    .map((dept) => {
+                      const checked = departmentIds.includes(dept.id);
+                      const deptBranch = branches.find((b) => b.branchId === dept.branchId)?.name;
+                      return (
+                        <label
+                          key={dept.id}
+                          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-sm cursor-pointer transition-colors ${
+                            checked
+                              ? 'border-[#06602B] bg-[#ECF4EF] text-[#172B18]'
+                              : 'border-[#E2E8E2] bg-white text-[#172B18] hover:bg-[#F5F7F5]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleDepartment(dept.id)}
+                            className="h-4 w-4 accent-[#06602B]"
+                          />
+                          <span className="truncate font-medium">{dept.name}</span>
+                          {deptBranch && (
+                            <span className="ml-auto text-[11px] text-[#64748B] shrink-0">
+                              {deptBranch}
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          )}
+
           <div>
             <p className="text-xs font-medium text-[#172B18] mb-2">
               Granular Permissions
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {PERMISSION_LABELS.map((item) => (
+              {PERMISSION_LABELS.filter((item) => hq || item.key !== 'canArchive').map((item) => (
                 <label
                   key={item.key}
                   className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] cursor-pointer hover:bg-[#F5F7F5]"

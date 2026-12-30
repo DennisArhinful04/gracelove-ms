@@ -75,6 +75,7 @@ import type {
   UserProfile,
 } from '../../types/chms';
 import { Button } from '../ui/Button';
+import { SaasPageHeader } from '../ui/SaasPrimitives';
 import { EmailConfigurationPanel } from './EmailConfigurationPanel';
 import { EventAnalyticsPanel } from './EventAnalyticsPanel';
 import { EventEmailPreviewModal } from './EventEmailPreviewModal';
@@ -678,24 +679,22 @@ export function EventsView({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
-            Events & Automated Invitations
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
-            Schedule programmes, publish targeted Brevo email invitations, track RSVPs, and share Google Calendar / .ics invites.
-          </p>
-        </div>
-
-        {canWrite && (
-          <Button onClick={openCreate}>
-            <Plus className="h-4 w-4" />
-            Create Event
-          </Button>
-        )}
-      </div>
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard' },
+          { label: 'Events' },
+        ]}
+        title="Events"
+        description="Schedule programmes, publish targeted Brevo email invitations, track RSVPs, and share Google Calendar / .ics invites."
+        actions={
+          canWrite ? (
+            <Button onClick={openCreate}>
+              <Plus className="h-4 w-4" />
+              Create Event
+            </Button>
+          ) : null
+        }
+      />
 
       {/* Honest Brevo Status Banner */}
       {providerStatus && !providerStatus.configured && (

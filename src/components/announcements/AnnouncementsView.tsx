@@ -35,6 +35,7 @@ import type {
 } from '../../types/chms';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SaasPageHeader } from '../ui/SaasPrimitives';
 
 interface AnnouncementsViewProps {
   profile: UserProfile;
@@ -217,23 +218,22 @@ export function AnnouncementsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
-            Announcements & Communications
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
-            Targeted church-wide, branch-level, and department notices synced directly to the in-app notification centre.
-          </p>
-        </div>
-
-        {canWrite && (
-          <Button onClick={openCreate} className="shrink-0">
-            <Plus className="h-4 w-4" />
-            New Announcement
-          </Button>
-        )}
-      </div>
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard' },
+          { label: 'Communication' },
+        ]}
+        title="Communication"
+        description="Publish church-wide, branch, and department notices synced directly to member notifications."
+        actions={
+          canWrite ? (
+            <Button onClick={openCreate} className="shrink-0">
+              <Plus className="h-4 w-4" />
+              New Announcement
+            </Button>
+          ) : null
+        }
+      />
 
       {/* Filter Toolbar */}
       <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">

@@ -22,11 +22,33 @@ import {
   planQuotaDispatch,
 } from './src/lib/emailQuotaQueue';
 import { buildEventEmailHtml } from './src/lib/eventEmailTemplate';
+import {
+  DEFAULT_DEPARTMENT_INTERESTS,
+  buildDepartmentMeetingEmailHtml,
+  computeNextScheduledRunIso,
+} from './src/lib/memberRegistration';
+import {
+  closeRegistrationBatchSql,
+  createPublicQrSubmissionSql,
+  createRegistrationBatchSql,
+  getActiveBranchByCodeSql,
+  getBatchByTokenSql,
+  getDepartmentRecipientsSql,
+  listDueScheduledEmailsSql,
+  listQrSubmissionsSql,
+  recordAttendanceBatchSql,
+  syncDepartmentMembershipSql,
+  updateQrSubmissionStatusSql,
+  updateScheduledEmailResultSql,
+  upsertBranchDirectorySql,
+  upsertScheduledEmailSql,
+} from './src/db/qrAndEmails.ts';
 import type {
   CampaignType,
   Church,
   ChurchEvent,
   EmailProviderStatus,
+  EmailRecurrence,
 } from './src/types/chms';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1238,6 +1260,912 @@ async function startServer() {
       mappedUpdate,
     });
   });
+
+  // 10. Automated Department Meeting Email Dispatcher (Brevo Free Plan, 300/day cap)
+  app.post('/api/emails/send-department', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const cfg = getBrevoConfig();
+    if (!cfg.configured) {
+      res.status(503).json({
+        code: 'PROVIDER_NOT_CONFIGURED',
+        error:
+          'Brevo email delivery is not yet configured. Add BREVO_API_KEY and EMAIL_FROM_ADDRESS in server secrets.',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      scheduleId?: string;
+      branchName?: string;
+      departmentName?: string;
+      subject?: string;
+      message?: string;
+      meetingDate?: string;
+      meetingTime?: string;
+      venue?: string;
+      sentTodayBaseline?: number;
+      recipients?: Array<{ name: string; email: string }>;
+    };
+
+    if (
+      !body.departmentName ||
+      !body.subject ||
+      !body.message ||
+      !body.meetingDate ||
+      !Array.isArray(body.recipients)
+    ) {
+      res.status(400).json({ error: 'Department, subject, message, meetingDate, and recipients are required.' });
+      return;
+    }
+
+    const validRecipients = body.recipients.filter((r) => EMAIL_RE.test((r.email || '').trim()));
+    if (validRecipients.length === 0) {
+      res.json({
+        provider: 'brevo',
+        sentCount: 0,
+        failedCount: 0,
+        queuedCount: 0,
+        message: 'No active department members or leaders with valid email addresses were found.',
+      });
+      return;
+    }
+
+    const effectiveSentStart = getEffectiveSentToday(body.sentTodayBaseline);
+    const remainingStart = Math.max(0, BREVO_FREE_DAILY_LIMIT - effectiveSentStart);
+    const sendable = validRecipients.slice(0, remainingStart);
+    const deferredCount = Math.max(0, validRecipients.length - sendable.length);
+    const baseUrl = resolveBaseUrl(req);
+
+    let sentCount = 0;
+    let failedCount = 0;
+    let quotaHit = false;
+
+    for (let i = 0; i < sendable.length; i += 5) {
+      if (quotaHit || effectiveSentStart + sentCount >= BREVO_FREE_DAILY_LIMIT) {
+        break;
+      }
+      const slice = sendable.slice(i, i + 5);
+      const outcomes = await Promise.all(
+        slice.map(async (recipient, idx) => {
+          const rendered = buildDepartmentMeetingEmailHtml({
+            departmentName: body.departmentName!.slice(0, 120),
+            branchName: (body.branchName || 'GraceLove Chapel').slice(0, 120),
+            subject: body.subject!.slice(0, 140),
+            message: body.message!.slice(0, 2000),
+            meetingDate: body.meetingDate!.slice(0, 20),
+            meetingTime: (body.meetingTime || 'TBA').slice(0, 20),
+            venue: body.venue ? body.venue.slice(0, 160) : undefined,
+            recipientName: recipient.name || 'Member',
+            logoAbsoluteUrl: `${baseUrl}/assets/aistudio/glc_logo_with_stroke_fbdd524a.png`,
+          });
+          const outcome = await sendSingleEmailViaBrevo({
+            to: recipient.email.trim(),
+            toName: recipient.name || undefined,
+            subject: rendered.subject,
+            html: rendered.html,
+            text: rendered.text,
+            idempotencyKey: `dept:${body.scheduleId || 'adhoc'}:${Date.now()}:${i + idx}`,
+            tags: ['gracelove-chapel', 'department-reminder'],
+          });
+          return outcome;
+        })
+      );
+
+      for (const o of outcomes) {
+        if (o.accepted) sentCount += 1;
+        else if (o.quotaLimited) quotaHit = true;
+        else failedCount += 1;
+      }
+      if (i + 5 < sendable.length) {
+        await sleep(250);
+      }
+    }
+
+    quotaState.sentCount = Math.max(quotaState.sentCount, effectiveSentStart + sentCount);
+    const totalDeferred = Math.max(deferredCount, validRecipients.length - sentCount - failedCount);
+
+    res.json({
+      provider: 'brevo',
+      sentCount,
+      failedCount,
+      queuedCount: totalDeferred,
+      dailyLimit: BREVO_FREE_DAILY_LIMIT,
+      sentToday: quotaState.sentCount,
+      remainingToday: Math.max(0, BREVO_FREE_DAILY_LIMIT - quotaState.sentCount),
+      nextResetAt: getNextQuotaResetIso(),
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // Public QR Self-Registration Endpoints (100% Unauthenticated — NEVER 401)
+  // ------------------------------------------------------------------
+
+  function isSqlBatchOpen(status: string, expiresAt: string | null): boolean {
+    const normalized = (status || '').toUpperCase();
+    if (normalized !== 'OPEN' && normalized !== 'ACTIVE') return false;
+    if (expiresAt) {
+      const expMs = Date.parse(expiresAt);
+      if (!Number.isNaN(expMs) && expMs <= Date.now()) return false;
+    }
+    return true;
+  }
+
+  // Public Batch QR lookup: returns 404 (not found), 410 (closed/expired), or 200
+  app.get('/api/public/register/batch/:token', async (req, res) => {
+    const token = String(req.params.token || '').trim();
+    if (!token || !/^[a-zA-Z0-9_-]{3,128}$/.test(token)) {
+      res.status(404).json({
+        ok: false,
+        code: 'BATCH_NOT_FOUND',
+        error: 'This QR registration link is invalid or unavailable.',
+      });
+      return;
+    }
+
+    try {
+      const batch = await getBatchByTokenSql(token);
+      if (!batch) {
+        res.status(404).json({
+          ok: false,
+          code: 'BATCH_NOT_FOUND',
+          error: 'This QR registration session was not found.',
+        });
+        return;
+      }
+
+      if (batch.branchStatus !== 'active') {
+        res.status(410).json({
+          ok: false,
+          code: 'BRANCH_INACTIVE',
+          error: 'Registration for this branch is currently closed.',
+        });
+        return;
+      }
+
+      if (!isSqlBatchOpen(batch.status, batch.expiresAt)) {
+        res.status(410).json({
+          ok: false,
+          code: 'BATCH_CLOSED',
+          error: 'This QR registration session has closed or expired.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        mode: 'batch',
+        token: batch.token,
+        title: batch.title,
+        branchId: batch.branchId,
+        branchCode: batch.branchCode,
+        branchName: batch.branchName,
+        expiresAt: batch.expiresAt,
+        departmentNames:
+          batch.departmentNames.length > 0
+            ? batch.departmentNames
+            : [...DEFAULT_DEPARTMENT_INTERESTS],
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        code: 'REGISTRY_UNAVAILABLE',
+        error: 'Registration service is temporarily unavailable. Please try again shortly.',
+      });
+    }
+  });
+
+  // Public Batch QR submit: returns 404/410 on invalid/closed token, 400 on invalid input, 200/201 on save
+  app.post('/api/public/register/batch/:token', async (req, res) => {
+    const token = String(req.params.token || '').trim();
+    if (!token || !/^[a-zA-Z0-9_-]{3,128}$/.test(token)) {
+      res.status(404).json({
+        ok: false,
+        code: 'BATCH_NOT_FOUND',
+        error: 'This QR registration link is invalid.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      fullName?: string;
+      phone?: string;
+      email?: string;
+      gender?: string;
+      departmentOfInterest?: string;
+    };
+
+    const fullName = String(body.fullName || '').trim();
+    const phone = String(body.phone || '').trim();
+    const email = String(body.email || '').trim();
+    const genderRaw = String(body.gender || 'unspecified').toLowerCase();
+    const gender = genderRaw === 'male' || genderRaw === 'female' ? genderRaw : 'unspecified';
+    const departmentOfInterest = String(body.departmentOfInterest || '').trim().slice(0, 100);
+
+    if (fullName.length < 2) {
+      res.status(400).json({ ok: false, error: 'Please enter your full name.' });
+      return;
+    }
+    if (phone.replace(/\D+/g, '').length < 6) {
+      res.status(400).json({ ok: false, error: 'Please enter a valid phone number.' });
+      return;
+    }
+    if (email && !EMAIL_RE.test(email)) {
+      res.status(400).json({ ok: false, error: 'Please enter a valid email address or leave it blank.' });
+      return;
+    }
+
+    try {
+      const batch = await getBatchByTokenSql(token);
+      if (!batch) {
+        res.status(404).json({
+          ok: false,
+          code: 'BATCH_NOT_FOUND',
+          error: 'This QR registration session was not found.',
+        });
+        return;
+      }
+      if (batch.branchStatus !== 'active' || !isSqlBatchOpen(batch.status, batch.expiresAt)) {
+        res.status(410).json({
+          ok: false,
+          code: 'BATCH_CLOSED',
+          error: 'This QR registration session has closed or expired.',
+        });
+        return;
+      }
+
+      const saved = await createPublicQrSubmissionSql({
+        source: 'BATCH_QR',
+        branchId: batch.branchId,
+        branchCode: batch.branchCode,
+        batchToken: batch.token,
+        fullName,
+        phone,
+        email,
+        gender,
+        departmentOfInterest,
+      });
+
+      res.status(saved.duplicate ? 200 : 201).json({
+        ok: true,
+        id: saved.submissionId,
+        referenceCode: saved.referenceCode,
+        branchName: batch.branchName,
+        batchTitle: batch.title,
+        duplicate: saved.duplicate,
+        duplicateReason: saved.duplicateReason || null,
+        submittedAtIso: saved.submittedAtIso,
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        code: 'SUBMISSION_FAILED',
+        error: 'Unable to save registration right now. Please try again.',
+      });
+    }
+  });
+
+  // Public Single Branch QR lookup: returns 404 if invalid/inactive, 200 otherwise
+  app.get('/api/public/register/single', async (req, res) => {
+    const branchCode = String(req.query.branch || '').trim().toUpperCase();
+    if (!branchCode || !/^[A-Z0-9-]{2,32}$/.test(branchCode)) {
+      res.status(404).json({
+        ok: false,
+        code: 'BRANCH_NOT_FOUND',
+        error: 'This branch QR code is invalid or unavailable.',
+      });
+      return;
+    }
+
+    try {
+      const branch = await getActiveBranchByCodeSql(branchCode);
+      if (!branch) {
+        res.status(404).json({
+          ok: false,
+          code: 'BRANCH_NOT_FOUND',
+          error: 'This branch QR code is not active or does not exist.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        mode: 'single',
+        branchId: branch.branchId,
+        branchCode: branch.branchCode,
+        branchName: branch.branchName,
+        departmentNames:
+          branch.departmentNames.length > 0
+            ? branch.departmentNames
+            : [...DEFAULT_DEPARTMENT_INTERESTS],
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        code: 'REGISTRY_UNAVAILABLE',
+        error: 'Registration service is temporarily unavailable. Please try again shortly.',
+      });
+    }
+  });
+
+  // Public Single Branch QR submit: returns 404 on invalid branch, 400 on bad input, 200/201 on save
+  app.post('/api/public/register/single', async (req, res) => {
+    const body = (req.body || {}) as {
+      branchCode?: string;
+      fullName?: string;
+      phone?: string;
+      email?: string;
+      gender?: string;
+      departmentOfInterest?: string;
+    };
+
+    const branchCode = String(body.branchCode || '').trim().toUpperCase();
+    const fullName = String(body.fullName || '').trim();
+    const phone = String(body.phone || '').trim();
+    const email = String(body.email || '').trim();
+    const genderRaw = String(body.gender || 'unspecified').toLowerCase();
+    const gender = genderRaw === 'male' || genderRaw === 'female' ? genderRaw : 'unspecified';
+    const departmentOfInterest = String(body.departmentOfInterest || '').trim().slice(0, 100);
+
+    if (!branchCode || !/^[A-Z0-9-]{2,32}$/.test(branchCode)) {
+      res.status(404).json({
+        ok: false,
+        code: 'BRANCH_NOT_FOUND',
+        error: 'This branch QR code is invalid or unavailable.',
+      });
+      return;
+    }
+    if (fullName.length < 2) {
+      res.status(400).json({ ok: false, error: 'Please enter your full name.' });
+      return;
+    }
+    if (phone.replace(/\D+/g, '').length < 6) {
+      res.status(400).json({ ok: false, error: 'Please enter a valid phone number.' });
+      return;
+    }
+    if (email && !EMAIL_RE.test(email)) {
+      res.status(400).json({ ok: false, error: 'Please enter a valid email address or leave it blank.' });
+      return;
+    }
+
+    try {
+      const branch = await getActiveBranchByCodeSql(branchCode);
+      if (!branch) {
+        res.status(404).json({
+          ok: false,
+          code: 'BRANCH_NOT_FOUND',
+          error: 'This branch QR code is not active or does not exist.',
+        });
+        return;
+      }
+
+      const saved = await createPublicQrSubmissionSql({
+        source: 'SINGLE_QR',
+        branchId: branch.branchId,
+        branchCode: branch.branchCode,
+        fullName,
+        phone,
+        email,
+        gender,
+        departmentOfInterest,
+      });
+
+      res.status(saved.duplicate ? 200 : 201).json({
+        ok: true,
+        id: saved.submissionId,
+        referenceCode: saved.referenceCode,
+        branchName: branch.branchName,
+        duplicate: saved.duplicate,
+        duplicateReason: saved.duplicateReason || null,
+        submittedAtIso: saved.submittedAtIso,
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        code: 'SUBMISSION_FAILED',
+        error: 'Unable to save registration right now. Please try again.',
+      });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Protected Admin Cloud SQL Mirror Routes (Leadership Auth Required)
+  // ------------------------------------------------------------------
+
+  app.post('/api/admin/qr/sync-branch', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const body = (req.body || {}) as {
+      branchId?: string;
+      name?: string;
+      code?: string;
+      status?: string;
+      departmentNames?: string[];
+    };
+    if (!body.branchId || !body.name || !body.code) {
+      res.status(400).json({ error: 'branchId, name, and code are required.' });
+      return;
+    }
+    try {
+      const row = await upsertBranchDirectorySql({
+        branchId: body.branchId,
+        name: body.name,
+        code: body.code,
+        status: body.status || 'active',
+        departmentNames: Array.isArray(body.departmentNames) ? body.departmentNames : [],
+      });
+      res.json({ ok: true, branch: row });
+    } catch {
+      res.status(500).json({ error: 'Failed to sync branch directory.' });
+    }
+  });
+
+  app.post('/api/admin/qr/batches', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const body = (req.body || {}) as {
+      token?: string;
+      branchId?: string;
+      branchName?: string;
+      branchCode?: string;
+      title?: string;
+      expiresAt?: string | null;
+    };
+    if (!body.token || !body.branchId || !body.branchName || !body.branchCode || !body.title) {
+      res.status(400).json({ error: 'token, branchId, branchName, branchCode, and title are required.' });
+      return;
+    }
+    try {
+      const row = await createRegistrationBatchSql({
+        token: body.token,
+        branchId: body.branchId,
+        branchName: body.branchName,
+        branchCode: body.branchCode,
+        title: body.title,
+        expiresAt: body.expiresAt || null,
+        createdByUid: req.authUser?.uid,
+        createdByEmail: req.authUser?.email,
+        createdByName: req.authUser?.name,
+      });
+      res.status(201).json({ ok: true, batch: row });
+    } catch {
+      res.status(500).json({ error: 'Failed to sync registration batch.' });
+    }
+  });
+
+  app.patch('/api/admin/qr/batches/:token/close', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const token = String(req.params.token || '').trim();
+    if (!token) {
+      res.status(400).json({ error: 'Batch token is required.' });
+      return;
+    }
+    try {
+      const row = await closeRegistrationBatchSql(token);
+      res.json({ ok: true, batch: row });
+    } catch {
+      res.status(500).json({ error: 'Failed to close registration batch.' });
+    }
+  });
+
+  app.get('/api/admin/qr/submissions', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const batchToken = req.query.batchToken ? String(req.query.batchToken).trim() : undefined;
+    const branchId = req.query.branchId ? String(req.query.branchId).trim() : undefined;
+    try {
+      const submissions = await listQrSubmissionsSql({ batchToken, branchId });
+      res.json({ ok: true, submissions });
+    } catch {
+      res.status(500).json({ error: 'Failed to load QR submissions.' });
+    }
+  });
+
+  app.post(
+    '/api/admin/qr/submissions/:submissionId/status',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res) => {
+      const submissionId = String(req.params.submissionId || '').trim();
+      const body = (req.body || {}) as {
+        status?: 'pending' | 'imported' | 'duplicate_flagged' | 'dismissed';
+        importedMemberId?: string;
+      };
+      if (
+        !submissionId ||
+        !body.status ||
+        !['pending', 'imported', 'duplicate_flagged', 'dismissed'].includes(body.status)
+      ) {
+        res.status(400).json({ error: 'Valid submissionId and status are required.' });
+        return;
+      }
+      try {
+        const updated = await updateQrSubmissionStatusSql({
+          submissionId,
+          status: body.status,
+          importedMemberId: body.importedMemberId,
+        });
+        res.json({ ok: true, submission: updated });
+      } catch {
+        res.status(500).json({ error: 'Failed to update QR submission status.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/departments/sync-membership',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as {
+        membershipId?: string;
+        branchId?: string;
+        branchName?: string;
+        branchCode?: string;
+        departmentId?: string;
+        departmentName?: string;
+        memberId?: string;
+        memberName?: string;
+        memberEmail?: string;
+        roleLabel?: string;
+      };
+      if (
+        !body.membershipId ||
+        !body.branchId ||
+        !body.departmentId ||
+        !body.departmentName ||
+        !body.memberId ||
+        !body.memberName
+      ) {
+        res.status(400).json({ error: 'Missing required membership fields.' });
+        return;
+      }
+      try {
+        const row = await syncDepartmentMembershipSql({
+          membershipId: body.membershipId,
+          branchId: body.branchId,
+          branchName: body.branchName,
+          branchCode: body.branchCode,
+          departmentId: body.departmentId,
+          departmentName: body.departmentName,
+          memberId: body.memberId,
+          memberName: body.memberName,
+          memberEmail: body.memberEmail,
+          roleLabel: body.roleLabel,
+        });
+        res.json({ ok: true, membership: row });
+      } catch {
+        res.status(500).json({ error: 'Failed to sync department membership.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/departments/attendance-records',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as {
+        branchId?: string;
+        branchName?: string;
+        branchCode?: string;
+        departmentId?: string;
+        departmentName?: string;
+        sessionDate?: string;
+        serviceTitle?: string;
+        entries?: Array<{
+          memberId: string;
+          memberName: string;
+          status: 'present' | 'absent' | 'excused';
+        }>;
+      };
+      if (
+        !body.branchId ||
+        !body.departmentId ||
+        !body.departmentName ||
+        !body.sessionDate ||
+        !Array.isArray(body.entries)
+      ) {
+        res.status(400).json({ error: 'Missing required attendance roll call fields.' });
+        return;
+      }
+      try {
+        const saved = await recordAttendanceBatchSql({
+          branchId: body.branchId,
+          branchName: body.branchName,
+          branchCode: body.branchCode,
+          departmentId: body.departmentId,
+          departmentName: body.departmentName,
+          sessionDate: body.sessionDate,
+          serviceTitle: body.serviceTitle || 'Department Meeting',
+          recordedByUid: req.authUser?.uid,
+          recordedByEmail: req.authUser?.email,
+          recordedByName: req.authUser?.name,
+          entries: body.entries.filter(
+            (e) =>
+              e.memberId &&
+              e.memberName &&
+              ['present', 'absent', 'excused'].includes(e.status)
+          ),
+        });
+        res.json({ ok: true, ...saved });
+      } catch {
+        res.status(500).json({ error: 'Failed to record attendance batch.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/department-emails/sync',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as {
+        scheduleKey?: string;
+        branchId?: string;
+        branchName?: string;
+        branchCode?: string;
+        departmentId?: string;
+        departmentName?: string;
+        subject?: string;
+        message?: string;
+        meetingDate?: string;
+        meetingTime?: string;
+        venue?: string;
+        recurrence?: string;
+        nextRunAt?: string;
+        status?: string;
+      };
+      if (
+        !body.scheduleKey ||
+        !body.branchId ||
+        !body.departmentId ||
+        !body.departmentName ||
+        !body.subject ||
+        !body.nextRunAt
+      ) {
+        res.status(400).json({ error: 'Missing required scheduled email fields.' });
+        return;
+      }
+      try {
+        const row = await upsertScheduledEmailSql({
+          scheduleKey: body.scheduleKey,
+          branchId: body.branchId,
+          branchName: body.branchName || 'GraceLove Chapel',
+          branchCode: body.branchCode,
+          departmentId: body.departmentId,
+          departmentName: body.departmentName,
+          subject: body.subject,
+          message: body.message || '',
+          meetingDate: body.meetingDate || new Date().toISOString().slice(0, 10),
+          meetingTime: body.meetingTime || '09:00',
+          venue: body.venue || '',
+          recurrence: body.recurrence || 'once',
+          nextRunAt: body.nextRunAt,
+          status: body.status || 'active',
+          createdByUid: req.authUser?.uid,
+          createdByEmail: req.authUser?.email,
+          createdByName: req.authUser?.name,
+        });
+        res.json({ ok: true, scheduledEmail: row });
+      } catch {
+        res.status(500).json({ error: 'Failed to sync scheduled email.' });
+      }
+    }
+  );
+
+  // 11. Cron Endpoint for Automated Recurring Department Meeting Reminders
+  // Secured by CRON_SECRET (Authorization: Bearer <CRON_SECRET> or x-cron-secret) or Firebase Admin auth
+  const handleDepartmentEmailCron = async (req: AuthedRequest, res: Response) => {
+    const cfg = getBrevoConfig();
+    const authHeader = String(req.headers.authorization || '').trim();
+    const bearerSecret = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+    const cronHeader = String(req.headers['x-cron-secret'] || '').trim() || bearerSecret;
+    const isValidCron = Boolean(cfg.cronSecret && cronHeader && safeEquals(cronHeader, cfg.cronSecret));
+
+    if (!isValidCron) {
+      // Allow authenticated Firebase admin manual runs when CRON_SECRET header isn't supplied
+      const user = bearerSecret ? await verifyFirebaseIdToken(bearerSecret) : null;
+      if (!user || !user.emailVerified) {
+        res.status(401).json({ error: 'Valid CRON_SECRET or authenticated administrator token required.' });
+        return;
+      }
+      req.authUser = user;
+    }
+
+    if (!cfg.configured) {
+      res.status(503).json({
+        code: 'PROVIDER_NOT_CONFIGURED',
+        error: 'Brevo is not configured yet. Scheduled department emails remain safely saved.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      sentTodayBaseline?: number;
+      jobs?: Array<{
+        id: string;
+        sqlId?: number;
+        branchName: string;
+        departmentName: string;
+        subject: string;
+        message: string;
+        meetingDate: string;
+        meetingTime: string;
+        venue?: string;
+        recurrence: EmailRecurrence;
+        nextRunAt: string;
+        recipients: Array<{ name: string; email: string }>;
+      }>;
+    };
+
+    let jobs = Array.isArray(body.jobs) ? body.jobs : [];
+    let sourceMode: 'payload' | 'cloudsql' = 'payload';
+
+    // If no explicit jobs array was sent, query due scheduled_emails directly from Cloud SQL!
+    if (jobs.length === 0) {
+      sourceMode = 'cloudsql';
+      try {
+        const dueRows = await listDueScheduledEmailsSql(new Date());
+        const hydrated = [];
+        for (const row of dueRows) {
+          const recipients = await getDepartmentRecipientsSql(row.departmentId);
+          hydrated.push({
+            id: row.scheduleKey || String(row.id),
+            sqlId: row.id,
+            branchName: row.branchName,
+            departmentName: row.departmentName,
+            subject: row.subject,
+            message: row.message,
+            meetingDate: row.meetingDate,
+            meetingTime: row.meetingTime,
+            venue: row.venue || undefined,
+            recurrence: (row.recurrence === 'weekly' || row.recurrence === 'monthly'
+              ? row.recurrence
+              : 'once') as EmailRecurrence,
+            nextRunAt: row.nextRunAt.toISOString(),
+            recipients,
+          });
+        }
+        jobs = hydrated;
+      } catch {
+        res.status(503).json({
+          ok: false,
+          error: 'Could not query due scheduled emails from the database.',
+        });
+        return;
+      }
+    }
+
+    if (jobs.length === 0) {
+      res.json({
+        ok: true,
+        provider: 'brevo',
+        mode: isValidCron ? 'cron' : 'manual_admin',
+        sourceMode,
+        processedJobs: 0,
+        sentCount: 0,
+        failedCount: 0,
+        deferredCount: 0,
+        dailyLimit: BREVO_FREE_DAILY_LIMIT,
+        remainingToday: Math.max(0, BREVO_FREE_DAILY_LIMIT - getEffectiveSentToday(body.sentTodayBaseline)),
+        jobResults: [],
+        message: 'No scheduled department reminder emails are due right now.',
+      });
+      return;
+    }
+
+    const effectiveSentStart = getEffectiveSentToday(body.sentTodayBaseline);
+    let sentTotal = 0;
+    let failedTotal = 0;
+    let deferredTotal = 0;
+    const baseUrl = resolveBaseUrl(req);
+    const jobResults: Array<{
+      id: string;
+      status: 'SENT' | 'FAILED' | 'active' | 'deferred';
+      sentCount: number;
+      failedCount: number;
+      deferredCount: number;
+      nextRunAt: string | null;
+      completed: boolean;
+    }> = [];
+
+    for (const job of jobs) {
+      const recipients = (job.recipients || []).filter((r) => EMAIL_RE.test((r.email || '').trim()));
+      let jobSent = 0;
+      let jobFailed = 0;
+      let jobDeferred = 0;
+      let lastError = '';
+
+      for (const recipient of recipients) {
+        if (effectiveSentStart + sentTotal >= BREVO_FREE_DAILY_LIMIT) {
+          jobDeferred += 1;
+          deferredTotal += 1;
+          continue;
+        }
+        const rendered = buildDepartmentMeetingEmailHtml({
+          departmentName: (job.departmentName || 'Department').slice(0, 120),
+          branchName: (job.branchName || 'GraceLove Chapel').slice(0, 120),
+          subject: (job.subject || 'Meeting Reminder').slice(0, 140),
+          message: (job.message || '').slice(0, 2000),
+          meetingDate: (job.meetingDate || '').slice(0, 20),
+          meetingTime: (job.meetingTime || 'TBA').slice(0, 20),
+          venue: job.venue ? job.venue.slice(0, 160) : undefined,
+          recipientName: recipient.name || 'Member',
+          logoAbsoluteUrl: `${baseUrl}/assets/aistudio/glc_logo_with_stroke_fbdd524a.png`,
+        });
+
+        const outcome = await sendSingleEmailViaBrevo({
+          to: recipient.email.trim(),
+          toName: recipient.name || undefined,
+          subject: rendered.subject,
+          html: rendered.html,
+          text: rendered.text,
+          idempotencyKey: `cron:${job.id}:${job.nextRunAt}:${recipient.email.trim().toLowerCase()}`,
+          tags: ['gracelove-chapel', 'scheduled-department', job.recurrence || 'once'],
+        });
+
+        if (outcome.accepted) {
+          jobSent += 1;
+          sentTotal += 1;
+        } else if (outcome.quotaLimited) {
+          jobDeferred += 1;
+          deferredTotal += 1;
+          lastError = outcome.error || 'Daily quota reached.';
+        } else {
+          jobFailed += 1;
+          failedTotal += 1;
+          lastError = outcome.error || 'Delivery rejected.';
+        }
+      }
+
+      const completed = jobDeferred === 0 && job.recurrence === 'once';
+      const nextRunAt =
+        jobDeferred > 0 ? job.nextRunAt : computeNextScheduledRunIso(job.nextRunAt, job.recurrence);
+
+      let resultStatus: 'SENT' | 'FAILED' | 'active' | 'deferred' = 'active';
+      if (jobDeferred > 0) {
+        resultStatus = 'deferred';
+      } else if (jobFailed > 0 && jobSent === 0) {
+        resultStatus = 'FAILED';
+      } else if (completed) {
+        resultStatus = 'SENT';
+      }
+
+      if (typeof job.sqlId === 'number') {
+        await updateScheduledEmailResultSql({
+          id: job.sqlId,
+          status:
+            jobDeferred > 0
+              ? 'active'
+              : jobFailed > 0 && jobSent === 0
+              ? 'FAILED'
+              : completed
+              ? 'SENT'
+              : 'active',
+          lastSentCount: jobSent,
+          lastError,
+          nextRunAt: nextRunAt ? new Date(nextRunAt) : null,
+        }).catch(() => undefined);
+      }
+
+      jobResults.push({
+        id: job.id,
+        status: resultStatus,
+        sentCount: jobSent,
+        failedCount: jobFailed,
+        deferredCount: jobDeferred,
+        nextRunAt,
+        completed,
+      });
+    }
+
+    quotaState.sentCount = Math.max(quotaState.sentCount, effectiveSentStart + sentTotal);
+
+    res.json({
+      ok: true,
+      provider: 'brevo',
+      sourceMode,
+      processedJobs: jobs.length,
+      sentCount: sentTotal,
+      failedCount: failedTotal,
+      deferredCount: deferredTotal,
+      dailyLimit: BREVO_FREE_DAILY_LIMIT,
+      sentToday: quotaState.sentCount,
+      remainingToday: Math.max(0, BREVO_FREE_DAILY_LIMIT - quotaState.sentCount),
+      jobResults,
+    });
+  };
+
+  app.get('/api/cron/send-department-emails', handleDepartmentEmailCron);
+  app.post('/api/cron/send-department-emails', handleDepartmentEmailCron);
 
   // Mount Vite middlewares in development or static dist in production
   if (!isProduction) {

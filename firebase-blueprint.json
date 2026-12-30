@@ -202,7 +202,9 @@
             "general_overseer",
             "branch_pastor",
             "branch_admin",
+            "financial_secretary",
             "treasurer",
+            "general_secretary",
             "department_head",
             "attendance_officer",
             "general_member"
@@ -215,6 +217,10 @@
         "branchIds": {
           "type": "array",
           "description": "Assigned branch IDs (bounded to max 50 branches per user)."
+        },
+        "departmentIds": {
+          "type": "array",
+          "description": "Assigned department IDs for Department Leaders (bounded to max 50)."
         },
         "canView": { "type": "boolean" },
         "canCreate": { "type": "boolean" },
@@ -424,6 +430,22 @@
     "/emailQueue/{queueId}": {
       "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
       "description": "Prioritized transactional email queue for Brevo free-plan quota deferral and retry handling."
+    },
+    "/registrationBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Live QR batch member registration sessions (public get only while active; zero PII)."
+    },
+    "/qrRegistrations/{regId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Incoming public QR self-registration submissions (write-only public create, branch-scoped admin read)."
+    },
+    "/publicBranchCodes/{branchCode}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "Zero-PII branch code lookup directory powering evergreen single-member QR registration."
+    },
+    "/scheduledEmails/{scheduleId}": {
+      "schema": { "$ref": "#/entities/PhasePlaceholderRecord" },
+      "description": "One-off and recurring (weekly/monthly) department meeting reminder jobs dispatched via Brevo."
     }
   }
 }

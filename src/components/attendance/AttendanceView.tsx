@@ -17,22 +17,25 @@ import {
   SERVICE_TYPE_LABELS,
 } from '../../lib/phase34Utils';
 import { validateAttendanceForm } from '../../lib/phase34Validation';
-import { canExportData, canRecordAttendance } from '../../lib/rbac';
+import { canAccessDepartment, canExportData, canRecordAttendance } from '../../lib/rbac';
 import { downloadCsv, formatDateOnly } from '../../lib/utils';
 import { createAttendanceSession } from '../../services/phase3Service';
 import type {
   AttendanceSession,
   AttendanceSessionFormValues,
   Branch,
+  Department,
   ServiceType,
   UserProfile,
 } from '../../types/chms';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SaasPageHeader } from '../ui/SaasPrimitives';
 
 interface AttendanceViewProps {
   profile: UserProfile;
   branches: Branch[];
+  departments?: Department[];
   selectedBranchId: string;
   sessions: AttendanceSession[];
   loading: boolean;
@@ -45,6 +48,7 @@ const inputClass =
 export function AttendanceView({
   profile,
   branches,
+  departments = [],
   selectedBranchId,
   sessions,
   loading,
@@ -67,6 +71,8 @@ export function AttendanceView({
     womenCount: '0',
     childrenCount: '0',
     visitorsCount: '0',
+    departmentId: '',
+    departmentName: '',
     notes: '',
   });
 
@@ -138,36 +144,35 @@ export function AttendanceView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
-            Attendance Tracking
-          </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
-            Service headcounts and attendance trends across branches.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          {allowExport && filtered.length > 0 && (
-            <Button variant="outline" onClick={handleExport}>
-              <Download className="h-4 w-4" />
-              Export CSV
-            </Button>
-          )}
-          {canWrite && branches.length > 0 && (
-            <Button
-              onClick={() => {
-                setValues((p) => ({ ...p, branchId: defaultBranchId }));
-                setFormOpen(true);
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              Record Attendance
-            </Button>
-          )}
-        </div>
-      </div>
+      <SaasPageHeader
+        breadcrumbs={[
+          { label: 'Dashboard' },
+          { label: 'Attendance' },
+        ]}
+        title="Attendance"
+        description="Record service headcounts by date and track congregation trends across branches."
+        actions={
+          <>
+            {allowExport && filtered.length > 0 && (
+              <Button variant="outline" onClick={handleExport}>
+                <Download className="h-4 w-4" />
+                Export CSV
+              </Button>
+            )}
+            {canWrite && branches.length > 0 && (
+              <Button
+                onClick={() => {
+                  setValues((p) => ({ ...p, branchId: defaultBranchId }));
+                  setFormOpen(true);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                Record Attendance
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {/* KPI Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -194,9 +199,9 @@ export function AttendanceView({
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={chartData} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
-                <XAxis dataKey="date" tick={{ fill: '#172B18', fontSize: 12, fontFamily: 'Inter' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fill: '#64748B', fontSize: 12, fontFamily: 'Inter' }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={{ fontFamily: 'Inter', fontSize: 12, borderRadius: 10, border: '1px solid #E2E8E2' }} />
+                <XAxis dataKey="date" tick={{ fill: '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fill: '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
+                <Tooltip contentStyle={{ fontFamily: '"Plus Jakarta Sans"', fontSize: 12, borderRadius: 10, border: '1px solid #E2E8E2' }} />
                 <Bar dataKey="adults" name="Adults" stackId="a" fill="#06602B" maxBarSize={42} />
                 <Bar dataKey="children" name="Children" stackId="a" fill="#3B875A" maxBarSize={42} />
                 <Bar dataKey="visitors" name="Visitors" stackId="a" fill="#FEBF29" radius={[4, 4, 0, 0]} maxBarSize={42} />
@@ -245,7 +250,10 @@ export function AttendanceView({
                     </td>
                     <td className="px-4 py-3.5">
                       <p className="font-semibold text-[#172B18] whitespace-nowrap">{s.title}</p>
-                      <p className="text-xs text-[#64748B]">{SERVICE_TYPE_LABELS[s.serviceType]}</p>
+                      <p className="text-xs text-[#64748B]">
+                        {SERVICE_TYPE_LABELS[s.serviceType]}
+                        {s.departmentName ? ` · ${s.departmentName}` : ''}
+                      </p>
                     </td>
                     <td className="px-4 py-3.5 text-xs text-[#172B18] whitespace-nowrap">
                       {branchName(s.branchId)}
@@ -326,6 +334,39 @@ export function AttendanceView({
               />
             </div>
           </div>
+          {departments.filter(
+            (d) => d.branchId === values.branchId && canAccessDepartment(profile, d.id)
+          ).length > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+                Department (optional)
+              </label>
+              <select
+                value={values.departmentId || ''}
+                onChange={(e) => {
+                  const deptId = e.target.value;
+                  const match = departments.find((d) => d.id === deptId);
+                  setValues((p) => ({
+                    ...p,
+                    departmentId: deptId,
+                    departmentName: match?.name || '',
+                  }));
+                }}
+                className={inputClass}
+              >
+                <option value="">General Branch Service</option>
+                {departments
+                  .filter(
+                    (d) => d.branchId === values.branchId && canAccessDepartment(profile, d.id)
+                  )
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
               { key: 'menCount' as const, label: 'Men' },
