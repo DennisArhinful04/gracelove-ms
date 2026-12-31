@@ -1,13 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canApproveUser,
   canChangeBranchStatus,
   canCreateBranch,
   canEditBranch,
+  canManageAnnouncements,
+  canManageCommunications,
+  canManageDepartmentEmails,
   canManageUsers,
+  canRecordAttendance,
   canViewAllBranches,
+  canViewDepartments,
+  canViewFinance,
   getAccessibleBranches,
+  getAssignableRoles,
   getSelectableHeaderBranches,
+  isActiveAccount,
+  isApprovedStatus,
 } from './rbac';
 import type { Branch, UserProfile } from '../types/chms';
 
@@ -35,7 +45,7 @@ const baseUser: UserProfile = {
   updatedAt: null,
 };
 
-test('super_admin has full church-wide authority', () => {
+test('Head Pastor (super_admin) has full church-wide authority across all branches', () => {
   const admin: UserProfile = { ...baseUser, role: 'super_admin', accountStatus: 'active' };
   assert.equal(canCreateBranch(admin), true);
   assert.equal(canChangeBranchStatus(admin), true);
@@ -43,46 +53,132 @@ test('super_admin has full church-wide authority', () => {
   assert.equal(canViewAllBranches(admin), true);
   assert.equal(getAccessibleBranches(admin, branches).length, 3);
   assert.equal(getSelectableHeaderBranches(admin, branches).length, 2);
+  assert.deepEqual(getAssignableRoles(admin), [
+    'super_admin',
+    'branch_pastor',
+    'financial_secretary',
+    'general_secretary',
+    'department_head',
+    'general_member',
+  ]);
 });
 
-test('general_overseer can view all branches but cannot create or mutate users', () => {
-  const overseer: UserProfile = { ...baseUser, role: 'general_overseer', accountStatus: 'active' };
-  assert.equal(canViewAllBranches(overseer), true);
-  assert.equal(canCreateBranch(overseer), false);
-  assert.equal(canManageUsers(overseer), false);
-  assert.equal(canEditBranch(overseer, branches[0]), false);
-});
-
-test('branch_admin only sees and edits assigned non-archived branches', () => {
-  const branchAdmin: UserProfile = {
+test('Branch Pastor only sees and edits assigned non-archived branches and assigns local roles', () => {
+  const branchPastor: UserProfile = {
     ...baseUser,
-    role: 'branch_admin',
+    role: 'branch_pastor',
     accountStatus: 'active',
     branchIds: ['duase', 'tema'],
     canView: true,
+    canCreate: true,
     canEdit: true,
+    canApprove: true,
   };
-  assert.equal(canViewAllBranches(branchAdmin), false);
-  assert.equal(canCreateBranch(branchAdmin), false);
-  assert.equal(canChangeBranchStatus(branchAdmin), false);
+  assert.equal(canViewAllBranches(branchPastor), false);
+  assert.equal(canCreateBranch(branchPastor), false);
+  assert.equal(canChangeBranchStatus(branchPastor), false);
+  assert.equal(canManageUsers(branchPastor), true);
+  assert.deepEqual(getAssignableRoles(branchPastor), [
+    'financial_secretary',
+    'general_secretary',
+    'department_head',
+    'general_member',
+  ]);
   assert.deepEqual(
-    getAccessibleBranches(branchAdmin, branches).map((b) => b.branchId),
+    getAccessibleBranches(branchPastor, branches).map((b) => b.branchId),
     ['duase', 'tema']
   );
-  assert.equal(canEditBranch(branchAdmin, branches[0]), true); // duase active
-  assert.equal(canEditBranch(branchAdmin, branches[1]), false); // knust unassigned
-  assert.equal(canEditBranch(branchAdmin, branches[2]), false); // tema archived
+  assert.equal(canEditBranch(branchPastor, branches[0]), true); // duase active
+  assert.equal(canEditBranch(branchPastor, branches[1]), false); // knust unassigned
+  assert.equal(canEditBranch(branchPastor, branches[2]), false); // tema archived
 });
 
-test('pending or suspended accounts have zero branch access even with stale role', () => {
-  const suspended: UserProfile = {
+test('Financial Secretary, General Secretary, and Department Leader enforce clean separation of duties', () => {
+  const finSec: UserProfile = {
     ...baseUser,
-    role: 'super_admin',
-    accountStatus: 'suspended',
+    role: 'financial_secretary',
+    accountStatus: 'active',
     branchIds: ['duase'],
+    canView: true,
+    canCreate: true,
     canEdit: true,
   };
-  assert.equal(canCreateBranch(suspended), false);
-  assert.equal(getAccessibleBranches(suspended, branches).length, 0);
-  assert.equal(canEditBranch(suspended, branches[0]), false);
+  assert.equal(canViewFinance(finSec), true);
+  assert.equal(canViewDepartments(finSec), false);
+  assert.equal(canManageAnnouncements(finSec), false);
+  assert.equal(canManageDepartmentEmails(finSec), false);
+
+  const genSec: UserProfile = {
+    ...finSec,
+    role: 'general_secretary',
+  };
+  assert.equal(canViewFinance(genSec), false);
+  assert.equal(canViewDepartments(genSec), true);
+  assert.equal(canRecordAttendance(genSec), true);
+  assert.equal(canManageAnnouncements(genSec), true);
+
+  const deptHead: UserProfile = {
+    ...finSec,
+    role: 'department_head',
+    departmentIds: ['dept-choir'],
+  };
+  assert.equal(canViewFinance(deptHead), false);
+  assert.equal(canRecordAttendance(deptHead), true);
+  assert.equal(canManageDepartmentEmails(deptHead, 'dept-choir'), true);
+  assert.equal(canManageDepartmentEmails(deptHead, 'dept-ushers'), false);
+});
+
+test('pending, rejected, or suspended accounts have zero branch access even with stale role', () => {
+  for (const status of ['pending', 'rejected', 'suspended'] as const) {
+    const blocked: UserProfile = {
+      ...baseUser,
+      role: 'super_admin',
+      accountStatus: status,
+      branchIds: ['duase'],
+      canView: true,
+      canCreate: true,
+      canEdit: true,
+      canApprove: true,
+    };
+    assert.equal(isApprovedStatus(status), false);
+    assert.equal(isActiveAccount(blocked), false);
+    assert.equal(canCreateBranch(blocked), false);
+    assert.equal(canManageUsers(blocked), false);
+    assert.equal(canViewAllBranches(blocked), false);
+    assert.equal(getAccessibleBranches(blocked, branches).length, 0);
+    assert.equal(canEditBranch(blocked, branches[0]), false);
+    assert.equal(canViewFinance(blocked), false);
+    assert.equal(canManageCommunications(blocked), false);
+  }
+});
+
+test('approved accounts share full active access and canApproveUser prevents self-approval and privilege escalation', () => {
+  const approvedAdmin: UserProfile = { ...baseUser, uid: 'admin-1', role: 'super_admin', accountStatus: 'approved' };
+  const branchPastor: UserProfile = { ...baseUser, uid: 'bp-1', role: 'branch_pastor', accountStatus: 'approved', branchIds: ['duase'] };
+  const otherPastor: UserProfile = { ...baseUser, uid: 'bp-2', role: 'branch_pastor', accountStatus: 'active', branchIds: ['knust'] };
+  const pendingUser: UserProfile = { ...baseUser, uid: 'pending-1', role: 'general_member', accountStatus: 'pending' };
+  const genSec: UserProfile = { ...baseUser, uid: 'gs-1', role: 'general_secretary', accountStatus: 'active', branchIds: ['duase'] };
+
+  assert.equal(isApprovedStatus('active'), true);
+  assert.equal(isApprovedStatus('approved'), true);
+  assert.equal(isActiveAccount(approvedAdmin), true);
+  assert.equal(canCreateBranch(approvedAdmin), true);
+  assert.equal(canManageUsers(branchPastor), true);
+
+  // Self-approval/self-rejection is strictly blocked for everyone
+  assert.equal(canApproveUser(approvedAdmin, approvedAdmin), false);
+  assert.equal(canApproveUser(branchPastor, branchPastor), false);
+
+  // Head Pastor can approve/manage anyone else
+  assert.equal(canApproveUser(approvedAdmin, pendingUser), true);
+  assert.equal(canApproveUser(approvedAdmin, otherPastor), true);
+
+  // Branch Pastor cannot approve/manage super_admin or branch_pastor
+  assert.equal(canApproveUser(branchPastor, approvedAdmin), false);
+  assert.equal(canApproveUser(branchPastor, otherPastor), false);
+  assert.equal(canApproveUser(branchPastor, pendingUser), true);
+  assert.equal(canApproveUser(branchPastor, genSec), true);
+
+  // Non-admin roles cannot approve anyone
+  assert.equal(canApproveUser(genSec, pendingUser), false);
 });

@@ -22,7 +22,6 @@ import {
   dispatchDepartmentEmailNow,
   fetchScheduledEmails,
   resolveDepartmentRecipients,
-  syncScheduledEmailToSql,
   triggerDueDepartmentEmailsCron,
   updateScheduledEmailStatus,
 } from '../../services/registrationService';
@@ -166,24 +165,8 @@ export function DepartmentEmailSchedulerView({
     }
     setSaving(true);
     try {
-      const created = await createScheduledEmail(profile, dept, values);
       const b = branches.find((br) => br.branchId === values.branchId);
-      void syncScheduledEmailToSql({
-        scheduleKey: created.id,
-        branchId: created.branchId,
-        branchName: b?.name || 'GraceLove Chapel',
-        branchCode: b?.code,
-        departmentId: created.departmentId,
-        departmentName: created.departmentName,
-        subject: created.subject,
-        message: created.message,
-        meetingDate: created.meetingDate,
-        meetingTime: created.meetingTime,
-        venue: created.venue,
-        recurrence: created.recurrence,
-        nextRunAt: created.nextRunAt,
-        status: created.status,
-      });
+      await createScheduledEmail(profile, dept, values, b?.name);
       toast.success(`Scheduled ${values.recurrence} reminder for ${dept.name}.`);
       setModalOpen(false);
       await loadJobs();
@@ -222,6 +205,7 @@ export function DepartmentEmailSchedulerView({
           lastSentAt: new Date().toISOString(),
           lastSentCount: res.sentCount,
           nextRunAt: nextRun,
+          lastError: '',
         }
       );
       toast.success(
@@ -347,6 +331,12 @@ export function DepartmentEmailSchedulerView({
                             ? isDue
                               ? 'gold'
                               : 'green'
+                            : job.status === 'SENT' || job.status === 'completed'
+                            ? 'green'
+                            : job.status === 'QUEUED' || job.status === 'SCHEDULED'
+                            ? 'gold'
+                            : job.status === 'FAILED'
+                            ? 'red'
                             : 'slate'
                         }
                       >

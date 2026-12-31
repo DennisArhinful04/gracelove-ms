@@ -1,8 +1,10 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Archive,
   ArrowLeftRight,
+  Clock,
+  Compass,
   Download,
   Edit3,
   Plus,
@@ -14,6 +16,7 @@ import {
 import { toast } from 'sonner';
 import { ALL_BRANCHES_ID, CHURCH_NAME, CHURCH_TAGLINE } from '../../lib/constants';
 import { findBranchDuplicateMember } from '../../lib/memberRegistration';
+import type { MemberGrowthProfile } from '../../lib/growthPipelineUtils';
 import { validateMemberForm } from '../../lib/phase34Validation';
 import {
   canExportData,
@@ -29,7 +32,13 @@ import {
   transferMember,
   updateMember,
 } from '../../services/phase3Service';
-import { createMemberWithSource } from '../../services/registrationService';
+import {
+  removeMemberProfilePhoto,
+  saveMemberProfilePhoto,
+  uploadProfilePhotoToImageKit,
+} from '../../services/profilePhotoService';
+import { formatProfilePhotoError } from '../../lib/cameraUtils';
+import { createMemberWithSource, triggerAttendanceAutomationsRun } from '../../services/registrationService';
 import type {
   Branch,
   Church,
@@ -42,7 +51,11 @@ import type {
 import { BrandLogo } from '../ui/BrandLogo';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { ProfilePhotoUploader } from '../ui/ProfilePhotoUploader';
 import { SaasPageHeader } from '../ui/SaasPrimitives';
+import { UserAvatar } from '../ui/UserAvatar';
+import { MemberGrowthDrawerModal } from './MemberGrowthDrawerModal';
+import { SpiritualGrowthWorkspace } from './SpiritualGrowthWorkspace';
 
 interface MembersViewProps {
   church: Church | null;
@@ -54,6 +67,8 @@ interface MembersViewProps {
   loading: boolean;
   onRefresh: () => Promise<void>;
   onOpenRegistrationCenter?: (tab: 'batch' | 'single' | 'manual') => void;
+  initialMemberId?: string | null;
+  onClearInitialMemberId?: () => void;
 }
 
 const inputClass =
@@ -76,16 +91,27 @@ export function MembersView({
   loading,
   onRefresh,
   onOpenRegistrationCenter,
+  initialMemberId,
+  onClearInitialMemberId,
 }: MembersViewProps) {
+  const [activeTab, setActiveTab] = useState<'directory' | 'growth'>('directory');
+  const [growthTarget, setGrowthTarget] = useState<{
+    member: Member;
+    initialGrowth?: MemberGrowthProfile | null;
+  } | null>(null);
+  const [growthRefreshSignal, setGrowthRefreshSignal] = useState(0);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | MemberStatus>('all');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Member | null>(null);
+  const [pendingPhotoBlob, setPendingPhotoBlob] = useState<Blob | null>(null);
+  const [pendingPhotoPreview, setPendingPhotoPreview] = useState<string | null>(null);
   const [transferTarget, setTransferTarget] = useState<Member | null>(null);
   const [transferBranchId, setTransferBranchId] = useState('');
   const [transferReason, setTransferReason] = useState('');
   const [printingMember, setPrintingMember] = useState<Member | null>(null);
   const [saving, setSaving] = useState(false);
+  const [runningAutomation, setRunningAutomation] = useState(false);
   const [errors, setErrors] = useState<FieldErrors<keyof MemberFormValues>>({});
 
   const defaultBranchId =
@@ -104,6 +130,7 @@ export function MembersView({
     familyGroup: '',
     emergencyContact: '',
     joinDate: new Date().toISOString().slice(0, 10),
+    lastAttendedAt: new Date().toISOString().slice(0, 10),
     status: 'active',
     notes: '',
   });
@@ -143,8 +170,25 @@ export function MembersView({
 
   const activeCount = filtered.filter((m) => m.status === 'active').length;
 
+  // Deep-link from Birthday notifications or Birthdays dashboard
+  useEffect(() => {
+    if (!initialMemberId || members.length === 0) return;
+    const match = members.find((m) => m.id === initialMemberId);
+    if (match) {
+      if (canWrite) {
+        openEdit(match);
+      } else {
+        setPrintingMember(match);
+      }
+      onClearInitialMemberId?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialMemberId, members]);
+
   const openCreate = () => {
     setEditing(null);
+    setPendingPhotoBlob(null);
+    setPendingPhotoPreview(null);
     setValues({
       branchId: defaultBranchId,
       firstName: '',
@@ -158,8 +202,11 @@ export function MembersView({
       familyGroup: '',
       emergencyContact: '',
       joinDate: new Date().toISOString().slice(0, 10),
+      lastAttendedAt: new Date().toISOString().slice(0, 10),
       status: 'active',
       notes: '',
+      photoURL: '',
+      photoStoragePath: '',
     });
     setErrors({});
     setFormOpen(true);
@@ -167,6 +214,8 @@ export function MembersView({
 
   const openEdit = (m: Member) => {
     setEditing(m);
+    setPendingPhotoBlob(null);
+    setPendingPhotoPreview(null);
     setValues({
       branchId: m.branchId,
       firstName: m.firstName,
@@ -180,8 +229,11 @@ export function MembersView({
       familyGroup: m.familyGroup || '',
       emergencyContact: m.emergencyContact || '',
       joinDate: m.joinDate || '',
+      lastAttendedAt: m.lastAttendedAt ? m.lastAttendedAt.slice(0, 10) : '',
       status: m.status,
       notes: m.notes || '',
+      photoURL: m.photoURL || '',
+      photoStoragePath: m.photoStoragePath || '',
     });
     setErrors({});
     setFormOpen(true);
@@ -204,8 +256,44 @@ export function MembersView({
           ...values,
           registrationSource: 'MANUAL',
         });
+        if (pendingPhotoBlob) {
+          try {
+            const pendingMime = (pendingPhotoBlob.type || 'image/webp').toLowerCase();
+            const pendingExt =
+              pendingMime === 'image/png'
+                ? 'png'
+                : pendingMime === 'image/jpeg' || pendingMime === 'image/jpg'
+                ? 'jpg'
+                : 'webp';
+            const uploaded = await uploadProfilePhotoToImageKit({
+              ownerType: 'member',
+              ownerId: created.id,
+              branchId: created.branchId,
+              file: pendingPhotoBlob,
+              fileName: `member-${created.id}.${pendingExt}`,
+            });
+            await saveMemberProfilePhoto({
+              actor: profile,
+              member: {
+                id: created.id,
+                firstName: created.firstName,
+                lastName: created.lastName,
+                branchId: created.branchId,
+                photoStoragePath: '',
+              },
+              photoURL: uploaded.photoURL,
+              photoStoragePath: uploaded.photoStoragePath,
+            });
+          } catch (uploadErr) {
+            toast.warning(
+              `Member saved, but photo upload failed: ${formatProfilePhotoError(uploadErr)}`
+            );
+          }
+        }
         toast.success(`Registered ${created.firstName} ${created.lastName} (${created.memberCode}).`);
       }
+      setPendingPhotoBlob(null);
+      setPendingPhotoPreview(null);
       setFormOpen(false);
       await onRefresh();
     } catch {
@@ -252,10 +340,35 @@ export function MembersView({
     }
   };
 
+  const handleRunAttendanceCheck = async () => {
+    setRunningAutomation(true);
+    try {
+      const res = await triggerAttendanceAutomationsRun({
+        actor: profile,
+        branchId: selectedBranchId,
+        churchName: church?.name,
+        branches,
+        members,
+      });
+      if (!res.ok) {
+        toast.error(res.error || 'Could not evaluate attendance automation rules.');
+        return;
+      }
+      toast.success(
+        `Attendance check (${res.evaluatedCount} active evaluated): ${res.oneMonthCount} 1-month follow-up(s) (${res.sentCount} sent, ${res.queuedCount} queued) · ${res.threeMonthInactivatedCount} 3-month auto-inactivated.`
+      );
+      await onRefresh();
+    } catch {
+      toast.error('Failed to run attendance automation check.');
+    } finally {
+      setRunningAutomation(false);
+    }
+  };
+
   const handleExport = () => {
     downloadCsv(
       `gracelove-members-${new Date().toISOString().slice(0, 10)}.csv`,
-      ['Member Code', 'First Name', 'Last Name', 'Branch', 'Gender', 'Phone', 'Email', 'Status', 'Joined'],
+      ['Member Code', 'First Name', 'Last Name', 'Branch', 'Gender', 'Phone', 'Email', 'Status', 'Joined', 'Last Attended'],
       filtered.map((m) => [
         m.memberCode,
         m.firstName,
@@ -266,6 +379,7 @@ export function MembersView({
         m.email || '',
         m.status,
         m.joinDate || '',
+        m.lastAttendedAt ? m.lastAttendedAt.slice(0, 10) : '',
       ])
     );
   };
@@ -280,33 +394,86 @@ export function MembersView({
         title="Members"
         description={`${filtered.length} records · ${activeCount} active members across your authorized branch scope.`}
         actions={
-          <>
-            {allowExport && filtered.length > 0 && (
-              <Button variant="outline" onClick={handleExport}>
-                <Download className="h-4 w-4" />
-                Export CSV
-              </Button>
-            )}
-            {canQr && onOpenRegistrationCenter && branches.length > 0 && (
-              <Button variant="outline" onClick={() => onOpenRegistrationCenter('batch')}>
-                <QrCode className="h-4 w-4" />
-                QR Registration
-              </Button>
-            )}
-            {canWrite && branches.length > 0 && (
-              <Button onClick={openCreate}>
-                <Plus className="h-4 w-4" />
-                Add Member
-              </Button>
-            )}
-          </>
+          activeTab === 'directory' ? (
+            <>
+              {allowExport && filtered.length > 0 && (
+                <Button variant="outline" onClick={handleExport}>
+                  <Download className="h-4 w-4" />
+                  Export CSV
+                </Button>
+              )}
+              {canWrite && branches.length > 0 && (
+                <Button
+                  variant="outline"
+                  onClick={() => void handleRunAttendanceCheck()}
+                  disabled={runningAutomation}
+                  title="Evaluate 30-day missed-you follow-ups and 90-day inactivity rules"
+                >
+                  <Clock className="h-4 w-4" />
+                  {runningAutomation ? 'Checking…' : 'Run Attendance Check'}
+                </Button>
+              )}
+              {canQr && onOpenRegistrationCenter && branches.length > 0 && (
+                <Button variant="outline" onClick={() => onOpenRegistrationCenter('batch')}>
+                  <QrCode className="h-4 w-4" />
+                  QR Registration
+                </Button>
+              )}
+              {canWrite && branches.length > 0 && (
+                <Button onClick={openCreate}>
+                  <Plus className="h-4 w-4" />
+                  Add Member
+                </Button>
+              )}
+            </>
+          ) : undefined
         }
       />
 
-      {/* Filter Toolbar */}
-      <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2]">
+        <button
+          type="button"
+          onClick={() => setActiveTab('directory')}
+          className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+            activeTab === 'directory'
+              ? 'bg-white text-[#06602B] shadow-xs'
+              : 'text-[#64748B] hover:text-[#172B18]'
+          }`}
+        >
+          <UsersRound className="h-3.5 w-3.5" />
+          Member Directory
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('growth')}
+          className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+            activeTab === 'growth'
+              ? 'bg-white text-[#06602B] shadow-xs'
+              : 'text-[#64748B] hover:text-[#172B18]'
+          }`}
+        >
+          <Compass className="h-3.5 w-3.5" />
+          Spiritual Pipeline &amp; Workers
+        </button>
+      </div>
+
+      {activeTab === 'growth' ? (
+        <SpiritualGrowthWorkspace
+          profile={profile}
+          branches={branches}
+          selectedBranchId={selectedBranchId}
+          members={members}
+          onOpenMemberGrowth={(member, currentGrowth) =>
+            setGrowthTarget({ member, initialGrowth: currentGrowth })
+          }
+          refreshSignal={growthRefreshSignal}
+        />
+      ) : (
+        <>
+          {/* Filter Toolbar */}
+          <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={search}
@@ -368,6 +535,7 @@ export function MembersView({
                   <th className="px-4 py-3.5">Member ID</th>
                   <th className="px-4 py-3.5">Branch</th>
                   <th className="px-4 py-3.5">Contact</th>
+                  <th className="px-4 py-3.5">Last Attended</th>
                   <th className="px-4 py-3.5">Status</th>
                   <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
@@ -376,14 +544,24 @@ export function MembersView({
                 {filtered.map((m) => (
                   <tr key={m.id} className="hover:bg-[#F5F7F5]/75 transition-colors">
                     <td className="px-5 py-3.5">
-                      <p className="font-semibold text-[#172B18] whitespace-nowrap">
-                        {m.firstName} {m.lastName}
-                      </p>
-                      <p className="text-xs text-[#64748B] capitalize">
-                        {m.gender}
-                        {m.familyGroup ? ` · ${m.familyGroup}` : ''}
-                        {m.registrationSource ? ` · ${m.registrationSource.replace('_', ' ')}` : ''}
-                      </p>
+                      <div className="flex items-center gap-3 min-w-[200px]">
+                        <UserAvatar
+                          src={m.photoURL}
+                          name={`${m.firstName} ${m.lastName}`}
+                          seed={m.id}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#172B18] whitespace-nowrap truncate">
+                            {m.firstName} {m.lastName}
+                          </p>
+                          <p className="text-xs text-[#64748B] capitalize truncate">
+                            {m.gender}
+                            {m.familyGroup ? ` · ${m.familyGroup}` : ''}
+                            {m.registrationSource ? ` · ${m.registrationSource.replace('_', ' ')}` : ''}
+                          </p>
+                        </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3.5 text-xs font-medium text-[#172B18] tabular-nums whitespace-nowrap">
                       {m.memberCode}
@@ -393,6 +571,16 @@ export function MembersView({
                     </td>
                     <td className="px-4 py-3.5 text-xs text-[#64748B] whitespace-nowrap">
                       {m.phone || m.email || 'Not provided'}
+                    </td>
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <p className="text-xs text-[#172B18] tabular-nums">
+                        {m.lastAttendedAt ? formatDateOnly(m.lastAttendedAt) : 'Not recorded'}
+                      </p>
+                      {m.oneMonthFollowupSentAt && (
+                        <p className="text-[11px] text-[#8A6100]">
+                          1m follow-up sent {formatDateOnly(m.oneMonthFollowupSentAt)}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap">
                       <span
@@ -416,6 +604,15 @@ export function MembersView({
                           className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
                         >
                           <Printer className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setGrowthTarget({ member: m })}
+                          title="Spiritual pipeline, worker evaluation & follow-up logs"
+                          aria-label={`Growth profile for ${m.firstName} ${m.lastName}`}
+                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                        >
+                          <Compass className="h-4 w-4" />
                         </button>
                         {canWrite && (
                           <button
@@ -460,6 +657,21 @@ export function MembersView({
           </div>
         )}
       </div>
+        </>
+      )}
+
+      {/* Spiritual Growth, Worker Evaluation & Pastoral Follow-Up Modal */}
+      <MemberGrowthDrawerModal
+        open={Boolean(growthTarget)}
+        onClose={() => setGrowthTarget(null)}
+        profile={profile}
+        member={growthTarget?.member || null}
+        initialGrowth={growthTarget?.initialGrowth}
+        onSaved={() => {
+          setGrowthRefreshSignal((n) => n + 1);
+          void onRefresh();
+        }}
+      />
 
       {/* Add / Edit Member Modal */}
       <Modal
@@ -480,6 +692,65 @@ export function MembersView({
         }
       >
         <form id="glc-member-form" onSubmit={(e) => void handleSubmit(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-4" noValidate>
+          <div className="sm:col-span-2 rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-4">
+            <p className="text-xs font-semibold text-[#172B18] mb-3">
+              Member Profile Photograph
+            </p>
+            <ProfilePhotoUploader
+              name={`${values.firstName} ${values.lastName}`.trim() || 'New Member'}
+              currentPhotoURL={editing ? values.photoURL || editing.photoURL : undefined}
+              currentStoragePath={editing ? values.photoStoragePath || editing.photoStoragePath : undefined}
+              pendingPreviewUrl={!editing ? pendingPhotoPreview : undefined}
+              ownerType={editing ? 'member' : undefined}
+              ownerId={editing?.id}
+              branchId={editing?.branchId || values.branchId}
+              size="lg"
+              compact
+              onPendingBlobChange={
+                !editing
+                  ? (blob, previewUrl) => {
+                      setPendingPhotoBlob(blob);
+                      setPendingPhotoPreview(previewUrl);
+                    }
+                  : undefined
+              }
+              onUploaded={
+                editing
+                  ? async ({ photoURL, photoStoragePath }) => {
+                      await saveMemberProfilePhoto({
+                        actor: profile,
+                        member: editing,
+                        photoURL,
+                        photoStoragePath,
+                      });
+                      setValues((p) => ({ ...p, photoURL, photoStoragePath }));
+                      setEditing((prev) =>
+                        prev ? { ...prev, photoURL, photoStoragePath } : prev
+                      );
+                      await onRefresh();
+                      toast.success('Member profile photograph updated.');
+                    }
+                  : undefined
+              }
+              onRemoved={
+                editing
+                  ? async () => {
+                      await removeMemberProfilePhoto({
+                        actor: profile,
+                        member: editing,
+                      });
+                      setValues((p) => ({ ...p, photoURL: '', photoStoragePath: '' }));
+                      setEditing((prev) =>
+                        prev ? { ...prev, photoURL: '', photoStoragePath: '' } : prev
+                      );
+                      await onRefresh();
+                      toast.success('Member profile photograph removed.');
+                    }
+                  : undefined
+              }
+            />
+          </div>
+
           {duplicateMatch && duplicateMatch.matchedMember && (
             <div className="sm:col-span-2 flex items-start gap-2.5 rounded-xl border border-[#FEBF29]/60 bg-[#FFF8E3] px-3.5 py-2.5 text-xs text-[#8A6100]">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -595,6 +866,18 @@ export function MembersView({
               type="date"
               value={values.joinDate}
               onChange={(e) => setValues((p) => ({ ...p, joinDate: e.target.value }))}
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              Last Attended Date
+            </label>
+            <input
+              type="date"
+              value={values.lastAttendedAt || ''}
+              onChange={(e) => setValues((p) => ({ ...p, lastAttendedAt: e.target.value }))}
               className={inputClass}
             />
           </div>
@@ -725,10 +1008,19 @@ export function MembersView({
                 <BrandLogo src={church?.logoUrl} size="md" />
                 <p className="text-xs text-[#64748B] mt-1">{church?.tagline || CHURCH_TAGLINE}</p>
               </div>
-              <div className="text-right">
-                <p className="text-xs font-semibold text-[#06602B]">Member Profile</p>
-                <p className="text-lg font-bold text-[#172B18]">{printingMember.firstName} {printingMember.lastName}</p>
-                <p className="text-xs text-[#64748B] tabular-nums">{printingMember.memberCode}</p>
+              <div className="flex items-center gap-3.5 text-right">
+                <div>
+                  <p className="text-xs font-semibold text-[#06602B]">Member Profile</p>
+                  <p className="text-lg font-bold text-[#172B18]">{printingMember.firstName} {printingMember.lastName}</p>
+                  <p className="text-xs text-[#64748B] tabular-nums">{printingMember.memberCode}</p>
+                </div>
+                <UserAvatar
+                  src={printingMember.photoURL}
+                  name={`${printingMember.firstName} ${printingMember.lastName}`}
+                  seed={printingMember.id}
+                  size="lg"
+                  ring="green"
+                />
               </div>
             </div>
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">

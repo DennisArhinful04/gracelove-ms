@@ -76,16 +76,28 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { SaasPageHeader } from '../ui/SaasPrimitives';
 
+type FinanceMode = Extract<
+  ModuleId,
+  | 'finance'
+  | 'finance-income'
+  | 'finance-expenditure'
+  | 'finance-tithes'
+  | 'finance-pledges'
+  | 'finance-reports'
+>;
+
+const FINANCE_TABS: Array<{ id: FinanceMode; label: string }> = [
+  { id: 'finance', label: 'Overview' },
+  { id: 'finance-income', label: 'Income' },
+  { id: 'finance-expenditure', label: 'Expenditure' },
+  { id: 'finance-tithes', label: 'Tithes & Offerings' },
+  { id: 'finance-pledges', label: 'Pledges' },
+  { id: 'finance-reports', label: 'Reports & Budgets' },
+];
+
 interface FinanceWorkspaceViewProps {
-  mode: Extract<
-    ModuleId,
-    | 'finance'
-    | 'finance-income'
-    | 'finance-expenditure'
-    | 'finance-tithes'
-    | 'finance-pledges'
-    | 'finance-reports'
-  >;
+  mode: FinanceMode;
+  onSelectMode?: (mode: FinanceMode) => void;
   church: Church | null;
   profile: UserProfile;
   branches: Branch[];
@@ -102,6 +114,7 @@ const inputClass =
 
 export function FinanceWorkspaceView({
   mode,
+  onSelectMode,
   church,
   profile,
   branches,
@@ -120,6 +133,7 @@ export function FinanceWorkspaceView({
   const defaultBranchId =
     selectedBranchId !== ALL_BRANCHES_ID ? selectedBranchId : branches[0]?.branchId || '';
 
+  const [titheOfferingFilter, setTitheOfferingFilter] = useState<'separated' | 'tithe' | 'offering'>('separated');
   const [txnModalOpen, setTxnModalOpen] = useState(false);
   const [pledgeModalOpen, setPledgeModalOpen] = useState(false);
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
@@ -187,14 +201,26 @@ export function FinanceWorkspaceView({
     [budgets, selectedBranchId]
   );
 
+  const titheTransactions = useMemo(
+    () => scopedTransactions.filter((t) => t.type === 'income' && t.category === 'tithe'),
+    [scopedTransactions]
+  );
+
+  const offeringTransactions = useMemo(
+    () => scopedTransactions.filter((t) => t.type === 'income' && t.category === 'offering'),
+    [scopedTransactions]
+  );
+
   const visibleTransactions = useMemo(() => {
     if (mode === 'finance-income') return scopedTransactions.filter((t) => t.type === 'income');
     if (mode === 'finance-expenditure') return scopedTransactions.filter((t) => t.type === 'expenditure');
     if (mode === 'finance-tithes') {
+      if (titheOfferingFilter === 'tithe') return titheTransactions;
+      if (titheOfferingFilter === 'offering') return offeringTransactions;
       return scopedTransactions.filter((t) => t.category === 'tithe' || t.category === 'offering');
     }
     return scopedTransactions;
-  }, [scopedTransactions, mode]);
+  }, [scopedTransactions, mode, titheOfferingFilter, titheTransactions, offeringTransactions]);
 
   const summary = computeFinanceSummary(scopedTransactions);
   const pledgeSummary = computePledgeSummary(scopedPledges);
@@ -228,18 +254,20 @@ export function FinanceWorkspaceView({
     );
   }
 
-  const openNewTransaction = (type?: TransactionType) => {
+  const openNewTransaction = (type?: TransactionType, category?: TransactionCategory) => {
     const resolvedType: TransactionType =
       type || (mode === 'finance-expenditure' ? 'expenditure' : 'income');
+    const resolvedCategory: TransactionCategory =
+      category ||
+      (resolvedType === 'expenditure'
+        ? 'utilities'
+        : mode === 'finance-tithes'
+        ? 'tithe'
+        : 'offering');
     setTxnValues({
       branchId: defaultBranchId,
       type: resolvedType,
-      category:
-        resolvedType === 'expenditure'
-          ? 'utilities'
-          : mode === 'finance-tithes'
-          ? 'tithe'
-          : 'offering',
+      category: resolvedCategory,
       amountGHS: '',
       paymentMethod: 'cash',
       transactionDate: new Date().toISOString().slice(0, 10),
@@ -367,11 +395,11 @@ export function FinanceWorkspaceView({
     }
   };
 
-  const handleExportCsv = () => {
+  const exportTransactionsCsv = (rows: FinanceTransaction[], filenamePrefix = 'gracelove-finance') => {
     downloadCsv(
-      `gracelove-finance-${new Date().toISOString().slice(0, 10)}.csv`,
+      `${filenamePrefix}-${new Date().toISOString().slice(0, 10)}.csv`,
       ['Receipt No', 'Date', 'Branch', 'Type', 'Category', 'Amount (GH₵)', 'Method', 'Donor/Payee', 'Status', 'Description'],
-      visibleTransactions.map((t) => [
+      rows.map((t) => [
         t.receiptNo,
         t.transactionDate,
         branchName(t.branchId),
@@ -384,6 +412,10 @@ export function FinanceWorkspaceView({
         t.description,
       ])
     );
+  };
+
+  const handleExportCsv = () => {
+    exportTransactionsCsv(visibleTransactions, `gracelove-${mode}`);
   };
 
   const titles: Record<typeof mode, { title: string; desc: string }> = {
@@ -452,7 +484,19 @@ export function FinanceWorkspaceView({
                 Set Budget
               </Button>
             )}
-            {canCreate && branches.length > 0 && mode !== 'finance-pledges' && mode !== 'finance-reports' && (
+            {canCreate && branches.length > 0 && mode === 'finance-tithes' && (
+              <>
+                <Button variant="outline" onClick={() => openNewTransaction('income', 'offering')}>
+                  <Plus className="h-4 w-4" />
+                  Record Offering
+                </Button>
+                <Button onClick={() => openNewTransaction('income', 'tithe')}>
+                  <Plus className="h-4 w-4" />
+                  Record Tithe
+                </Button>
+              </>
+            )}
+            {canCreate && branches.length > 0 && mode !== 'finance-pledges' && mode !== 'finance-reports' && mode !== 'finance-tithes' && (
               <Button onClick={() => openNewTransaction()}>
                 <Plus className="h-4 w-4" />
                 {mode === 'finance-expenditure' ? 'Record Expense' : 'Record Transaction'}
@@ -462,51 +506,134 @@ export function FinanceWorkspaceView({
         }
       />
 
+      {/* Giving Section Tab Bar */}
+      {onSelectMode && (
+        <div className="glc-card p-2 inline-flex flex-wrap gap-1.5 rounded-2xl sm:rounded-full no-print">
+          {FINANCE_TABS.map((tab) => {
+            const active = mode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onSelectMode(tab.id)}
+                className={`h-9 px-4 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#06602B] text-white shadow-sm'
+                    : 'text-[#475569] hover:text-[#172B18] hover:bg-[#F5F7F5]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-2xl bg-[#06602B] text-white p-5 flex flex-col justify-between gap-3" style={{ boxShadow: 'var(--glc-shadow-card)' }}>
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-white/80">Approved Net Balance</p>
-            <Wallet className="h-4 w-4 text-[#FEBF29]" />
-          </div>
-          <p className="text-2xl font-bold tabular-nums">{formatGHS(summary.netBalance)}</p>
-        </div>
-
-        <div className="glc-card p-5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-[#64748B]">Approved Income</p>
-            <TrendingUp className="h-4 w-4 text-[#06602B]" />
-          </div>
-          <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.approvedIncome)}</p>
-        </div>
-
-        <div className="glc-card p-5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-[#64748B]">Approved Expenditure</p>
-            <TrendingDown className="h-4 w-4 text-[#8A6100]" />
-          </div>
-          <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.approvedExpenditure)}</p>
-        </div>
-
-        <div className="glc-card p-5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-[#64748B]">
-              {mode === 'finance-pledges' ? 'Outstanding Pledges' : 'Tithes & Offerings'}
-            </p>
-            <Coins className="h-4 w-4 text-[#06602B]" />
-          </div>
-          <div>
-            <p className="text-2xl font-bold text-[#172B18] tabular-nums">
-              {formatGHS(mode === 'finance-pledges' ? pledgeSummary.outstanding : summary.tithesAndOfferings)}
-            </p>
-            {summary.pendingCount > 0 && mode !== 'finance-pledges' && (
-              <p className="text-xs text-[#8A6100] mt-0.5 tabular-nums">
-                {summary.pendingCount} pending approval
+      {mode === 'finance-tithes' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="rounded-2xl bg-[#06602B] text-white p-5 flex flex-col justify-between gap-3" style={{ boxShadow: 'var(--glc-shadow-card)' }}>
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-white/85">Approved Tithes</p>
+              <Coins className="h-4 w-4 text-[#FEBF29]" />
+            </div>
+            <div>
+              <p className="text-2xl font-bold tabular-nums">{formatGHS(summary.approvedTithes)}</p>
+              <p className="text-xs text-white/75 mt-0.5 tabular-nums">
+                {summary.titheCount} {summary.titheCount === 1 ? 'entry' : 'entries'}
+                {summary.pendingTithes > 0 ? ` · ${formatGHS(summary.pendingTithes)} pending` : ''}
               </p>
-            )}
+            </div>
+          </div>
+
+          <div className="glc-card p-5 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-[#64748B]">Approved Offerings</p>
+              <HandCoins className="h-4 w-4 text-[#06602B]" />
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.approvedOfferings)}</p>
+              <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+                {summary.offeringCount} {summary.offeringCount === 1 ? 'entry' : 'entries'}
+                {summary.pendingOfferings > 0 ? ` · ${formatGHS(summary.pendingOfferings)} pending` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="glc-card p-5 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-[#64748B]">Pending Verification</p>
+              <TrendingUp className="h-4 w-4 text-[#8A6100]" />
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-[#8A6100] tabular-nums">
+                {formatGHS(summary.pendingTithes + summary.pendingOfferings)}
+              </p>
+              <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+                Tithes {formatGHS(summary.pendingTithes)} · Offerings {formatGHS(summary.pendingOfferings)}
+              </p>
+            </div>
+          </div>
+
+          <div className="glc-card p-5 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-[#64748B]">Combined Tithes & Offerings</p>
+              <Wallet className="h-4 w-4 text-[#06602B]" />
+            </div>
+            <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.tithesAndOfferings)}</p>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="rounded-2xl bg-[#06602B] text-white p-5 flex flex-col justify-between gap-3" style={{ boxShadow: 'var(--glc-shadow-card)' }}>
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-white/80">Approved Net Balance</p>
+              <Wallet className="h-4 w-4 text-[#FEBF29]" />
+            </div>
+            <p className="text-2xl font-bold tabular-nums">{formatGHS(summary.netBalance)}</p>
+          </div>
+
+          <div className="glc-card p-5 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-[#64748B]">Approved Income</p>
+              <TrendingUp className="h-4 w-4 text-[#06602B]" />
+            </div>
+            <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.approvedIncome)}</p>
+          </div>
+
+          <div className="glc-card p-5 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-[#64748B]">Approved Expenditure</p>
+              <TrendingDown className="h-4 w-4 text-[#8A6100]" />
+            </div>
+            <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.approvedExpenditure)}</p>
+          </div>
+
+          <div className="glc-card p-5 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-[#64748B]">
+                {mode === 'finance-pledges' ? 'Outstanding Pledges' : 'Tithes & Offerings'}
+              </p>
+              <Coins className="h-4 w-4 text-[#06602B]" />
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-[#172B18] tabular-nums">
+                {formatGHS(mode === 'finance-pledges' ? pledgeSummary.outstanding : summary.tithesAndOfferings)}
+              </p>
+              {mode !== 'finance-pledges' && (
+                <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+                  Tithes {formatGHS(summary.approvedTithes)} · Offerings {formatGHS(summary.approvedOfferings)}
+                </p>
+              )}
+              {summary.pendingCount > 0 && mode !== 'finance-pledges' && (
+                <p className="text-xs text-[#8A6100] mt-0.5 tabular-nums">
+                  {summary.pendingCount} pending approval
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Overview Chart */}
       {(mode === 'finance' || mode === 'finance-reports') && chartData.length > 0 && (
@@ -637,8 +764,224 @@ export function FinanceWorkspaceView({
         </div>
       )}
 
-      {/* Transactions Ledger Table */}
-      {mode !== 'finance-pledges' && (
+      {/* Separated Tithes & Offerings View */}
+      {mode === 'finance-tithes' && (
+        <div className="space-y-5">
+          {/* Sub-filter switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-full border border-[#E2E8E2] bg-white p-1 gap-1 shadow-xs">
+              {[
+                { id: 'separated' as const, label: 'All (Separated)' },
+                { id: 'tithe' as const, label: `Tithes (${titheTransactions.length})` },
+                { id: 'offering' as const, label: `Offerings (${offeringTransactions.length})` },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTitheOfferingFilter(opt.id)}
+                  className={`h-8 px-3.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    titheOfferingFilter === opt.id
+                      ? 'bg-[#06602B] text-white'
+                      : 'text-[#475569] hover:text-[#172B18] hover:bg-[#F5F7F5]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-[#64748B]">
+              Tithes and offerings are tracked in separate ledgers with independent totals and receipts.
+            </p>
+          </div>
+
+          {(() => {
+            const renderLedgerCard = (
+              sectionTitle: string,
+              sectionSubtitle: string,
+              rows: FinanceTransaction[],
+              approvedTotal: number,
+              emptyTitle: string,
+              category: 'tithe' | 'offering'
+            ) => (
+              <div className="glc-card overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E2E8E2] bg-[#FAFBFA] flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2.5">
+                      <h2 className="text-base font-semibold text-[#172B18]">{sectionTitle}</h2>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#ECF4EF] text-[#06602B] tabular-nums">
+                        {formatGHS(approvedTotal)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#64748B] mt-0.5">{sectionSubtitle}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {allowExport && rows.length > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => exportTransactionsCsv(rows, `gracelove-${category}s`)}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Export {category === 'tithe' ? 'Tithes' : 'Offerings'}
+                      </Button>
+                    )}
+                    {canCreate && branches.length > 0 && (
+                      <Button
+                        size="sm"
+                        onClick={() => openNewTransaction('income', category)}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Record {category === 'tithe' ? 'Tithe' : 'Offering'}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {loading ? (
+                  <div className="p-6 space-y-3">
+                    {[1, 2, 3].map((n) => (
+                      <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />
+                    ))}
+                  </div>
+                ) : rows.length === 0 ? (
+                  <div className="p-10 text-center">
+                    <Coins className="h-6 w-6 text-[#06602B] mx-auto mb-2 opacity-80" />
+                    <h3 className="text-sm font-semibold text-[#172B18]">{emptyTitle}</h3>
+                    <p className="mt-1 text-xs text-[#64748B]">
+                      Entries begin as pending until reviewed by an authorized approver.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                          <th className="px-5 py-3">Receipt / Date</th>
+                          <th className="px-4 py-3">Member / Source</th>
+                          <th className="px-4 py-3">Branch</th>
+                          <th className="px-4 py-3 text-right">Amount</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-5 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8E2]">
+                        {rows.map((t) => {
+                          const allowApprove = canApproveFinanceEntry(profile, t.createdBy);
+                          return (
+                            <tr key={t.id} className="hover:bg-[#F5F7F5]/75">
+                              <td className="px-5 py-3.5 whitespace-nowrap">
+                                <p className="text-xs font-semibold text-[#172B18] tabular-nums">{t.receiptNo}</p>
+                                <p className="text-[11px] text-[#64748B] tabular-nums">{formatDateOnly(t.transactionDate)}</p>
+                              </td>
+                              <td className="px-4 py-3.5">
+                                <p className="text-[#172B18] font-medium max-w-xs truncate">
+                                  {t.donorOrPayee || t.description}
+                                </p>
+                                <p className="text-[11px] text-[#64748B] truncate max-w-xs">
+                                  {PAYMENT_METHOD_LABELS[t.paymentMethod]}
+                                  {t.donorOrPayee && t.description ? ` · ${t.description}` : ''}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3.5 text-xs text-[#64748B] whitespace-nowrap">{branchName(t.branchId)}</td>
+                              <td className="px-4 py-3.5 text-right font-semibold tabular-nums whitespace-nowrap text-[#06602B]">
+                                + {formatGHS(t.amountGHS)}
+                              </td>
+                              <td className="px-4 py-3.5 whitespace-nowrap">
+                                <span
+                                  className={`text-xs font-semibold capitalize ${
+                                    t.status === 'approved'
+                                      ? 'text-[#06602B]'
+                                      : t.status === 'pending'
+                                      ? 'text-[#8A6100]'
+                                      : 'text-[#B91C1C]'
+                                  }`}
+                                >
+                                  {t.status}
+                                </span>
+                              </td>
+                              <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setReceiptTxn(t)}
+                                    title="Print official receipt"
+                                    className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                                  >
+                                    <Printer className="h-4 w-4" />
+                                  </button>
+                                  {t.status === 'pending' && allowApprove && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={saving}
+                                        onClick={() => void handleReview(t, 'approved')}
+                                        title="Approve transaction"
+                                        className="h-8 w-8 rounded-md flex items-center justify-center text-[#06602B] hover:bg-[#ECF4EF] cursor-pointer"
+                                      >
+                                        <CheckCircle2 className="h-4 w-4" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={saving}
+                                        onClick={() => void handleReview(t, 'rejected')}
+                                        title="Reject transaction"
+                                        className="h-8 w-8 rounded-md flex items-center justify-center text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                                      >
+                                        <XCircle className="h-4 w-4" />
+                                      </button>
+                                    </>
+                                  )}
+                                  {t.status === 'approved' && canVoid && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setVoidTarget(t)}
+                                      title="Void entry (HQ only)"
+                                      className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#B91C1C] cursor-pointer"
+                                    >
+                                      <Ban className="h-4 w-4" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+
+            return (
+              <div className="space-y-5">
+                {(titheOfferingFilter === 'separated' || titheOfferingFilter === 'tithe') &&
+                  renderLedgerCard(
+                    'Tithes Ledger',
+                    'Individual member & covenant tithe entries with GH₵ receipts',
+                    titheTransactions,
+                    summary.approvedTithes,
+                    'No tithes recorded yet',
+                    'tithe'
+                  )}
+
+                {(titheOfferingFilter === 'separated' || titheOfferingFilter === 'offering') &&
+                  renderLedgerCard(
+                    'Offerings Ledger',
+                    'Sunday service, midweek, and special service offerings',
+                    offeringTransactions,
+                    summary.approvedOfferings,
+                    'No offerings recorded yet',
+                    'offering'
+                  )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Transactions Ledger Table (Overview, Income, Expenditure, Reports) */}
+      {mode !== 'finance-pledges' && mode !== 'finance-tithes' && (
         <div className="glc-card overflow-hidden">
           {loading ? (
             <div className="p-6 space-y-3">

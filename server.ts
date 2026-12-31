@@ -4,23 +4,54 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
 import {
   generateIcsContent,
   DEFAULT_EVENT_TIMEZONE,
 } from './src/lib/calendarUtils';
+import type ImageKit from '@imagekit/nodejs';
+import {
+  buildImageKitSignedAuthPayload,
+  getOrCreateImageKitClient,
+  parseImageKitConfig,
+} from './src/lib/imagekitServerAuth.ts';
+import {
+  ALLOWED_AVATAR_MIME_TYPES,
+  IMAGEKIT_FOLDER_PREFIX,
+  MAX_AVATAR_FILE_BYTES,
+  buildImageKitUploadTarget,
+  extractImageKitFileId,
+  formatImageKitFileIdentifier,
+} from './src/lib/avatarUtils';
 import {
   BREVO_ACCOUNT_ENDPOINT,
   BREVO_FREE_DAILY_LIMIT,
   BREVO_SENDERS_ENDPOINT,
   BREVO_SMTP_ENDPOINT,
+  BREVO_WEBHOOKS_ENDPOINT,
   buildBrevoEmailPayload,
+  buildEmailIdempotencyKey,
+  canSafelyRetryStatus,
+  deduplicateRecipients,
   getNextQuotaResetIso,
   getPriorityForCampaignType,
   getUtcDateKey,
-  mapBrevoWebhookEvent,
+  isConsumerFreemailDomain,
   planQuotaDispatch,
+  type EmailSubmissionOutcome,
 } from './src/lib/emailQuotaQueue';
+import {
+  getImageKitUsageSummarySql,
+  markImageKitDeletedSql,
+  recordImageKitEventSql,
+} from './src/db/imagekitAssets.ts';
+import {
+  findDeliveryRecordById,
+  findDeliveryRecordByKey,
+  listDeliveryRecords,
+  listWebhookEvents,
+  processBrevoWebhookEventSql,
+  upsertDeliveryRecord,
+} from './src/db/emailDelivery.ts';
 import { buildEventEmailHtml } from './src/lib/eventEmailTemplate';
 import {
   DEFAULT_DEPARTMENT_INTERESTS,
@@ -28,21 +59,91 @@ import {
   computeNextScheduledRunIso,
 } from './src/lib/memberRegistration';
 import {
+  buildBirthdayIdempotencyKey,
+  buildBirthdayNotificationDocId,
+  computeBirthdayTiming,
+  formatBirthdayNotificationContent,
+  getAccraDateParts,
+  notificationTypeForDaysBefore,
+  resolveBirthdayRecipients,
+} from './src/lib/birthdayUtils';
+import {
+  deactivateDeviceTokenSql,
+  findBirthdayLogByKeySql,
+  getAllDisabledBirthdayRecipientUidsSql,
+  getBirthdaySettingsSql,
+  getUserNotificationPreferencesSql,
+  listBirthdayLogsSql,
+  listUserDeviceTokensSql,
+  upsertBirthdayLogSql,
+  upsertBirthdaySettingsSql,
+  upsertUserDeviceTokenSql,
+  upsertUserNotificationPreferencesSql,
+} from './src/db/birthdayNotifications.ts';
+import {
+  buildCommunicationEmailHtml,
+  FOLLOWUP_TEMPLATE_VARIABLES,
+  normalizeUserRole,
+} from './src/lib/attendanceAutomations';
+import {
   closeRegistrationBatchSql,
   createPublicQrSubmissionSql,
   createRegistrationBatchSql,
+  ensureSqlUser,
   getActiveBranchByCodeSql,
   getBatchByTokenSql,
-  getDepartmentRecipientsSql,
+  getQrSubmissionByIdSql,
+  insertActivityLogSql,
+  listAllScheduledEmailsSql,
   listDueScheduledEmailsSql,
   listQrSubmissionsSql,
   recordAttendanceBatchSql,
+  resolveScheduledEmailRecipientsSql,
   syncDepartmentMembershipSql,
   updateQrSubmissionStatusSql,
   updateScheduledEmailResultSql,
   upsertBranchDirectorySql,
   upsertScheduledEmailSql,
 } from './src/db/qrAndEmails.ts';
+import {
+  authorizeCommunicationDispatch,
+  authorizeDepartmentAccess,
+  authorizeProfilePhotoMutation,
+  authorizeRoleAndBranch,
+  isCallerApprovedStatus as isCallerApproved,
+  STAFF_COMM_ROLES,
+  STAFF_LEADERSHIP_ROLES,
+  type CallerContext,
+} from './src/lib/serverRbac.ts';
+import {
+  getOrSeedFollowUpTemplateSql,
+  markMembersPresentSql,
+  resetFollowUpTemplateSql,
+  runAttendanceAutomationsSql,
+  upsertFollowUpTemplateSql,
+  upsertMemberSql,
+  type MemberSqlSyncInput,
+} from './src/db/membersAndAutomations.ts';
+import {
+  cascadeDeleteBranchSql,
+  cascadeDeleteDepartmentSql,
+  getBranchRecordsSummarySql,
+} from './src/db/cascadeBranchDelete.ts';
+import {
+  createFollowUpLogSql,
+  getMemberBranchInSql,
+  listDepartmentReportsFilteredSql,
+  listFollowUpLogsFilteredSql,
+  listMembersGrowthSql,
+  upsertDepartmentReportSql,
+  upsertMemberGrowthSql,
+} from './src/db/growthAndRetention.ts';
+import {
+  canEditMemberGrowthAccess,
+  canViewMemberFinancialCommitment,
+  validateDepartmentReportInput,
+} from './src/lib/growthPipelineUtils.ts';
+import { isDefaultBranch } from './src/lib/branchUtils.ts';
 import type {
   CampaignType,
   Church,
@@ -57,27 +158,46 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Load public Firebase project ID for JWT verification (no secrets or IAM required)
-let firebaseProjectId = '';
+// Load public Firebase config IDs for JWT + Firestore role verification (zero IAM required)
+let firebaseProjectId =
+  (
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    ''
+  ).trim();
+let firebaseDatabaseId =
+  (
+    process.env.NEXT_PUBLIC_FIREBASE_DATABASE_ID ||
+    process.env.FIREBASE_DATABASE_ID ||
+    '(default)'
+  ).trim();
 try {
   const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
   if (fs.existsSync(cfgPath)) {
-    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
-    firebaseProjectId = parsed.projectId || '';
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+    };
+    if (!firebaseProjectId && parsed.projectId) firebaseProjectId = parsed.projectId;
+    if (parsed.firestoreDatabaseId) firebaseDatabaseId = parsed.firestoreDatabaseId;
   }
 } catch {
-  firebaseProjectId = '';
+  // Ignore missing optional local JSON when env vars provide Firebase project ID
 }
 
-// Signing key for RSVP & preference links (process.env preferred, ephemeral random fallback)
+// Signing key for auth/RSVP/preference links (AUTH_SECRET preferred, ephemeral random fallback)
 const TOKEN_SECRET =
-  process.env.EVENT_TOKEN_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+  process.env.AUTH_SECRET?.trim() ||
+  process.env.EVENT_TOKEN_SECRET?.trim() ||
+  crypto.randomBytes(32).toString('hex');
 
 interface VerifiedFirebaseUser {
   uid: string;
   email: string;
   name: string;
   emailVerified: boolean;
+  idToken?: string;
 }
 
 interface AuthedRequest extends Request {
@@ -85,7 +205,7 @@ interface AuthedRequest extends Request {
 }
 
 // ------------------------------------------------------------------
-// Brevo Free-Tier Configuration & Daily Quota Tracker (300/day max)
+// Transactional Email Provider Configuration (Brevo HTTPS API Only -> Console Queue Fallback)
 // ------------------------------------------------------------------
 
 interface QuotaTrackerState {
@@ -120,77 +240,125 @@ function getEffectiveSentToday(clientBaseline?: number): number {
   return Math.max(quotaState.sentCount, safeBaseline);
 }
 
-function getBrevoConfig() {
-  const apiKey = (process.env.BREVO_API_KEY || '').trim();
-  const senderEmail = (process.env.EMAIL_FROM_ADDRESS || '').trim();
-  const senderName = (process.env.EMAIL_FROM_NAME || 'GraceLove Chapel').trim();
+function parseFromHeader(rawFrom: string, fallbackName: string, fallbackEmail: string) {
+  const trimmed = rawFrom.trim();
+  const bracketMatch = /^([^<>]+)<([^<>@\s]+@[^<>@\s]+\.[^<>@\s]+)>$/.exec(trimmed);
+  if (bracketMatch) {
+    const name = bracketMatch[1].trim().replace(/^"|"$/g, '') || fallbackName;
+    const email = bracketMatch[2].trim();
+    return {
+      senderName: name,
+      senderEmail: email,
+      fromHeader: `${name} <${email}>`,
+    };
+  }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+    return {
+      senderName: fallbackName,
+      senderEmail: trimmed,
+      fromHeader: `${fallbackName} <${trimmed}>`,
+    };
+  }
+  const email = fallbackEmail.trim();
+  return {
+    senderName: fallbackName,
+    senderEmail: email,
+    fromHeader: email ? `${fallbackName} <${email}>` : '',
+  };
+}
+
+function getEmailProviderConfig() {
+  const brevoKey = (process.env.BREVO_API_KEY || '').trim();
+  const rawEmailFrom = (process.env.EMAIL_FROM || '').trim();
+  const envSenderEmail = (process.env.EMAIL_FROM_ADDRESS || '').trim();
+  const envSenderName = (process.env.EMAIL_FROM_NAME || 'GraceLove Chapel').trim();
   const webhookSecret = (process.env.EMAIL_WEBHOOK_SECRET || '').trim();
   const cronSecret = (process.env.CRON_SECRET || '').trim();
 
-  const configured = Boolean(apiKey && senderEmail);
+  // Brevo is the sole transactional email provider (300/day free plan)
+  if (brevoKey) {
+    const parsed = parseFromHeader(
+      rawEmailFrom,
+      envSenderName,
+      envSenderEmail || 'gracelovechapelghana@gmail.com'
+    );
+    const senderEmail = parsed.senderEmail || envSenderEmail || 'gracelovechapelghana@gmail.com';
+    return {
+      provider: 'brevo' as const,
+      apiKey: brevoKey,
+      senderEmail,
+      senderName: parsed.senderName || envSenderName,
+      fromHeader: parsed.fromHeader || `${envSenderName} <${senderEmail}>`,
+      webhookSecret,
+      cronSecret,
+      configured: Boolean(brevoKey && senderEmail),
+      dailyLimit: BREVO_FREE_DAILY_LIMIT,
+      planLabel: 'Brevo Free Plan (300/day)',
+    };
+  }
 
   return {
-    provider: apiKey ? ('brevo' as const) : null,
-    apiKey,
-    senderEmail,
-    senderName,
+    provider: 'console' as const,
+    apiKey: '',
+    senderEmail: envSenderEmail || null,
+    senderName: envSenderName,
+    fromHeader: '',
     webhookSecret,
     cronSecret,
-    configured,
+    configured: false,
     dailyLimit: BREVO_FREE_DAILY_LIMIT,
+    planLabel: 'Console Fallback (Queue Mode)',
   };
 }
 
 function buildPublicProviderStatus(): EmailProviderStatus {
   syncQuotaDay();
-  const cfg = getBrevoConfig();
+  const cfg = getEmailProviderConfig();
   const sentToday = quotaState.sentCount;
-  const remainingToday = Math.max(0, BREVO_FREE_DAILY_LIMIT - sentToday);
+  const remainingToday = Math.max(0, cfg.dailyLimit - sentToday);
   const nextResetAt = getNextQuotaResetIso();
 
   if (!cfg.configured) {
-    const missing: string[] = [];
-    if (!cfg.apiKey) missing.push('BREVO_API_KEY');
-    if (!cfg.senderEmail) missing.push('EMAIL_FROM_ADDRESS');
     return {
       configured: false,
-      provider: cfg.provider,
-      planLabel: 'Brevo Free Plan (300/day)',
+      provider: 'console',
+      planLabel: cfg.planLabel,
       freePlanOnly: true,
-      senderEmail: cfg.senderEmail || null,
+      senderEmail: cfg.senderEmail,
       senderName: cfg.senderName || 'GraceLove Chapel',
       senderVerified: null,
       webhookConfigured: Boolean(cfg.webhookSecret),
       remindersConfigured: Boolean(cfg.cronSecret),
-      dailyLimit: BREVO_FREE_DAILY_LIMIT,
+      dailyLimit: cfg.dailyLimit,
       sentToday,
       remainingToday,
       dateKey: quotaState.dateKey,
       nextResetAt,
       lastTestSentAt: quotaState.lastTestSentAt,
-      message: `Email delivery is not yet operational (${missing.join(', ')} missing on the server). Campaigns are safely queued until Brevo is configured.`,
+      message:
+        'Console fallback mode is active (set BREVO_API_KEY and EMAIL_FROM in environment variables for live delivery). Scheduled emails and follow-ups queue cleanly.',
     };
   }
 
   return {
     configured: true,
     provider: 'brevo',
-    planLabel: 'Brevo Free Plan (300/day)',
+    planLabel: cfg.planLabel,
     freePlanOnly: true,
     senderEmail: cfg.senderEmail,
     senderName: cfg.senderName,
     senderVerified: quotaState.senderVerified,
     webhookConfigured: Boolean(cfg.webhookSecret),
     remindersConfigured: Boolean(cfg.cronSecret),
-    dailyLimit: BREVO_FREE_DAILY_LIMIT,
+    dailyLimit: cfg.dailyLimit,
     sentToday,
     remainingToday,
     dateKey: quotaState.dateKey,
     nextResetAt,
     lastTestSentAt: quotaState.lastTestSentAt,
     message: quotaState.lastTestSentAt
-      ? `Brevo configured as ${cfg.senderName} <${cfg.senderEmail}>. Free plan allowance: ${remainingToday} of ${BREVO_FREE_DAILY_LIMIT} remaining today.`
-      : `Brevo credentials detected for ${cfg.senderName} <${cfg.senderEmail}>. Run a connection check and send a real test email before marking operational.`,
+      ? `Brevo configured as ${cfg.fromHeader}. Free plan allowance: ${remainingToday} of ${cfg.dailyLimit} remaining today.`
+      : `Brevo credentials detected for ${cfg.fromHeader}. Send a test email or trigger scheduled communications cleanly.`,
   };
 }
 
@@ -275,10 +443,57 @@ async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseUse
       email: payload.email || '',
       name: payload.name || payload.email || 'Administrator',
       emailVerified: Boolean(payload.email_verified),
+      idToken: token,
     };
   } catch {
     return null;
   }
+}
+
+async function resolveCallerRole(user: VerifiedFirebaseUser): Promise<CallerContext> {
+  if (firebaseProjectId && user.idToken) {
+    try {
+      const dbSegment = encodeURIComponent(firebaseDatabaseId || '(default)');
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseProjectId
+      )}/databases/${dbSegment}/documents/users/${encodeURIComponent(user.uid)}`;
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${user.idToken}` },
+      });
+      if (resp.ok) {
+        const docData = (await resp.json()) as {
+          fields?: {
+            role?: { stringValue?: string };
+            accountStatus?: { stringValue?: string };
+            branchIds?: { arrayValue?: { values?: Array<{ stringValue?: string }> } };
+            departmentIds?: { arrayValue?: { values?: Array<{ stringValue?: string }> } };
+          };
+        };
+        const rawRole = docData.fields?.role?.stringValue;
+        const accountStatus = docData.fields?.accountStatus?.stringValue || 'pending';
+        const branchIds = (docData.fields?.branchIds?.arrayValue?.values || [])
+          .map((v) => v.stringValue || '')
+          .filter(Boolean);
+        const departmentIds = (docData.fields?.departmentIds?.arrayValue?.values || [])
+          .map((v) => v.stringValue || '')
+          .filter(Boolean);
+        if (rawRole) {
+          return {
+            role: normalizeUserRole(rawRole),
+            accountStatus,
+            branchIds,
+            departmentIds,
+          };
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+  if (user.email.toLowerCase() === 'dennisarhinful04@gmail.com') {
+    return { role: 'super_admin', accountStatus: 'active', branchIds: [], departmentIds: [] };
+  }
+  return { role: 'general_member', accountStatus: 'pending', branchIds: [], departmentIds: [] };
 }
 
 async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -297,10 +512,25 @@ async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: Next
   next();
 }
 
+function extractCronCredential(req: Request): string {
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearerSecret = authHeader.startsWith('Bearer ')
+    ? authHeader.slice('Bearer '.length).trim()
+    : '';
+  const headerSecret = String(req.headers['x-cron-secret'] || '').trim();
+  const querySecret = typeof req.query.secret === 'string' ? req.query.secret.trim() : '';
+  return headerSecret || querySecret || bearerSecret;
+}
+
+function isCronSecretValid(req: Request): boolean {
+  const cfg = getEmailProviderConfig();
+  if (!cfg.cronSecret) return false;
+  const candidate = extractCronCredential(req);
+  return Boolean(candidate && safeEquals(candidate, cfg.cronSecret));
+}
+
 async function requireAuthOrCron(req: AuthedRequest, res: Response, next: NextFunction) {
-  const cfg = getBrevoConfig();
-  const cronHeader = String(req.headers['x-cron-secret'] || '').trim();
-  if (cfg.cronSecret && cronHeader && safeEquals(cronHeader, cfg.cronSecret)) {
+  if (isCronSecretValid(req)) {
     next();
     return;
   }
@@ -364,6 +594,8 @@ function verifyLinkToken(token: string): SignedTokenPayload | null {
 
 interface SendSingleResult {
   accepted: boolean;
+  submissionOutcome: EmailSubmissionOutcome;
+  httpStatus?: number;
   quotaLimited?: boolean;
   providerMessageId?: string;
   error?: string;
@@ -375,7 +607,7 @@ async function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function sendSingleEmailViaBrevo(args: {
+async function sendSingleEmail(args: {
   to: string;
   toName?: string;
   subject: string;
@@ -387,13 +619,22 @@ async function sendSingleEmailViaBrevo(args: {
   idempotencyKey: string;
   tags?: string[];
 }): Promise<SendSingleResult> {
-  const cfg = getBrevoConfig();
+  const cfg = getEmailProviderConfig();
+
   if (!cfg.configured) {
-    return { accepted: false, error: 'Brevo email provider is not configured.' };
+    console.log(
+      `[Email Console Fallback] To: ${args.toName ? `${args.toName} <${args.to}>` : args.to} | Subject: ${args.subject}`
+    );
+    return {
+      accepted: false,
+      submissionOutcome: 'definite_rejection',
+      error: 'Console fallback active (configure BREVO_API_KEY and EMAIL_FROM for live delivery).',
+    };
   }
 
+  // Sole Provider: Brevo Transactional HTTPS API (https://api.brevo.com/v3/smtp/email)
   const body = buildBrevoEmailPayload({
-    senderEmail: cfg.senderEmail,
+    senderEmail: cfg.senderEmail || '',
     senderName: cfg.senderName,
     toEmail: args.to,
     toName: args.toName,
@@ -407,7 +648,7 @@ async function sendSingleEmailViaBrevo(args: {
     tags: args.tags || ['gracelove-chapel'],
   });
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const resp = await fetch(BREVO_SMTP_ENDPOINT, {
         method: 'POST',
@@ -417,17 +658,22 @@ async function sendSingleEmailViaBrevo(args: {
           Accept: 'application/json',
         },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(12_000),
       });
 
       if (resp.ok || resp.status === 201 || resp.status === 202) {
         const data = (await resp.json().catch(() => ({}))) as { messageId?: string };
-        return { accepted: true, providerMessageId: data.messageId || undefined };
+        return {
+          accepted: true,
+          submissionOutcome: 'accepted',
+          httpStatus: resp.status,
+          providerMessageId: data.messageId || undefined,
+        };
       }
 
       const errText = await resp.text();
       const lowerErr = errText.toLowerCase();
 
-      // Detect Brevo daily quota / credit exhaustion or rate limit so we queue instead of dropping
       if (
         resp.status === 429 ||
         lowerErr.includes('limit') ||
@@ -435,48 +681,106 @@ async function sendSingleEmailViaBrevo(args: {
         lowerErr.includes('credit') ||
         lowerErr.includes('too many')
       ) {
-        if (resp.status === 429 && attempt < 1 && !lowerErr.includes('quota') && !lowerErr.includes('credit')) {
-          await sleep(600);
-          continue;
-        }
         return {
           accepted: false,
+          submissionOutcome: 'quota_limited',
+          httpStatus: resp.status,
           quotaLimited: true,
           error: `Brevo daily quota or rate limit reached (HTTP ${resp.status}). Message kept in queue for next reset.`,
         };
       }
 
-      if (resp.status >= 500 && attempt < 2) {
-        await sleep(400 * Math.pow(2, attempt));
+      if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < 1) {
+        await sleep(500);
         continue;
       }
 
       return {
         accepted: false,
+        submissionOutcome: resp.status >= 500 ? 'temporary_error' : 'definite_rejection',
+        httpStatus: resp.status,
         error: `Brevo HTTP ${resp.status}: ${errText.slice(0, 180)}`,
       };
     } catch (err) {
-      if (attempt < 2) {
-        await sleep(400 * Math.pow(2, attempt));
-        continue;
-      }
+      // Do NOT blindly retry after a network timeout because Brevo may have already accepted the email and deducted a credit
       return {
         accepted: false,
-        error: err instanceof Error ? err.message : 'Network error reaching Brevo API.',
+        submissionOutcome: 'uncertain_timeout',
+        error: `Uncertain delivery (network timeout reaching Brevo): ${err instanceof Error ? err.message : 'connection error'}. Check Brevo logs before retrying.`,
       };
     }
   }
 
-  return { accepted: false, error: 'Retry limit reached.' };
+  return {
+    accepted: false,
+    submissionOutcome: 'temporary_error',
+    error: 'Brevo temporary server error. Safe to retry later.',
+  };
 }
 
 // ------------------------------------------------------------------
-// Express Application
+// Express Application Factory (Shared by Local Server & Vercel Serverless)
 // ------------------------------------------------------------------
 
-async function startServer() {
+function getImageKitConfig() {
+  return parseImageKitConfig(process.env);
+}
+
+function getImageKitClient(): ImageKit | null {
+  return getOrCreateImageKitClient(getImageKitConfig());
+}
+
+function extractImageKitServerError(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object') {
+    const obj = err as {
+      message?: unknown;
+      help?: unknown;
+      error?: { message?: unknown; help?: unknown };
+    };
+    const innerMsg = typeof obj.error?.message === 'string' ? obj.error.message.trim() : '';
+    const innerHelp = typeof obj.error?.help === 'string' ? obj.error.help.trim() : '';
+    const topMsg = typeof obj.message === 'string' ? obj.message.trim() : '';
+    const topHelp = typeof obj.help === 'string' ? obj.help.trim() : '';
+    const base = innerMsg || topMsg || fallback;
+    const help = innerHelp || topHelp;
+    return help && !base.includes(help) ? `${base} (${help})` : base;
+  }
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+// Profile photo authorization helper imported from ./src/lib/serverRbac.ts
+
+export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
+
+  // Safe CORS for Vercel / configured app origins
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      const configuredAppUrl = (
+        process.env.NEXT_PUBLIC_APP_URL ||
+        process.env.VITE_PUBLIC_APP_URL ||
+        process.env.APP_URL ||
+        ''
+      )
+        .trim()
+        .replace(/\/+$/, '');
+      const allowedVercel = /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin);
+      const allowedLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+      if ((configuredAppUrl && origin === configuredAppUrl) || allowedVercel || allowedLocal) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,x-cron-secret,x-webhook-secret');
+      }
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
 
   app.use(
     express.json({
@@ -488,39 +792,69 @@ async function startServer() {
   );
 
   function resolveBaseUrl(req: Request): string {
-    const envUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
-    if (/^https?:\/\//i.test(envUrl)) return envUrl;
-    const proto = req.protocol === 'https' ? 'https' : 'http';
-    const host = req.get('x-forwarded-host') || req.get('host') || `localhost:${PORT}`;
+    const publicEnvUrl = (
+      process.env.NEXT_PUBLIC_APP_URL ||
+      process.env.VITE_PUBLIC_APP_URL ||
+      process.env.APP_URL ||
+      ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    if (/^https?:\/\//i.test(publicEnvUrl)) return publicEnvUrl;
+    const proto =
+      req.get('x-forwarded-proto')?.split(',')[0]?.trim() ||
+      (req.protocol === 'https' ? 'https' : 'http');
+    const host =
+      req.get('x-forwarded-host') ||
+      req.get('host') ||
+      (process.env.VERCEL_URL ? process.env.VERCEL_URL : `localhost:${PORT}`);
     return `${proto}://${host}`;
   }
 
-  // 1. Public Brevo Provider & Free Quota Status (no secret leakage)
+  // 1. Public Email Provider & Free Quota Status (no secret leakage)
   app.get('/api/email/status', (_req, res) => {
     res.json(buildPublicProviderStatus());
   });
 
-  // 2. Verify Live Brevo API Connection & Sender Authentication (Authenticated Admin only)
-  app.post('/api/email/verify-connection', requireFirebaseAuth, async (_req: AuthedRequest, res) => {
-    const cfg = getBrevoConfig();
+  // 2. Verify Live Email Provider Connection, Sender Auth & Brevo Webhook Registration
+  app.post('/api/email/verify-connection', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    if (
+      !isCallerApproved(caller.accountStatus) ||
+      !(STAFF_COMM_ROLES as readonly string[]).includes(caller.role)
+    ) {
+      res.status(403).json({
+        connected: false,
+        error: 'Only approved church leadership or staff can verify transactional email connections.',
+      });
+      return;
+    }
+
+    const cfg = getEmailProviderConfig();
     if (!cfg.configured) {
       res.status(503).json({
         connected: false,
         code: 'PROVIDER_NOT_CONFIGURED',
         error:
-          'Brevo is not configured yet. Add BREVO_API_KEY and EMAIL_FROM_ADDRESS in server secrets.',
+          'Console fallback mode is active. Set BREVO_API_KEY and EMAIL_FROM in environment variables for live delivery.',
       });
       return;
     }
 
     try {
-      const [accountResp, sendersResp] = await Promise.all([
+      const [accountResp, sendersResp, webhooksResp] = await Promise.all([
         fetch(BREVO_ACCOUNT_ENDPOINT, {
           headers: { 'api-key': cfg.apiKey, Accept: 'application/json' },
+          signal: AbortSignal.timeout(10_000),
         }),
         fetch(BREVO_SENDERS_ENDPOINT, {
           headers: { 'api-key': cfg.apiKey, Accept: 'application/json' },
+          signal: AbortSignal.timeout(10_000),
         }),
+        fetch(`${BREVO_WEBHOOKS_ENDPOINT}?type=transactional`, {
+          headers: { 'api-key': cfg.apiKey, Accept: 'application/json' },
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null),
       ]);
 
       if (!accountResp.ok) {
@@ -544,7 +878,7 @@ async function startServer() {
           senders?: Array<{ email?: string; active?: boolean }>;
         };
         const match = (sendersData.senders || []).find(
-          (s) => (s.email || '').trim().toLowerCase() === cfg.senderEmail.toLowerCase()
+          (s) => (s.email || '').trim().toLowerCase() === (cfg.senderEmail || '').toLowerCase()
         );
         if (match) {
           senderVerified = true;
@@ -553,7 +887,28 @@ async function startServer() {
       }
       quotaState.senderVerified = senderVerified && matchedSenderActive;
 
+      const expectedWebhookUrl = `${resolveBaseUrl(req)}/api/webhooks/email`;
+      let registeredWebhooksCount = 0;
+      let webhookRegisteredOnBrevo = false;
+      let webhookMatchingUrl: string | null = null;
+      if (webhooksResp && webhooksResp.ok) {
+        const whData = (await webhooksResp.json().catch(() => ({}))) as {
+          webhooks?: Array<{ url?: string; events?: string[] }>;
+        };
+        const list = Array.isArray(whData.webhooks) ? whData.webhooks : [];
+        registeredWebhooksCount = list.length;
+        const matchedWh = list.find((w) => {
+          const u = (w.url || '').trim();
+          return u === expectedWebhookUrl || u.endsWith('/api/webhooks/email');
+        });
+        if (matchedWh?.url) {
+          webhookRegisteredOnBrevo = true;
+          webhookMatchingUrl = matchedWh.url;
+        }
+      }
+
       const freePlanInfo = (account.plan || []).find((p) => p.type === 'free') || account.plan?.[0];
+      const freemailWarning = isConsumerFreemailDomain(cfg.senderEmail);
 
       res.json({
         connected: true,
@@ -564,15 +919,117 @@ async function startServer() {
         senderEmail: cfg.senderEmail,
         senderFound: senderVerified,
         senderActive: matchedSenderActive,
-        dailyLimit: BREVO_FREE_DAILY_LIMIT,
+        isConsumerFreemailSender: freemailWarning,
+        webhookSecretConfigured: Boolean(cfg.webhookSecret),
+        webhookRegisteredOnBrevo,
+        registeredWebhooksCount,
+        webhookMatchingUrl,
+        expectedWebhookUrl,
+        dailyLimit: cfg.dailyLimit,
         message: matchedSenderActive
-          ? `Connected to Brevo. Sender ${cfg.senderEmail} is verified and active.`
+          ? freemailWarning
+            ? `Connected to Brevo. Sender ${cfg.senderEmail} is active, but consumer email domains (like @gmail.com) may fail DMARC checks or land in spam. Consider verifying a custom domain for reliable inbox delivery.`
+            : `Connected to Brevo. Sender ${cfg.senderEmail} is verified and active.`
           : `Connected to Brevo, but sender ${cfg.senderEmail} is not yet verified/active in your Brevo account.`,
       });
     } catch (err) {
       res.status(502).json({
         connected: false,
         error: err instanceof Error ? err.message : 'Unable to reach Brevo API.',
+      });
+    }
+  });
+
+  // 2b. Register or Sync Brevo Transactional Webhook with Bearer Auth (Super Admin only)
+  app.post('/api/email/register-brevo-webhook', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    if (!isCallerApproved(caller.accountStatus) || caller.role !== 'super_admin') {
+      res.status(403).json({ error: 'Only an approved Super Administrator can register Brevo webhooks.' });
+      return;
+    }
+
+    const cfg = getEmailProviderConfig();
+    if (!cfg.configured) {
+      res.status(503).json({ error: 'Configure BREVO_API_KEY and EMAIL_FROM first.' });
+      return;
+    }
+    if (!cfg.webhookSecret) {
+      res.status(400).json({ error: 'Configure EMAIL_WEBHOOK_SECRET before registering the Brevo webhook.' });
+      return;
+    }
+
+    const webhookUrl = `${resolveBaseUrl(req)}/api/webhooks/email`;
+    const events = [
+      'sent',
+      'delivered',
+      'hardBounce',
+      'softBounce',
+      'invalid',
+      'blocked',
+      'spam',
+      'deferred',
+      'error',
+      'opened',
+      'uniqueOpened',
+      'click',
+    ];
+
+    try {
+      const listResp = await fetch(`${BREVO_WEBHOOKS_ENDPOINT}?type=transactional`, {
+        headers: { 'api-key': cfg.apiKey, Accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      const existingData = listResp.ok
+        ? ((await listResp.json().catch(() => ({}))) as {
+            webhooks?: Array<{ id?: number; url?: string }>;
+          })
+        : {};
+      const existing = (existingData.webhooks || []).find((w) => (w.url || '').trim() === webhookUrl);
+
+      const endpoint = existing?.id ? `${BREVO_WEBHOOKS_ENDPOINT}/${existing.id}` : BREVO_WEBHOOKS_ENDPOINT;
+      const method = existing?.id ? 'PUT' : 'POST';
+
+      const saveResp = await fetch(endpoint, {
+        method,
+        headers: {
+          'api-key': cfg.apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          url: webhookUrl,
+          description: 'GraceLove Chapel ChMS Transactional Delivery Webhook',
+          events,
+          type: 'transactional',
+          auth: {
+            type: 'bearer',
+            token: cfg.webhookSecret,
+          },
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (!saveResp.ok) {
+        const errText = await saveResp.text();
+        res.status(502).json({
+          ok: false,
+          error: `Brevo rejected webhook registration (HTTP ${saveResp.status}): ${errText.slice(0, 180)}`,
+        });
+        return;
+      }
+
+      const saved = (await saveResp.json().catch(() => ({}))) as { id?: number };
+      res.json({
+        ok: true,
+        updated: Boolean(existing?.id),
+        webhookId: saved.id || existing?.id || null,
+        url: webhookUrl,
+        events,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to register Brevo webhook.',
       });
     }
   });
@@ -622,8 +1079,8 @@ async function startServer() {
     res.send(ics);
   });
 
-  // 4. Sign revocable RSVP / Email Preferences link tokens (Authenticated only)
-  app.post('/api/tokens/sign', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  // 4. Sign revocable RSVP / Email Preferences link tokens (Approved Staff only)
+  app.post('/api/tokens/sign', requireFirebaseAuth, async (req: AuthedRequest, res) => {
     const body = req.body as {
       typ?: 'rsvp' | 'prefs';
       eventId?: string;
@@ -642,6 +1099,13 @@ async function startServer() {
 
     if ((body.typ !== 'rsvp' && body.typ !== 'prefs') || !body.memberId || !body.branchId) {
       res.status(400).json({ error: 'Invalid token parameters.' });
+      return;
+    }
+
+    const caller = await resolveCallerRole(req.authUser!);
+    const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, body.branchId);
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
       return;
     }
 
@@ -676,14 +1140,20 @@ async function startServer() {
     res.json({ valid: true, payload });
   });
 
-  // 6. Send Single Test Preview Email via Brevo (Authenticated Admin only)
+  // 6. Send Single Test Preview Email (Authenticated Approved Admin only)
   app.post('/api/email/send-test', requireFirebaseAuth, async (req: AuthedRequest, res) => {
-    const cfg = getBrevoConfig();
+    const caller = await resolveCallerRole(req.authUser!);
+    if (!isCallerApproved(caller.accountStatus) || !['super_admin', 'branch_pastor', 'general_secretary', 'department_head'].includes(caller.role)) {
+      res.status(403).json({ error: 'Only approved church staff can send test emails.' });
+      return;
+    }
+
+    const cfg = getEmailProviderConfig();
     if (!cfg.configured) {
       res.status(503).json({
         code: 'PROVIDER_NOT_CONFIGURED',
         error:
-          'Brevo email delivery is not yet operational. Add BREVO_API_KEY and EMAIL_FROM_ADDRESS in server secrets before sending test emails.',
+          'Email delivery is in console fallback mode. Configure BREVO_API_KEY and EMAIL_FROM in environment secrets to send live test emails.',
       });
       return;
     }
@@ -696,11 +1166,19 @@ async function startServer() {
       sentTodayBaseline?: number;
     };
 
+    if (caller.role !== 'super_admin' && body.event?.branchId) {
+      const branchPerm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, body.event.branchId);
+      if (!branchPerm.allowed) {
+        res.status(403).json({ error: branchPerm.reason || 'Branch permission denied.' });
+        return;
+      }
+    }
+
     const effectiveSent = getEffectiveSentToday(body.sentTodayBaseline);
-    if (effectiveSent >= BREVO_FREE_DAILY_LIMIT) {
+    if (effectiveSent >= cfg.dailyLimit) {
       res.status(429).json({
         code: 'DAILY_QUOTA_EXCEEDED',
-        error: `Brevo free daily limit (${BREVO_FREE_DAILY_LIMIT}/day) has been reached. Sending resumes at ${getNextQuotaResetIso()} (00:00 GMT).`,
+        error: `Free daily limit (${cfg.dailyLimit}/day) has been reached. Sending resumes at ${getNextQuotaResetIso()} (00:00 GMT).`,
       });
       return;
     }
@@ -750,7 +1228,7 @@ async function startServer() {
       sequence: body.event.calendarSequence || 0,
     });
 
-    const result = await sendSingleEmailViaBrevo({
+    const result = await sendSingleEmail({
       to: recipientEmail,
       toName: req.authUser?.name || undefined,
       subject: rendered.subject,
@@ -765,7 +1243,7 @@ async function startServer() {
 
     if (!result.accepted) {
       res.status(result.quotaLimited ? 429 : 502).json({
-        error: result.error || 'Brevo rejected the test message.',
+        error: result.error || 'Email provider rejected the test message.',
       });
       return;
     }
@@ -775,23 +1253,32 @@ async function startServer() {
 
     res.json({
       accepted: true,
-      provider: 'brevo',
+      provider: cfg.provider,
       providerMessageId: result.providerMessageId,
       to: recipientEmail,
       sentToday: quotaState.sentCount,
-      remainingToday: Math.max(0, BREVO_FREE_DAILY_LIMIT - quotaState.sentCount),
-      dailyLimit: BREVO_FREE_DAILY_LIMIT,
+      remainingToday: Math.max(0, cfg.dailyLimit - quotaState.sentCount),
+      dailyLimit: cfg.dailyLimit,
     });
   });
 
-  // 7. Privacy-Preserving Brevo Campaign Dispatch with Free-Tier 300/day Quota & Queue Overflow
+  // 7. Privacy-Preserving Campaign Dispatch with Free-Tier Quota & Queue Overflow
   app.post('/api/email/send-campaign', requireFirebaseAuth, async (req: AuthedRequest, res) => {
-    const cfg = getBrevoConfig();
+    const caller = await resolveCallerRole(req.authUser!);
+    if (
+      !isCallerApproved(caller.accountStatus) ||
+      !['super_admin', 'branch_pastor', 'general_secretary', 'department_head'].includes(caller.role)
+    ) {
+      res.status(403).json({ error: 'Only approved church staff can dispatch event email campaigns.' });
+      return;
+    }
+
+    const cfg = getEmailProviderConfig();
     if (!cfg.configured) {
       res.status(503).json({
         code: 'PROVIDER_NOT_CONFIGURED',
         error:
-          'Brevo email delivery is not yet operational. Configure BREVO_API_KEY and EMAIL_FROM_ADDRESS in server secrets to dispatch live emails.',
+          'Email delivery is in console fallback mode. Configure BREVO_API_KEY and EMAIL_FROM to dispatch live event campaigns.',
       });
       return;
     }
@@ -804,6 +1291,7 @@ async function startServer() {
       branchName?: string;
       changeSummary?: string[];
       sentTodayBaseline?: number;
+      versionTag?: string | number;
       recipients?: Array<{
         memberId: string;
         firstName: string;
@@ -818,6 +1306,21 @@ async function startServer() {
       return;
     }
 
+    if (caller.role !== 'super_admin') {
+      const eventPerm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, body.event.branchId);
+      if (!eventPerm.allowed) {
+        res.status(403).json({ error: eventPerm.reason || 'You cannot dispatch campaigns outside your assigned branch.' });
+        return;
+      }
+      const unauthorizedRecipient = body.recipients.find(
+        (r) => !r.branchId || !caller.branchIds.includes(r.branchId)
+      );
+      if (unauthorizedRecipient) {
+        res.status(403).json({ error: 'Campaign recipients include members outside your assigned branch.' });
+        return;
+      }
+    }
+
     if (
       body.event.publicationStatus !== 'published' &&
       body.event.publicationStatus !== 'cancelled' &&
@@ -828,17 +1331,27 @@ async function startServer() {
     }
 
     const effectiveSentStart = getEffectiveSentToday(body.sentTodayBaseline);
-    const remainingStart = Math.max(0, BREVO_FREE_DAILY_LIMIT - effectiveSentStart);
+    const remainingStart = Math.max(0, cfg.dailyLimit - effectiveSentStart);
     const nextResetAt = getNextQuotaResetIso();
     const { priorityRank } = getPriorityForCampaignType(body.campaignType);
 
-    const recipients = body.recipients
-      .filter((r) => EMAIL_RE.test((r.email || '').trim()))
-      .map((r, idx) => ({
-        ...r,
-        priorityRank,
-        queuedAt: `${new Date().toISOString()}-${String(idx).padStart(5, '0')}`,
-      }));
+    // Server-side validation + case-insensitive deduplication before calling Brevo
+    const { unique: uniqueRecipients, skippedInvalid, skippedDuplicate } = deduplicateRecipients(
+      body.recipients
+    );
+
+    const recipients = uniqueRecipients.map((r, idx) => ({
+      ...r,
+      email: r.email.trim().toLowerCase(),
+      priorityRank,
+      queuedAt: `${new Date().toISOString()}-${String(idx).padStart(5, '0')}`,
+      idempotencyKey: buildEmailIdempotencyKey(
+        body.event!.id,
+        r.memberId || r.email.trim().toLowerCase(),
+        body.campaignType!,
+        body.versionTag ?? (body.event!.calendarSequence || 0)
+      ),
+    }));
 
     const { toSendNow, toDefer } = planQuotaDispatch(recipients, remainingStart);
 
@@ -879,24 +1392,42 @@ async function startServer() {
 
     const results: Array<{
       memberId: string;
-      status: 'accepted' | 'failed' | 'deferred_quota';
+      status: 'accepted' | 'failed' | 'deferred_quota' | 'skipped';
       providerMessageId?: string;
+      submissionOutcome?: EmailSubmissionOutcome;
+      idempotencyKey?: string;
       error?: string;
     }> = [];
 
     let quotaHitMidBatch = false;
     let newlySent = 0;
+    let skippedAlreadyProcessed = 0;
 
-    // Send individually in bounded batches of 5 (no BCC/CC leaks, honors Brevo free limit strictly)
+    // Send individually in bounded batches of 5 (no BCC/CC leaks, honors free daily cap strictly)
     const BATCH_SIZE = 5;
     for (let i = 0; i < toSendNow.length; i += BATCH_SIZE) {
-      if (quotaHitMidBatch || effectiveSentStart + newlySent >= BREVO_FREE_DAILY_LIMIT) {
+      if (quotaHitMidBatch || effectiveSentStart + newlySent >= cfg.dailyLimit) {
         const remainingSlice = toSendNow.slice(i);
         for (const deferred of remainingSlice) {
+          await upsertDeliveryRecord({
+            idempotencyKey: deferred.idempotencyKey,
+            campaignId: body.campaignId,
+            eventId: body.event!.id,
+            branchId: deferred.branchId,
+            memberId: deferred.memberId,
+            memberName: deferred.memberName,
+            recipientEmail: deferred.email,
+            notificationType: body.campaignType,
+            provider: cfg.provider,
+            status: 'deferred',
+            submissionOutcome: 'quota_limited',
+            failureReason: `Queued until ${nextResetAt} (free daily limit reached).`,
+          }).catch(() => undefined);
           results.push({
             memberId: deferred.memberId,
             status: 'deferred_quota',
-            error: `Queued until ${nextResetAt} (Brevo 300/day free limit reached).`,
+            idempotencyKey: deferred.idempotencyKey,
+            error: `Queued until ${nextResetAt} (free daily limit reached).`,
           });
         }
         break;
@@ -905,6 +1436,26 @@ async function startServer() {
       const slice = toSendNow.slice(i, i + BATCH_SIZE);
       const batchOutcomes = await Promise.all(
         slice.map(async (recipient) => {
+          // Check persistent idempotency ledger before consuming a Brevo credit
+          const existingRec = await findDeliveryRecordByKey(recipient.idempotencyKey).catch(() => null);
+          if (
+            existingRec &&
+            (existingRec.status === 'accepted' ||
+              existingRec.status === 'sent' ||
+              existingRec.status === 'delivered' ||
+              existingRec.status === 'processing' ||
+              existingRec.submissionOutcome === 'uncertain_timeout')
+          ) {
+            skippedAlreadyProcessed += 1;
+            return {
+              memberId: recipient.memberId,
+              status: 'skipped' as const,
+              providerMessageId: existingRec.providerMessageId || undefined,
+              idempotencyKey: recipient.idempotencyKey,
+              error: `Skipped duplicate send (already ${existingRec.status}).`,
+            };
+          }
+
           const rsvpToken = signLinkToken({
             typ: 'rsvp',
             eventId: body.event!.id,
@@ -942,8 +1493,21 @@ async function startServer() {
             preferencesUrl: `${baseUrl}/?prefs=${encodeURIComponent(prefsToken)}`,
           });
 
-          const outcome = await sendSingleEmailViaBrevo({
-            to: recipient.email.trim(),
+          await upsertDeliveryRecord({
+            idempotencyKey: recipient.idempotencyKey,
+            campaignId: body.campaignId,
+            eventId: body.event!.id,
+            branchId: recipient.branchId,
+            memberId: recipient.memberId,
+            memberName: recipient.memberName,
+            recipientEmail: recipient.email,
+            notificationType: body.campaignType,
+            provider: cfg.provider,
+            status: 'processing',
+          }).catch(() => undefined);
+
+          const outcome = await sendSingleEmail({
+            to: recipient.email,
             toName: recipient.memberName,
             subject: rendered.subject,
             html: rendered.html,
@@ -951,23 +1515,60 @@ async function startServer() {
             replyTo: body.event!.notificationSettings?.replyToEmail || body.event!.contactEmail,
             icsContent,
             icsFilename: `${body.event!.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'event'}.ics`,
-            idempotencyKey: `${body.campaignId}:${recipient.memberId}`,
+            idempotencyKey: recipient.idempotencyKey,
             tags: ['gracelove-chapel', body.campaignType!],
           });
 
           if (outcome.quotaLimited) {
             quotaHitMidBatch = true;
+            await upsertDeliveryRecord({
+              idempotencyKey: recipient.idempotencyKey,
+              campaignId: body.campaignId,
+              eventId: body.event!.id,
+              branchId: recipient.branchId,
+              memberId: recipient.memberId,
+              memberName: recipient.memberName,
+              recipientEmail: recipient.email,
+              notificationType: body.campaignType,
+              provider: cfg.provider,
+              status: 'deferred',
+              submissionOutcome: 'quota_limited',
+              failureReason: outcome.error || '',
+            }).catch(() => undefined);
             return {
               memberId: recipient.memberId,
               status: 'deferred_quota' as const,
+              submissionOutcome: outcome.submissionOutcome,
+              idempotencyKey: recipient.idempotencyKey,
               error: outcome.error,
             };
           }
+
+          const nowIso = new Date().toISOString();
+          // API acceptance is strictly recorded as 'accepted' — NEVER 'delivered' (requires webhook confirmation)
+          await upsertDeliveryRecord({
+            idempotencyKey: recipient.idempotencyKey,
+            providerMessageId: outcome.providerMessageId,
+            campaignId: body.campaignId,
+            eventId: body.event!.id,
+            branchId: recipient.branchId,
+            memberId: recipient.memberId,
+            memberName: recipient.memberName,
+            recipientEmail: recipient.email,
+            notificationType: body.campaignType,
+            provider: cfg.provider,
+            status: outcome.accepted ? 'accepted' : 'failed',
+            submissionOutcome: outcome.submissionOutcome,
+            failureReason: outcome.error || '',
+            sentAt: outcome.accepted ? nowIso : '',
+          }).catch(() => undefined);
 
           return {
             memberId: recipient.memberId,
             status: outcome.accepted ? ('accepted' as const) : ('failed' as const),
             providerMessageId: outcome.providerMessageId,
+            submissionOutcome: outcome.submissionOutcome,
+            idempotencyKey: recipient.idempotencyKey,
             error: outcome.error,
           };
         })
@@ -985,10 +1586,25 @@ async function startServer() {
 
     // Queue all overflow recipients safely — never silently discard
     for (const deferred of toDefer) {
+      await upsertDeliveryRecord({
+        idempotencyKey: deferred.idempotencyKey,
+        campaignId: body.campaignId,
+        eventId: body.event!.id,
+        branchId: deferred.branchId,
+        memberId: deferred.memberId,
+        memberName: deferred.memberName,
+        recipientEmail: deferred.email,
+        notificationType: body.campaignType,
+        provider: cfg.provider,
+        status: 'deferred',
+        submissionOutcome: 'quota_limited',
+        failureReason: `Queued until ${nextResetAt} (free daily limit reached).`,
+      }).catch(() => undefined);
       results.push({
         memberId: deferred.memberId,
         status: 'deferred_quota',
-        error: `Queued until ${nextResetAt} (Brevo 300/day free limit reached).`,
+        idempotencyKey: deferred.idempotencyKey,
+        error: `Queued until ${nextResetAt} (free daily limit reached).`,
       });
     }
 
@@ -997,16 +1613,20 @@ async function startServer() {
     const acceptedCount = results.filter((r) => r.status === 'accepted').length;
     const queuedCount = results.filter((r) => r.status === 'deferred_quota').length;
     const failedCount = results.filter((r) => r.status === 'failed').length;
+    const skippedCount = skippedInvalid + skippedDuplicate + skippedAlreadyProcessed;
 
     res.json({
-      provider: 'brevo',
+      provider: cfg.provider,
       campaignId: body.campaignId,
       acceptedCount,
       queuedCount,
       failedCount,
-      dailyLimit: BREVO_FREE_DAILY_LIMIT,
+      skippedCount,
+      skippedInvalid,
+      skippedDuplicate: skippedDuplicate + skippedAlreadyProcessed,
+      dailyLimit: cfg.dailyLimit,
       sentToday: quotaState.sentCount,
-      remainingToday: Math.max(0, BREVO_FREE_DAILY_LIMIT - quotaState.sentCount),
+      remainingToday: Math.max(0, cfg.dailyLimit - quotaState.sentCount),
       nextResetAt,
       results,
     });
@@ -1014,11 +1634,23 @@ async function startServer() {
 
   // 8. Drain Prioritized Deferred Queue (Authenticated Admin OR x-cron-secret)
   app.post('/api/email/process-queue', requireAuthOrCron, async (req: AuthedRequest, res) => {
-    const cfg = getBrevoConfig();
+    let caller: CallerContext | null = null;
+    if (req.authUser) {
+      caller = await resolveCallerRole(req.authUser);
+      if (
+        !isCallerApproved(caller.accountStatus) ||
+        !(STAFF_LEADERSHIP_ROLES as readonly string[]).includes(caller.role)
+      ) {
+        res.status(403).json({ error: 'Only approved church leadership can process deferred email queues.' });
+        return;
+      }
+    }
+
+    const cfg = getEmailProviderConfig();
     if (!cfg.configured) {
       res.status(503).json({
         code: 'PROVIDER_NOT_CONFIGURED',
-        error: 'Brevo is not configured yet. Queued messages remain preserved.',
+        error: 'Email provider is not configured yet. Queued messages remain preserved.',
       });
       return;
     }
@@ -1059,8 +1691,18 @@ async function startServer() {
       return;
     }
 
+    if (caller && caller.role !== 'super_admin') {
+      const unauthorizedItem = body.items.find(
+        (item) => !item.branchId || !caller!.branchIds.includes(item.branchId)
+      );
+      if (unauthorizedItem) {
+        res.status(403).json({ error: 'Queue items include branches outside your assigned scope.' });
+        return;
+      }
+    }
+
     const effectiveSentStart = getEffectiveSentToday(body.sentTodayBaseline);
-    const remainingStart = Math.max(0, BREVO_FREE_DAILY_LIMIT - effectiveSentStart);
+    const remainingStart = Math.max(0, cfg.dailyLimit - effectiveSentStart);
     const nextResetAt = getNextQuotaResetIso();
     const { toSendNow, toDefer } = planQuotaDispatch(body.items, remainingStart);
     const baseUrl = resolveBaseUrl(req);
@@ -1076,7 +1718,7 @@ async function startServer() {
     let quotaHit = false;
 
     for (let i = 0; i < toSendNow.length; i += 5) {
-      if (quotaHit || effectiveSentStart + newlySent >= BREVO_FREE_DAILY_LIMIT) {
+      if (quotaHit || effectiveSentStart + newlySent >= cfg.dailyLimit) {
         for (const rest of toSendNow.slice(i)) {
           results.push({ id: rest.id, status: 'deferred_quota', error: `Deferred until ${nextResetAt}.` });
         }
@@ -1153,7 +1795,7 @@ async function startServer() {
             preferencesUrl: `${baseUrl}/?prefs=${encodeURIComponent(prefsToken)}`,
           });
 
-          const outcome = await sendSingleEmailViaBrevo({
+          const outcome = await sendSingleEmail({
             to: item.recipientEmail.trim(),
             toName: item.memberName,
             subject: rendered.subject,
@@ -1195,25 +1837,25 @@ async function startServer() {
     quotaState.sentCount = Math.max(quotaState.sentCount, effectiveSentStart + newlySent);
 
     res.json({
-      provider: 'brevo',
+      provider: cfg.provider,
       processedCount: toSendNow.length,
       acceptedCount: results.filter((r) => r.status === 'sent').length,
       failedCount: results.filter((r) => r.status === 'failed').length,
       remainingQueuedCount: results.filter((r) => r.status === 'deferred_quota').length,
-      dailyLimit: BREVO_FREE_DAILY_LIMIT,
+      dailyLimit: cfg.dailyLimit,
       sentToday: quotaState.sentCount,
-      remainingToday: Math.max(0, BREVO_FREE_DAILY_LIMIT - quotaState.sentCount),
+      remainingToday: Math.max(0, cfg.dailyLimit - quotaState.sentCount),
       nextResetAt,
       results,
     });
   });
 
-  // 9. Verified Brevo Transactional Webhook (Bearer Token Auth via timingSafeEqual)
-  app.post('/api/webhooks/email', (req, res) => {
-    const cfg = getBrevoConfig();
+  // 9. Verified Email Provider Transactional Webhook (Persists to Cloud SQL idempotently)
+  app.post('/api/webhooks/email', async (req, res) => {
+    const cfg = getEmailProviderConfig();
     if (!cfg.webhookSecret) {
       res.status(503).json({
-        error: 'Webhook bearer secret (EMAIL_WEBHOOK_SECRET) is not configured.',
+        error: 'Webhook secret (EMAIL_WEBHOOK_SECRET) is not configured.',
       });
       return;
     }
@@ -1223,7 +1865,8 @@ async function startServer() {
       ? authHeader.slice('Bearer '.length).trim()
       : '';
     const customSecretHeader = String(req.headers['x-webhook-secret'] || '').trim();
-    const provided = bearerToken || customSecretHeader;
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const provided = bearerToken || customSecretHeader || queryToken;
 
     if (!provided) {
       res.status(401).json({
@@ -1237,45 +1880,695 @@ async function startServer() {
       return;
     }
 
-    const body = req.body as {
-      event?: string;
-      'message-id'?: string;
-      date?: string;
-      ts_event?: number;
-      reason?: string;
+    const rawEvents = Array.isArray(req.body) ? req.body : [req.body];
+    if (rawEvents.length === 0 || rawEvents.length > 100) {
+      res.status(400).json({ error: 'Invalid webhook event payload.' });
+      return;
+    }
+
+    try {
+      const processed = [];
+      for (const raw of rawEvents) {
+        if (!raw || typeof raw !== 'object') continue;
+        const body = raw as Record<string, unknown>;
+        const eventName = String(body.event || 'unknown').slice(0, 64);
+        const tsIso =
+          typeof body.ts_event === 'number'
+            ? new Date(body.ts_event * 1000).toISOString()
+            : typeof body.date === 'string' && body.date
+            ? body.date
+            : new Date().toISOString();
+        const messageId =
+          typeof body['message-id'] === 'string'
+            ? body['message-id']
+            : typeof body.messageId === 'string'
+            ? body.messageId
+            : '';
+        const email = typeof body.email === 'string' ? body.email : '';
+        const reason = typeof body.reason === 'string' ? body.reason : '';
+
+        const outcome = await processBrevoWebhookEventSql({
+          provider: cfg.provider,
+          eventName,
+          messageId,
+          email,
+          timestampIso: tsIso,
+          reason,
+          payload: body,
+        });
+        processed.push(outcome);
+      }
+
+      res.json({
+        received: true,
+        provider: cfg.provider,
+        processedCount: processed.length,
+        duplicatesSkipped: processed.filter((p) => p.duplicate).length,
+        matchedCount: processed.filter((p) => p.matched).length,
+        events: processed.map((p) => ({
+          event: p.eventName,
+          duplicate: p.duplicate,
+          matched: p.matched,
+          mappedUpdate: p.mappedUpdate,
+        })),
+      });
+    } catch (err) {
+      console.error('Failed to persist email webhook event:', err);
+      res.status(500).json({ error: 'Failed to store webhook event.' });
+    }
+  });
+
+  // 9a-ik. ImageKit Profile Photograph Signed Auth, Verification, Deletion & Usage
+  const handleImageKitAuth = async (req: AuthedRequest, res: Response) => {
+    const ik = getImageKitClient();
+    const ikCfg = getImageKitConfig();
+    if (!ik || !ikCfg.configured) {
+      res.status(503).json({
+        code: 'IMAGEKIT_NOT_CONFIGURED',
+        missingVars: ikCfg.missingVars,
+        invalidVars: ikCfg.invalidVars,
+        error:
+          'ImageKit profile image hosting is not configured on the server. Set IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, and IMAGEKIT_URL_ENDPOINT.',
+      });
+      return;
+    }
+
+    const source =
+      req.method === 'GET'
+        ? (req.query as Record<string, unknown>)
+        : ((req.body || {}) as Record<string, unknown>);
+
+    const rawOwnerType = source.ownerType !== undefined ? String(source.ownerType).trim() : '';
+    const ownerType =
+      rawOwnerType === 'member'
+        ? 'member'
+        : rawOwnerType === 'user' || (req.method === 'GET' && !rawOwnerType)
+          ? 'user'
+          : '';
+    const ownerId =
+      String(source.ownerId || (req.method === 'GET' && ownerType === 'user' ? req.authUser!.uid : '')).trim();
+    const branchId = String(source.branchId || '').trim();
+    const rawMime = String(source.mimeType || (req.method === 'GET' ? 'image/webp' : '')).trim().toLowerCase();
+    const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    const rawFileSize = source.fileSize;
+    const hasExplicitFileSize = rawFileSize !== undefined && rawFileSize !== null && String(rawFileSize).trim() !== '';
+    const fileSize = hasExplicitFileSize ? Number(rawFileSize) : 0;
+
+    if (!ownerType || !ownerId) {
+      res.status(400).json({ error: 'ownerType and ownerId are required.' });
+      return;
+    }
+
+    const caller = await resolveCallerRole(req.authUser!);
+    const perm = authorizeProfilePhotoMutation(caller, req.authUser!.uid, {
+      ownerType,
+      ownerId,
+      branchId,
+    });
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+
+    if (!(ALLOWED_AVATAR_MIME_TYPES as readonly string[]).includes(mimeType)) {
+      res.status(400).json({ error: 'Only JPG, JPEG, PNG, and WebP profile images are allowed.' });
+      return;
+    }
+
+    if (req.method !== 'GET' || hasExplicitFileSize) {
+      if (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > MAX_AVATAR_FILE_BYTES) {
+        res.status(413).json({ error: 'Profile image must be greater than 0 bytes and at most 5 MB.' });
+        return;
+      }
+    }
+
+    try {
+      const extParam = typeof source.extension === 'string' ? source.extension : undefined;
+      const target = buildImageKitUploadTarget(
+        ownerType,
+        ownerId,
+        Date.now(),
+        extParam || (mimeType === 'image/png' ? 'png' : mimeType === 'image/jpeg' ? 'jpg' : 'webp')
+      );
+      const authPayload = buildImageKitSignedAuthPayload({
+        client: ik,
+        config: ikCfg,
+        target,
+        ownerType,
+      });
+
+      res.json(authPayload);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Could not prepare ImageKit upload signature.',
+      });
+    }
+  };
+
+  app.post('/api/imagekit/auth', requireFirebaseAuth, handleImageKitAuth);
+  app.get('/api/imagekit/auth', requireFirebaseAuth, handleImageKitAuth);
+  app.post('/api/imagekit-auth', requireFirebaseAuth, handleImageKitAuth);
+  app.get('/api/imagekit-auth', requireFirebaseAuth, handleImageKitAuth);
+
+  app.post('/api/imagekit/verify-upload', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const ik = getImageKitClient();
+    const ikCfg = getImageKitConfig();
+    if (!ik || !ikCfg.configured) {
+      res.status(503).json({
+        code: 'IMAGEKIT_NOT_CONFIGURED',
+        missingVars: ikCfg.missingVars,
+        invalidVars: ikCfg.invalidVars,
+        error: 'ImageKit is not configured on the server.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      fileId?: string;
+      ownerType?: 'user' | 'member';
+      ownerId?: string;
+      branchId?: string;
+      mimeType?: string;
     };
 
-    const eventName = String(body.event || 'unknown');
-    const tsIso =
-      typeof body.ts_event === 'number'
-        ? new Date(body.ts_event * 1000).toISOString()
-        : body.date || new Date().toISOString();
-    const mappedUpdate = mapBrevoWebhookEvent(eventName, tsIso, body.reason);
+    const fileId = String(body.fileId || '').trim();
+    const ownerType = body.ownerType === 'member' ? 'member' : body.ownerType === 'user' ? 'user' : '';
+    const ownerId = String(body.ownerId || '').trim();
+    const branchId = String(body.branchId || '').trim();
+
+    if (!fileId || !/^[a-zA-Z0-9_-]{6,120}$/.test(fileId) || !ownerType || !ownerId) {
+      res.status(400).json({ error: 'Valid fileId, ownerType, and ownerId are required.' });
+      return;
+    }
+
+    const caller = await resolveCallerRole(req.authUser!);
+    const perm = authorizeProfilePhotoMutation(caller, req.authUser!.uid, {
+      ownerType,
+      ownerId,
+      branchId,
+    });
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+
+    try {
+      const details = await ik.files.get(fileId);
+      const filePath = String(details.filePath || '');
+      const url = String(details.url || '');
+      const sizeBytes = Number(details.size || 0);
+
+      if (!filePath.startsWith(`${IMAGEKIT_FOLDER_PREFIX}/`)) {
+        res.status(403).json({ error: 'Uploaded file path is outside the GraceLove Chapel media folder.' });
+        return;
+      }
+      if (!/^https:\/\/.+/i.test(url)) {
+        res.status(502).json({ error: 'ImageKit returned an invalid delivery URL.' });
+        return;
+      }
+      if (sizeBytes <= 0 || sizeBytes > MAX_AVATAR_FILE_BYTES) {
+        await ik.files.delete(fileId).catch(() => undefined);
+        res.status(413).json({ error: 'Uploaded image exceeds the 5 MB maximum file size.' });
+        return;
+      }
+
+      const photoStoragePath = formatImageKitFileIdentifier(details.fileId || fileId);
+      await recordImageKitEventSql({
+        fileId: details.fileId || fileId,
+        ownerType,
+        ownerId,
+        branchId: branchId || 'headquarters',
+        fileName: String(details.name || ''),
+        mimeType: body.mimeType || 'image/webp',
+        sizeBytes,
+        url,
+        status: 'uploaded',
+        uploadedByUid: req.authUser!.uid,
+      });
+
+      res.json({
+        verified: true,
+        fileId: details.fileId || fileId,
+        photoURL: url,
+        photoStoragePath,
+        sizeBytes,
+        filePath,
+      });
+    } catch (err) {
+      const detail = extractImageKitServerError(err, 'Could not verify uploaded file with ImageKit.');
+      await recordImageKitEventSql({
+        fileId,
+        ownerType,
+        ownerId,
+        branchId: branchId || 'headquarters',
+        status: 'failed',
+        errorMessage: detail,
+        uploadedByUid: req.authUser!.uid,
+      });
+      res.status(502).json({
+        error: detail,
+      });
+    }
+  });
+
+  app.post('/api/imagekit/record-failure', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    const body = (req.body || {}) as {
+      ownerType?: 'user' | 'member';
+      ownerId?: string;
+      branchId?: string;
+      fileName?: string;
+      mimeType?: string;
+      sizeBytes?: number;
+      errorMessage?: string;
+    };
+    const ownerType = body.ownerType === 'member' ? 'member' : 'user';
+    const ownerId = String(body.ownerId || req.authUser!.uid).trim();
+    const branchId = String(body.branchId || '').trim();
+    const perm = authorizeProfilePhotoMutation(caller, req.authUser!.uid, {
+      ownerType,
+      ownerId,
+      branchId,
+    });
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+    await recordImageKitEventSql({
+      ownerType,
+      ownerId,
+      branchId: branchId || 'headquarters',
+      fileName: String(body.fileName || ''),
+      mimeType: String(body.mimeType || ''),
+      sizeBytes: Number(body.sizeBytes || 0),
+      status: 'failed',
+      errorMessage: String(body.errorMessage || 'Upload failed'),
+      uploadedByUid: req.authUser!.uid,
+    });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/imagekit/delete', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const body = (req.body || {}) as {
+      fileIdOrPath?: string;
+      ownerType?: 'user' | 'member';
+      ownerId?: string;
+      branchId?: string;
+    };
+
+    const fileId = extractImageKitFileId(body.fileIdOrPath);
+    if (!fileId) {
+      res.json({ ok: true, deleted: false, reason: 'No ImageKit file identifier present.' });
+      return;
+    }
+
+    const ownerType = body.ownerType === 'member' ? 'member' : body.ownerType === 'user' ? 'user' : '';
+    const ownerId = String(body.ownerId || '').trim();
+    const branchId = String(body.branchId || '').trim();
+
+    if (!ownerType || !ownerId) {
+      res.status(400).json({ error: 'ownerType and ownerId are required.' });
+      return;
+    }
+
+    const caller = await resolveCallerRole(req.authUser!);
+    const perm = authorizeProfilePhotoMutation(caller, req.authUser!.uid, {
+      ownerType,
+      ownerId,
+      branchId,
+    });
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+
+    const ik = getImageKitClient();
+    if (!ik) {
+      res.status(503).json({ code: 'IMAGEKIT_NOT_CONFIGURED', error: 'ImageKit is not configured.' });
+      return;
+    }
+
+    try {
+      const details = await ik.files.get(fileId);
+      const filePath = String(details.filePath || '');
+      if (!filePath.startsWith(`${IMAGEKIT_FOLDER_PREFIX}/`)) {
+        res.status(403).json({ error: 'Refused to delete a file outside the GraceLove Chapel folder.' });
+        return;
+      }
+      await ik.files.delete(fileId);
+      await markImageKitDeletedSql(fileId);
+      res.json({ ok: true, deleted: true, fileId });
+    } catch (err) {
+      const detail = extractImageKitServerError(err, 'Could not delete ImageKit file.');
+      const msg = detail.toLowerCase();
+      if (msg.includes('does not exist') || msg.includes('not found') || msg.includes('404')) {
+        await markImageKitDeletedSql(fileId);
+        res.json({ ok: true, deleted: false, alreadyMissing: true, fileId });
+        return;
+      }
+      res.status(502).json({
+        error: detail,
+      });
+    }
+  });
+
+  app.get('/api/imagekit/usage', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    if (
+      !isCallerApproved(caller.accountStatus) ||
+      !['super_admin', 'branch_pastor'].includes(caller.role)
+    ) {
+      res.status(403).json({ error: 'Only approved church administrators can view ImageKit usage metrics.' });
+      return;
+    }
+
+    const ikCfg = getImageKitConfig();
+    const ik = getImageKitClient();
+    const sqlSummary = await getImageKitUsageSummarySql();
+
+    let activeFilesCount = 0;
+    let totalSizeBytes = 0;
+    let userPhotoCount = 0;
+    let memberPhotoCount = 0;
+    let apiReachable = false;
+    let apiError: string | null = null;
+
+    if (ik && ikCfg.configured) {
+      try {
+        const listed = await ik.assets.list({
+          type: 'file',
+          path: IMAGEKIT_FOLDER_PREFIX,
+          limit: 1000,
+        });
+        const files = Array.isArray(listed) ? listed : [];
+        apiReachable = true;
+        activeFilesCount = files.length;
+        for (const f of files) {
+          const item = f as { size?: number; filePath?: string };
+          totalSizeBytes += Number(item.size || 0);
+          const fp = String(item.filePath || '');
+          if (fp.includes('/users/')) userPhotoCount += 1;
+          else if (fp.includes('/members/')) memberPhotoCount += 1;
+        }
+      } catch (err) {
+        apiError = extractImageKitServerError(err, 'Could not query ImageKit Media Library.');
+      }
+    }
 
     res.json({
-      received: true,
-      provider: 'brevo',
-      event: eventName,
-      messageId: body['message-id'] || null,
-      mappedUpdate,
+      ok: true,
+      configured: ikCfg.configured,
+      apiReachable,
+      apiError,
+      planLabel: 'ImageKit Free Plan (No automatic paid upgrades)',
+      urlEndpoint: ikCfg.urlEndpoint || null,
+      folderPrefix: IMAGEKIT_FOLDER_PREFIX,
+      activeFilesCount,
+      totalSizeBytes,
+      userPhotoCount,
+      memberPhotoCount,
+      sqlSummary,
+      privacyNote:
+        'ImageKit Free CDN delivery URLs are publicly readable to anyone holding the exact URL. All upload authorizations, replacements, deletions, and member/user records remain strictly authenticated and role-restricted.',
     });
   });
 
-  // 10. Automated Department Meeting Email Dispatcher (Brevo Free Plan, 300/day cap)
-  app.post('/api/emails/send-department', requireFirebaseAuth, async (req: AuthedRequest, res) => {
-    const cfg = getBrevoConfig();
+  // 9b. Delivery Records & Webhook Event History (Approved Staff only)
+  app.get('/api/email/delivery-records', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    if (
+      !isCallerApproved(caller.accountStatus) ||
+      !['super_admin', 'branch_pastor', 'general_secretary', 'department_head'].includes(caller.role)
+    ) {
+      res.status(403).json({ error: 'Only approved church staff can view email delivery logs.' });
+      return;
+    }
+
+    const eventId = typeof req.query.eventId === 'string' ? req.query.eventId.trim() : undefined;
+    const campaignId = typeof req.query.campaignId === 'string' ? req.query.campaignId.trim() : undefined;
+    const limitParam = Number(req.query.limit || 250);
+
+    try {
+      const [records, webhookEvents] = await Promise.all([
+        listDeliveryRecords({ eventId, campaignId, limit: limitParam }),
+        listWebhookEvents(60),
+      ]);
+      const filteredRecords =
+        caller.role === 'super_admin'
+          ? records
+          : records.filter((r) => r.branchId === 'all' || caller.branchIds.includes(r.branchId));
+
+      res.json({
+        ok: true,
+        records: filteredRecords,
+        webhookEvents: caller.role === 'super_admin' ? webhookEvents : [],
+      });
+    } catch (err) {
+      console.error('Failed to query email delivery records:', err);
+      res.status(500).json({ error: 'Failed to load email delivery records.' });
+    }
+  });
+
+  // 9c. Safe Retry for Eligible Failed / Deferred Email Records (Never blindly retries accepted/uncertain)
+  app.post('/api/email/retry-failed', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    if (
+      !isCallerApproved(caller.accountStatus) ||
+      !['super_admin', 'branch_pastor', 'general_secretary'].includes(caller.role)
+    ) {
+      res.status(403).json({ error: 'Only approved church leadership can retry failed emails.' });
+      return;
+    }
+
+    const cfg = getEmailProviderConfig();
     if (!cfg.configured) {
       res.status(503).json({
         code: 'PROVIDER_NOT_CONFIGURED',
-        error:
-          'Brevo email delivery is not yet configured. Add BREVO_API_KEY and EMAIL_FROM_ADDRESS in server secrets.',
+        error: 'Configure BREVO_API_KEY and EMAIL_FROM before retrying emails.',
       });
       return;
     }
 
     const body = req.body as {
-      scheduleId?: string;
+      recordId?: number;
+      idempotencyKey?: string;
+      event?: ChurchEvent;
+      church?: Church | null;
       branchName?: string;
+      sentTodayBaseline?: number;
+    };
+
+    const record = body.recordId
+      ? await findDeliveryRecordById(Number(body.recordId)).catch(() => null)
+      : body.idempotencyKey
+      ? await findDeliveryRecordByKey(String(body.idempotencyKey)).catch(() => null)
+      : null;
+
+    if (!record) {
+      res.status(404).json({ error: 'Delivery record not found.' });
+      return;
+    }
+
+    if (
+      caller.role !== 'super_admin' &&
+      record.branchId !== 'all' &&
+      !caller.branchIds.includes(record.branchId)
+    ) {
+      res.status(403).json({ error: 'You cannot retry emails outside your assigned branch.' });
+      return;
+    }
+
+    if (!canSafelyRetryStatus(record.status as Parameters<typeof canSafelyRetryStatus>[0], record.submissionOutcome)) {
+      res.status(409).json({
+        error: `Cannot safely retry record in status "${record.status}"${
+          record.submissionOutcome === 'uncertain_timeout'
+            ? ' (uncertain network timeout — verify in Brevo logs first to avoid duplicate sends).'
+            : '.'
+        }`,
+      });
+      return;
+    }
+
+    const effectiveSent = getEffectiveSentToday(body.sentTodayBaseline);
+    if (effectiveSent >= cfg.dailyLimit) {
+      res.status(429).json({
+        code: 'DAILY_QUOTA_EXCEEDED',
+        error: `Daily free limit (${cfg.dailyLimit}/day) reached. Try again after 00:00 GMT.`,
+      });
+      return;
+    }
+
+    if (!body.event?.title || !body.event?.startDate) {
+      res.status(400).json({ error: 'Event details are required to render the retry email.' });
+      return;
+    }
+
+    const baseUrl = resolveBaseUrl(req);
+    const rendered = buildEventEmailHtml({
+      event: body.event,
+      church: body.church || null,
+      branchName: body.branchName || 'GraceLove Chapel',
+      recipientFirstName: (record.memberName || 'Member').split(' ')[0] || 'Member',
+      variant: (record.notificationType as CampaignType) || 'invitation',
+      logoAbsoluteUrl: `${baseUrl}/assets/aistudio/glc_logo_with_stroke_fbdd524a.png`,
+    });
+
+    const outcome = await sendSingleEmail({
+      to: record.recipientEmail,
+      toName: record.memberName || undefined,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      replyTo: body.event.notificationSettings?.replyToEmail || body.event.contactEmail,
+      idempotencyKey: `${record.idempotencyKey}:retry${record.attemptCount + 1}`,
+      tags: ['gracelove-chapel', 'safe-retry'],
+    });
+
+    const nowIso = new Date().toISOString();
+    const updated = await upsertDeliveryRecord({
+      idempotencyKey: record.idempotencyKey,
+      providerMessageId: outcome.providerMessageId || record.providerMessageId,
+      recipientEmail: record.recipientEmail,
+      provider: cfg.provider,
+      status: outcome.accepted ? 'accepted' : outcome.quotaLimited ? 'deferred' : 'failed',
+      submissionOutcome: outcome.submissionOutcome,
+      failureReason: outcome.error || '',
+      attemptCount: record.attemptCount + 1,
+      sentAt: outcome.accepted ? nowIso : record.sentAt,
+    });
+
+    if (outcome.accepted) {
+      quotaState.sentCount = Math.max(quotaState.sentCount, effectiveSent) + 1;
+    }
+
+    res.json({
+      ok: outcome.accepted,
+      record: updated,
+      error: outcome.error || null,
+    });
+  });
+
+  // 9d. Best-Effort Account Approval / Rejection / Suspension / Role Change Email
+  app.post('/api/email/notify-account-status', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    if (!isCallerApproved(caller.accountStatus) || !['super_admin', 'branch_pastor'].includes(caller.role)) {
+      res.status(403).json({ error: 'Only approved Head Pastors or Branch Pastors can send account status notifications.' });
+      return;
+    }
+
+    const cfg = getEmailProviderConfig();
+    if (!cfg.configured) {
+      res.json({ sent: false, reason: 'Email provider not configured; access change still succeeded.' });
+      return;
+    }
+
+    const body = req.body as {
+      toEmail?: string;
+      displayName?: string;
+      status?: string;
+      roleLabel?: string;
+      branchNames?: string[];
+      reason?: string;
+    };
+
+    const toEmail = (body.toEmail || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(toEmail)) {
+      res.json({ sent: false, reason: 'No valid recipient email provided.' });
+      return;
+    }
+
+    const name = (body.displayName || 'Team Member').slice(0, 120);
+    const status = String(body.status || 'updated').toLowerCase();
+    const roleLabel = String(body.roleLabel || 'Member').slice(0, 80);
+    const branchList = Array.isArray(body.branchNames) && body.branchNames.length > 0
+      ? body.branchNames.slice(0, 10).join(', ')
+      : 'Headquarters / Assigned Scope';
+    const note = body.reason ? String(body.reason).trim().slice(0, 260) : '';
+    const appUrl = resolveBaseUrl(req);
+
+    const escapeHtmlText = (value: string) =>
+      value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const safeName = escapeHtmlText(name);
+    const safeRole = escapeHtmlText(roleLabel);
+    const safeBranches = escapeHtmlText(branchList);
+    const safeNote = escapeHtmlText(note);
+    const safeAppUrl = escapeHtmlText(appUrl);
+
+    let subject = 'GraceLove Chapel — Account Access Update';
+    let heading = 'Account Access Updated';
+    let messageHtml = `Your account access on the GraceLove Chapel Management System has been updated to ${safeRole}.`;
+    let messageText = `Your account access on the GraceLove Chapel Management System has been updated to ${roleLabel}.`;
+
+    if (status === 'approved' || status === 'active') {
+      subject = 'Welcome to GraceLove Chapel — Your Account Is Approved';
+      heading = 'Your Account Has Been Approved';
+      messageHtml = `Your GraceLove Chapel Management System account has been approved. You have been assigned the role of <strong>${safeRole}</strong> (${safeBranches}). You can now sign in and access your authorized modules.`;
+      messageText = `Your GraceLove Chapel Management System account has been approved. Role: ${roleLabel} (${branchList}). You can now sign in and access your authorized modules.`;
+    } else if (status === 'rejected') {
+      subject = 'GraceLove Chapel — Account Access Request Update';
+      heading = 'Account Request Not Approved';
+      messageHtml = `Thank you for registering with the GraceLove Chapel Management System. At this time, your access request has not been approved.${safeNote ? `<br/><br/><strong>Reason:</strong> ${safeNote}` : ''}`;
+      messageText = `Thank you for registering with the GraceLove Chapel Management System. At this time, your access request has not been approved.${note ? ` Reason: ${note}` : ''}`;
+    } else if (status === 'suspended') {
+      subject = 'GraceLove Chapel — Account Access Suspended';
+      heading = 'Account Access Suspended';
+      messageHtml = `Your access to the GraceLove Chapel Management System has been suspended.${safeNote ? `<br/><br/><strong>Reason:</strong> ${safeNote}` : ''} Please contact your Branch Pastor or church headquarters if you have questions.`;
+      messageText = `Your access to the GraceLove Chapel Management System has been suspended.${note ? ` Reason: ${note}` : ''} Please contact your Branch Pastor or church headquarters if you have questions.`;
+    }
+
+    const html = `
+      <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #E2E8E2;border-radius:12px;overflow:hidden;background:#FFFFFF;">
+        <div style="background:#06602B;padding:24px 28px;border-bottom:4px solid #FEBF29;">
+          <h1 style="margin:0;color:#FFFFFF;font-size:20px;">GraceLove Chapel</h1>
+          <p style="margin:4px 0 0;color:#FEBF29;font-size:12px;">Reaping Souls for Christ</p>
+        </div>
+        <div style="padding:28px;color:#172B18;line-height:1.6;font-size:14px;">
+          <h2 style="margin:0 0 12px;font-size:18px;color:#06602B;">${escapeHtmlText(heading)}</h2>
+          <p style="margin:0 0 12px;">Hello ${safeName},</p>
+          <p style="margin:0 0 20px;">${messageHtml}</p>
+          ${status === 'approved' || status === 'active'
+            ? `<a href="${safeAppUrl}" style="display:inline-block;background:#06602B;color:#FFFFFF;text-decoration:none;font-weight:600;padding:10px 20px;border-radius:8px;">Open GraceLove Chapel Portal</a>`
+            : ''}
+        </div>
+        <div style="padding:16px 28px;background:#F5F7F5;border-top:1px solid #E2E8E2;font-size:11px;color:#64748B;">
+          GraceLove Chapel Management System · Automated Access Notification
+        </div>
+      </div>
+    `;
+    const text = `GraceLove Chapel — ${heading}\n\nHello ${name},\n\n${messageText}\n\nPortal: ${appUrl}`;
+
+    const result = await sendSingleEmail({
+      to: toEmail,
+      toName: name,
+      subject,
+      html,
+      text,
+      idempotencyKey: `acct-status:${toEmail}:${status}:${Date.now()}`,
+      tags: ['gracelove-chapel', 'account-status'],
+    });
+
+    res.json({
+      sent: result.accepted,
+      providerMessageId: result.providerMessageId || null,
+      reason: result.error || null,
+    });
+  });
+
+  // 10. Automated Department Meeting Email Dispatcher (Brevo / Console Queue)
+  app.post('/api/emails/send-department', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const cfg = getEmailProviderConfig();
+
+    const body = req.body as {
+      scheduleId?: string;
+      branchId?: string;
+      branchName?: string;
+      departmentId?: string;
       departmentName?: string;
       subject?: string;
       message?: string;
@@ -1285,6 +2578,18 @@ async function startServer() {
       sentTodayBaseline?: number;
       recipients?: Array<{ name: string; email: string }>;
     };
+
+    const caller = await resolveCallerRole(req.authUser!);
+    const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, body.branchId);
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+    const deptPerm = authorizeDepartmentAccess(caller, body.departmentId);
+    if (!deptPerm.allowed) {
+      res.status(403).json({ error: deptPerm.reason || 'Department permission denied.' });
+      return;
+    }
 
     if (
       !body.departmentName ||
@@ -1300,7 +2605,7 @@ async function startServer() {
     const validRecipients = body.recipients.filter((r) => EMAIL_RE.test((r.email || '').trim()));
     if (validRecipients.length === 0) {
       res.json({
-        provider: 'brevo',
+        provider: cfg.provider,
         sentCount: 0,
         failedCount: 0,
         queuedCount: 0,
@@ -1309,8 +2614,29 @@ async function startServer() {
       return;
     }
 
+    if (!cfg.configured) {
+      for (const r of validRecipients) {
+        console.log(
+          `[Department Email Console Fallback] To: ${r.name} <${r.email}> | Subject: ${body.subject}`
+        );
+      }
+      res.json({
+        provider: 'console',
+        sentCount: 0,
+        failedCount: 0,
+        queuedCount: validRecipients.length,
+        dailyLimit: cfg.dailyLimit,
+        sentToday: quotaState.sentCount,
+        remainingToday: Math.max(0, cfg.dailyLimit - quotaState.sentCount),
+        nextResetAt: getNextQuotaResetIso(),
+        message:
+          'Console fallback active (set BREVO_API_KEY and EMAIL_FROM for live delivery). Reminder queued safely.',
+      });
+      return;
+    }
+
     const effectiveSentStart = getEffectiveSentToday(body.sentTodayBaseline);
-    const remainingStart = Math.max(0, BREVO_FREE_DAILY_LIMIT - effectiveSentStart);
+    const remainingStart = Math.max(0, cfg.dailyLimit - effectiveSentStart);
     const sendable = validRecipients.slice(0, remainingStart);
     const deferredCount = Math.max(0, validRecipients.length - sendable.length);
     const baseUrl = resolveBaseUrl(req);
@@ -1320,7 +2646,7 @@ async function startServer() {
     let quotaHit = false;
 
     for (let i = 0; i < sendable.length; i += 5) {
-      if (quotaHit || effectiveSentStart + sentCount >= BREVO_FREE_DAILY_LIMIT) {
+      if (quotaHit || effectiveSentStart + sentCount >= cfg.dailyLimit) {
         break;
       }
       const slice = sendable.slice(i, i + 5);
@@ -1337,7 +2663,7 @@ async function startServer() {
             recipientName: recipient.name || 'Member',
             logoAbsoluteUrl: `${baseUrl}/assets/aistudio/glc_logo_with_stroke_fbdd524a.png`,
           });
-          const outcome = await sendSingleEmailViaBrevo({
+          return sendSingleEmail({
             to: recipient.email.trim(),
             toName: recipient.name || undefined,
             subject: rendered.subject,
@@ -1346,7 +2672,6 @@ async function startServer() {
             idempotencyKey: `dept:${body.scheduleId || 'adhoc'}:${Date.now()}:${i + idx}`,
             tags: ['gracelove-chapel', 'department-reminder'],
           });
-          return outcome;
         })
       );
 
@@ -1364,13 +2689,13 @@ async function startServer() {
     const totalDeferred = Math.max(deferredCount, validRecipients.length - sentCount - failedCount);
 
     res.json({
-      provider: 'brevo',
+      provider: cfg.provider,
       sentCount,
       failedCount,
       queuedCount: totalDeferred,
-      dailyLimit: BREVO_FREE_DAILY_LIMIT,
+      dailyLimit: cfg.dailyLimit,
       sentToday: quotaState.sentCount,
-      remainingToday: Math.max(0, BREVO_FREE_DAILY_LIMIT - quotaState.sentCount),
+      remainingToday: Math.max(0, cfg.dailyLimit - quotaState.sentCount),
       nextResetAt: getNextQuotaResetIso(),
     });
   });
@@ -1682,6 +3007,12 @@ async function startServer() {
       res.status(400).json({ error: 'branchId, name, and code are required.' });
       return;
     }
+    const caller = await resolveCallerRole(req.authUser!);
+    const perm = authorizeRoleAndBranch(caller, STAFF_LEADERSHIP_ROLES, body.branchId);
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
     try {
       const row = await upsertBranchDirectorySql({
         branchId: body.branchId,
@@ -1696,6 +3027,142 @@ async function startServer() {
     }
   });
 
+  // Protected Cascade Deletion & Records Summary for Custom Branches (Head Pastor Only)
+  app.get('/api/branches/:id/records-summary', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    if (caller.role !== 'super_admin') {
+      res.status(403).json({ error: 'Only the Head Pastor can view branch deletion summaries.' });
+      return;
+    }
+    const targetBranchId = (req.params.id || '').trim();
+    if (!targetBranchId) {
+      res.status(400).json({ error: 'Branch ID is required.' });
+      return;
+    }
+    try {
+      const summary = await getBranchRecordsSummarySql(targetBranchId);
+      if (!summary) {
+        res.json({
+          branchId: targetBranchId,
+          name: targetBranchId,
+          code: '',
+          isDefault: isDefaultBranch({ branchId: targetBranchId }),
+          status: 'active',
+          notInSql: true,
+          counts: {
+            members: 0,
+            departments: 0,
+            attendanceRecords: 0,
+            financialRecords: 0,
+            followUpLogs: 0,
+            departmentReports: 0,
+            paymentTransactions: 0,
+            scheduledEmails: 0,
+            registrationBatches: 0,
+            qrSubmissions: 0,
+            departmentMemberships: 0,
+            totalRecords: 0,
+          },
+        });
+        return;
+      }
+      res.json(summary);
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to retrieve branch record summary.',
+      });
+    }
+  });
+
+  app.delete('/api/branches/:id', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    if (caller.role !== 'super_admin') {
+      res.status(403).json({ error: 'Only the Head Pastor can delete branches.' });
+      return;
+    }
+    const targetBranchId = (req.params.id || '').trim();
+    if (!targetBranchId) {
+      res.status(400).json({ error: 'Branch ID is required.' });
+      return;
+    }
+    // Always protect default branches (KNUST and Duase) even if missing from SQL
+    if (isDefaultBranch({ branchId: targetBranchId })) {
+      res.status(403).json({ error: 'Default branches (KNUST and Duase) cannot be deleted.' });
+      return;
+    }
+    try {
+      const summary = await getBranchRecordsSummarySql(targetBranchId);
+      if (!summary) {
+        res.json({
+          success: true,
+          branchId: targetBranchId,
+          name: targetBranchId,
+          notInSql: true,
+          deletedCounts: {
+            members: 0,
+            departments: 0,
+            attendanceRecords: 0,
+            financialRecords: 0,
+            followUpLogs: 0,
+            departmentReports: 0,
+            paymentTransactions: 0,
+            scheduledEmails: 0,
+            registrationBatches: 0,
+            qrSubmissions: 0,
+            departmentMemberships: 0,
+            activityLogs: 0,
+            totalDeleted: 0,
+          },
+        });
+        return;
+      }
+      if (summary.isDefault) {
+        res.status(403).json({ error: 'Default branches (KNUST and Duase) cannot be deleted.' });
+        return;
+      }
+      const result = await cascadeDeleteBranchSql(targetBranchId, {
+        uid: req.authUser?.uid,
+        email: req.authUser?.email,
+        name: req.authUser?.name,
+      });
+      res.json(result);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Failed to delete branch.';
+      const status = msg.includes('Default branches') ? 403 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Cascade Deletion for Departments (Head Pastor, Branch Pastor, or General Secretary in authorized branch)
+  app.delete('/api/departments/:id', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    const allowedRoles = ['super_admin', 'branch_pastor', 'general_secretary'];
+    if (!isCallerApproved(caller.accountStatus) || !allowedRoles.includes(caller.role)) {
+      res.status(403).json({ error: 'You do not have permission to delete departments.' });
+      return;
+    }
+    const departmentId = (req.params.id || '').trim();
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId.trim() : '';
+    if (!departmentId) {
+      res.status(400).json({ error: 'Department ID is required.' });
+      return;
+    }
+    if (caller.role !== 'super_admin') {
+      if (!branchId || !caller.branchIds.includes(branchId)) {
+        res.status(403).json({ error: 'You may only delete departments within your assigned branch.' });
+        return;
+      }
+    }
+    try {
+      const result = await cascadeDeleteDepartmentSql(departmentId, branchId || undefined);
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to delete department.',
+      });
+    }
+  });
+
   app.post('/api/admin/qr/batches', requireFirebaseAuth, async (req: AuthedRequest, res) => {
     const body = (req.body || {}) as {
       token?: string;
@@ -1707,6 +3174,12 @@ async function startServer() {
     };
     if (!body.token || !body.branchId || !body.branchName || !body.branchCode || !body.title) {
       res.status(400).json({ error: 'token, branchId, branchName, branchCode, and title are required.' });
+      return;
+    }
+    const caller = await resolveCallerRole(req.authUser!);
+    const perm = authorizeRoleAndBranch(caller, STAFF_LEADERSHIP_ROLES, body.branchId);
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
       return;
     }
     try {
@@ -1733,7 +3206,22 @@ async function startServer() {
       res.status(400).json({ error: 'Batch token is required.' });
       return;
     }
+    const caller = await resolveCallerRole(req.authUser!);
+    if (
+      !isCallerApproved(caller.accountStatus) ||
+      !(STAFF_LEADERSHIP_ROLES as readonly string[]).includes(caller.role)
+    ) {
+      res.status(403).json({ error: 'Only approved church leadership can close QR registration batches.' });
+      return;
+    }
     try {
+      if (caller.role !== 'super_admin') {
+        const existing = await getBatchByTokenSql(token);
+        if (existing && !caller.branchIds.includes(existing.branchId)) {
+          res.status(403).json({ error: 'You cannot close QR batches outside your assigned branch.' });
+          return;
+        }
+      }
       const row = await closeRegistrationBatchSql(token);
       res.json({ ok: true, batch: row });
     } catch {
@@ -1744,9 +3232,34 @@ async function startServer() {
   app.get('/api/admin/qr/submissions', requireFirebaseAuth, async (req: AuthedRequest, res) => {
     const batchToken = req.query.batchToken ? String(req.query.batchToken).trim() : undefined;
     const branchId = req.query.branchId ? String(req.query.branchId).trim() : undefined;
+    const caller = await resolveCallerRole(req.authUser!);
+    if (
+      !isCallerApproved(caller.accountStatus) ||
+      !(STAFF_LEADERSHIP_ROLES as readonly string[]).includes(caller.role)
+    ) {
+      res.status(403).json({ error: 'Only approved church leadership can view QR registration submissions.' });
+      return;
+    }
+    if (caller.role !== 'super_admin') {
+      if (branchId && branchId !== 'all' && !caller.branchIds.includes(branchId)) {
+        res.status(403).json({ error: 'You cannot view QR submissions outside your assigned branch.' });
+        return;
+      }
+      if (caller.branchIds.length === 0) {
+        res.json({ ok: true, submissions: [] });
+        return;
+      }
+    }
     try {
-      const submissions = await listQrSubmissionsSql({ batchToken, branchId });
-      res.json({ ok: true, submissions });
+      const submissions = await listQrSubmissionsSql({
+        batchToken,
+        branchId: branchId && branchId !== 'all' ? branchId : undefined,
+      });
+      const scoped =
+        caller.role === 'super_admin'
+          ? submissions
+          : submissions.filter((s) => caller.branchIds.includes(s.branchId));
+      res.json({ ok: true, submissions: scoped });
     } catch {
       res.status(500).json({ error: 'Failed to load QR submissions.' });
     }
@@ -1769,7 +3282,26 @@ async function startServer() {
         res.status(400).json({ error: 'Valid submissionId and status are required.' });
         return;
       }
+      const caller = await resolveCallerRole(req.authUser!);
+      if (
+        !isCallerApproved(caller.accountStatus) ||
+        !(STAFF_LEADERSHIP_ROLES as readonly string[]).includes(caller.role)
+      ) {
+        res.status(403).json({ error: 'Only approved church leadership can update QR submission statuses.' });
+        return;
+      }
       try {
+        if (caller.role !== 'super_admin') {
+          const existing = await getQrSubmissionByIdSql(submissionId);
+          if (!existing) {
+            res.status(404).json({ error: 'QR submission not found.' });
+            return;
+          }
+          if (!caller.branchIds.includes(existing.branchId)) {
+            res.status(403).json({ error: 'You cannot update QR submissions outside your assigned branch.' });
+            return;
+          }
+        }
         const updated = await updateQrSubmissionStatusSql({
           submissionId,
           status: body.status,
@@ -1807,6 +3339,17 @@ async function startServer() {
         !body.memberName
       ) {
         res.status(400).json({ error: 'Missing required membership fields.' });
+        return;
+      }
+      const caller = await resolveCallerRole(req.authUser!);
+      const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, body.branchId);
+      if (!perm.allowed) {
+        res.status(403).json({ error: perm.reason || 'Permission denied.' });
+        return;
+      }
+      const deptPerm = authorizeDepartmentAccess(caller, body.departmentId);
+      if (!deptPerm.allowed) {
+        res.status(403).json({ error: deptPerm.reason || 'Department permission denied.' });
         return;
       }
       try {
@@ -1857,6 +3400,17 @@ async function startServer() {
         res.status(400).json({ error: 'Missing required attendance roll call fields.' });
         return;
       }
+      const caller = await resolveCallerRole(req.authUser!);
+      const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, body.branchId);
+      if (!perm.allowed) {
+        res.status(403).json({ error: perm.reason || 'Permission denied.' });
+        return;
+      }
+      const deptPerm = authorizeDepartmentAccess(caller, body.departmentId);
+      if (!deptPerm.allowed) {
+        res.status(403).json({ error: deptPerm.reason || 'Department permission denied.' });
+        return;
+      }
       try {
         const saved = await recordAttendanceBatchSql({
           branchId: body.branchId,
@@ -1884,6 +3438,110 @@ async function startServer() {
   );
 
   app.post(
+    '/api/admin/members/sync',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Partial<MemberSqlSyncInput>;
+      if (!body.id || !body.memberCode || !body.branchId || !body.firstName || !body.lastName) {
+        res.status(400).json({ error: 'id, memberCode, branchId, firstName, and lastName are required.' });
+        return;
+      }
+      const caller = await resolveCallerRole(req.authUser!);
+      const perm = authorizeRoleAndBranch(caller, STAFF_LEADERSHIP_ROLES, body.branchId);
+      if (!perm.allowed) {
+        res.status(403).json({ error: perm.reason || 'Permission denied.' });
+        return;
+      }
+      try {
+        const row = await upsertMemberSql({
+          id: body.id,
+          memberCode: body.memberCode,
+          branchId: body.branchId,
+          branchName: body.branchName,
+          branchCode: body.branchCode,
+          firstName: body.firstName,
+          lastName: body.lastName,
+          gender: body.gender,
+          phone: body.phone,
+          email: body.email,
+          registrationSource: body.registrationSource,
+          departmentOfInterest: body.departmentOfInterest,
+          status: body.status,
+          joinDate: body.joinDate,
+          lastAttendedAt: body.lastAttendedAt,
+          oneMonthFollowupSentAt: body.oneMonthFollowupSentAt,
+          createdByUid: req.authUser?.uid,
+          createdByEmail: req.authUser?.email,
+          createdByName: req.authUser?.name,
+        });
+        res.json({ ok: true, member: row });
+      } catch {
+        res.status(500).json({ error: 'Failed to sync member record.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/members/mark-present',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as {
+        branchId?: string;
+        branchName?: string;
+        branchCode?: string;
+        departmentId?: string;
+        departmentName?: string;
+        sessionDate?: string;
+        serviceTitle?: string;
+        entries?: Array<{ memberId: string; memberName: string; status: 'present' | 'absent' | 'excused' }>;
+      };
+      if (!body.branchId || !Array.isArray(body.entries) || body.entries.length === 0) {
+        res.status(400).json({ error: 'branchId and entries are required.' });
+        return;
+      }
+      const caller = await resolveCallerRole(req.authUser!);
+      const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, body.branchId);
+      if (!perm.allowed) {
+        res.status(403).json({ error: perm.reason || 'Permission denied.' });
+        return;
+      }
+      if (body.departmentId) {
+        const deptPerm = authorizeDepartmentAccess(caller, body.departmentId);
+        if (!deptPerm.allowed) {
+          res.status(403).json({ error: deptPerm.reason || 'Department permission denied.' });
+          return;
+        }
+      }
+      try {
+        const validEntries = body.entries.filter(
+          (e) => e.memberId && e.memberName && ['present', 'absent', 'excused'].includes(e.status)
+        );
+        const batchSaved = await recordAttendanceBatchSql({
+          branchId: body.branchId,
+          branchName: body.branchName,
+          branchCode: body.branchCode,
+          departmentId: body.departmentId || '',
+          departmentName: body.departmentName || '',
+          sessionDate: body.sessionDate || new Date().toISOString().slice(0, 10),
+          serviceTitle: body.serviceTitle || 'Sunday Service Check-In',
+          recordedByUid: req.authUser?.uid,
+          recordedByEmail: req.authUser?.email,
+          recordedByName: req.authUser?.name,
+          entries: validEntries,
+        });
+        const presentIds = validEntries.filter((e) => e.status === 'present').map((e) => e.memberId);
+        const presentRes = await markMembersPresentSql({
+          memberIds: presentIds,
+          attendedAtIso: body.sessionDate,
+        });
+        res.json({ ok: true, ...batchSaved, ...presentRes });
+      } catch {
+        res.status(500).json({ error: 'Failed to record member check-in.' });
+      }
+    }
+  );
+
+  app.post(
     '/api/admin/department-emails/sync',
     requireFirebaseAuth,
     async (req: AuthedRequest, res) => {
@@ -1894,6 +3552,11 @@ async function startServer() {
         branchCode?: string;
         departmentId?: string;
         departmentName?: string;
+        audienceType?: string;
+        includeInactive?: boolean;
+        sourceType?: string;
+        recipientCount?: number;
+        recipientEmails?: Array<{ name: string; email: string }>;
         subject?: string;
         message?: string;
         meetingDate?: string;
@@ -1902,17 +3565,30 @@ async function startServer() {
         recurrence?: string;
         nextRunAt?: string;
         status?: string;
+        lastError?: string;
+        lastSentCount?: number;
       };
       if (
         !body.scheduleKey ||
         !body.branchId ||
-        !body.departmentId ||
-        !body.departmentName ||
         !body.subject ||
         !body.nextRunAt
       ) {
         res.status(400).json({ error: 'Missing required scheduled email fields.' });
         return;
+      }
+      const caller = await resolveCallerRole(req.authUser!);
+      const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, body.branchId);
+      if (!perm.allowed) {
+        res.status(403).json({ error: perm.reason || 'Permission denied.' });
+        return;
+      }
+      if (body.departmentId) {
+        const deptPerm = authorizeDepartmentAccess(caller, body.departmentId);
+        if (!deptPerm.allowed) {
+          res.status(403).json({ error: deptPerm.reason || 'Department permission denied.' });
+          return;
+        }
       }
       try {
         const row = await upsertScheduledEmailSql({
@@ -1920,16 +3596,23 @@ async function startServer() {
           branchId: body.branchId,
           branchName: body.branchName || 'GraceLove Chapel',
           branchCode: body.branchCode,
-          departmentId: body.departmentId,
-          departmentName: body.departmentName,
+          departmentId: body.departmentId || '',
+          departmentName: body.departmentName || '',
+          audienceType: body.audienceType || (body.departmentId ? 'department' : 'all_active'),
+          includeInactive: Boolean(body.includeInactive),
+          sourceType: body.sourceType || 'department_reminder',
+          recipientCount: body.recipientCount,
+          recipientEmails: body.recipientEmails,
           subject: body.subject,
           message: body.message || '',
-          meetingDate: body.meetingDate || new Date().toISOString().slice(0, 10),
-          meetingTime: body.meetingTime || '09:00',
+          meetingDate: body.meetingDate || '',
+          meetingTime: body.meetingTime || '',
           venue: body.venue || '',
           recurrence: body.recurrence || 'once',
           nextRunAt: body.nextRunAt,
           status: body.status || 'active',
+          lastError: body.lastError,
+          lastSentCount: body.lastSentCount,
           createdByUid: req.authUser?.uid,
           createdByEmail: req.authUser?.email,
           createdByName: req.authUser?.name,
@@ -1941,31 +3624,512 @@ async function startServer() {
     }
   );
 
-  // 11. Cron Endpoint for Automated Recurring Department Meeting Reminders
-  // Secured by CRON_SECRET (Authorization: Bearer <CRON_SECRET> or x-cron-secret) or Firebase Admin auth
+  // Unified Communications History from Cloud SQL
+  app.get('/api/communications/jobs', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const branchParam = req.query.branchId ? String(req.query.branchId).trim() : '';
+    const caller = await resolveCallerRole(req.authUser!);
+    if (
+      !isCallerApproved(caller.accountStatus) ||
+      !(STAFF_COMM_ROLES as readonly string[]).includes(caller.role)
+    ) {
+      res.status(403).json({ error: 'Only approved church leadership or department staff can view communications history.' });
+      return;
+    }
+
+    let queryBranchFilter: string[] | null = null;
+    if (caller.role === 'super_admin') {
+      queryBranchFilter = branchParam && branchParam !== 'all' ? [branchParam, 'all'] : null;
+    } else {
+      if (branchParam && branchParam !== 'all' && !caller.branchIds.includes(branchParam)) {
+        res.status(403).json({ error: 'You cannot view communications outside your assigned branch.' });
+        return;
+      }
+      if (caller.branchIds.length === 0) {
+        res.json({ ok: true, jobs: [] });
+        return;
+      }
+      queryBranchFilter =
+        branchParam && branchParam !== 'all'
+          ? [branchParam, 'all']
+          : [...caller.branchIds, 'all'];
+    }
+
+    try {
+      const rows = await listAllScheduledEmailsSql(queryBranchFilter);
+      res.json({
+        ok: true,
+        jobs: rows.map((r) => ({
+          id: r.scheduleKey || String(r.id),
+          sqlId: r.id,
+          churchId: 'gracelove-chapel',
+          branchId: r.branchId,
+          branchName: r.branchName,
+          departmentId: r.departmentId,
+          departmentName: r.departmentName,
+          audienceType: r.audienceType,
+          includeInactive: r.includeInactive,
+          sourceType: r.sourceType,
+          recipientCount: Number(r.recipientCount || 0),
+          subject: r.subject,
+          message: r.message,
+          meetingDate: r.meetingDate,
+          meetingTime: r.meetingTime,
+          venue: r.venue,
+          recurrence: r.recurrence,
+          nextRunAt: r.nextRunAt.toISOString(),
+          lastSentAt: r.lastSentAt ? r.lastSentAt.toISOString() : undefined,
+          lastSentCount: Number(r.lastSentCount || 0),
+          lastError: r.lastError || undefined,
+          status: r.status,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to load communications history.' });
+    }
+  });
+
+  // Editable Personalized Follow-Up Email Template (Head Pastor, Branch Pastor, General Secretary)
+  const canEditFollowUpRole = (role: string) =>
+    role === 'super_admin' || role === 'branch_pastor' || role === 'general_secretary';
+
+  app.get(
+    '/api/communications/followup-template',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res) => {
+      if (!req.authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const caller = await resolveCallerRole(req.authUser);
+      if (!isCallerApproved(caller.accountStatus) || !canEditFollowUpRole(caller.role)) {
+        res.status(403).json({
+          error: 'Only Head Pastors, Branch Pastors, and General Secretaries can manage follow-up templates.',
+        });
+        return;
+      }
+      try {
+        const template = await getOrSeedFollowUpTemplateSql();
+        res.json({
+          ok: true,
+          template,
+          variables: FOLLOWUP_TEMPLATE_VARIABLES,
+        });
+      } catch {
+        res.status(500).json({ error: 'Failed to load follow-up template.' });
+      }
+    }
+  );
+
+  app.put(
+    '/api/communications/followup-template',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res) => {
+      if (!req.authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const caller = await resolveCallerRole(req.authUser);
+      if (!isCallerApproved(caller.accountStatus) || !canEditFollowUpRole(caller.role)) {
+        res.status(403).json({
+          error: 'Only Head Pastors, Branch Pastors, and General Secretaries can edit follow-up templates.',
+        });
+        return;
+      }
+      const body = (req.body || {}) as {
+        subject?: string;
+        body?: string;
+        sendInactiveCareEmail?: boolean;
+        inactiveCareSubject?: string;
+        inactiveCareBody?: string;
+      };
+      if (!body.subject || !body.subject.trim() || !body.body || !body.body.trim()) {
+        res.status(400).json({ error: 'Template subject and body are required.' });
+        return;
+      }
+      try {
+        const template = await upsertFollowUpTemplateSql({
+          subject: body.subject,
+          body: body.body,
+          sendInactiveCareEmail: body.sendInactiveCareEmail,
+          inactiveCareSubject: body.inactiveCareSubject,
+          inactiveCareBody: body.inactiveCareBody,
+          updatedByUid: req.authUser.uid,
+          updatedByName: req.authUser.name,
+        });
+        await insertActivityLogSql({
+          branchId: 'headquarters',
+          actorUid: req.authUser.uid,
+          actorEmail: req.authUser.email,
+          action: 'followup_template_updated',
+          targetType: 'scheduled_email',
+          targetId: 'default',
+          summary: `Updated automated member follow-up email template (${req.authUser.name}).`,
+        });
+        res.json({ ok: true, template });
+      } catch {
+        res.status(500).json({ error: 'Failed to save follow-up template.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/communications/followup-template/reset',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res) => {
+      if (!req.authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const caller = await resolveCallerRole(req.authUser);
+      if (!isCallerApproved(caller.accountStatus) || !canEditFollowUpRole(caller.role)) {
+        res.status(403).json({
+          error: 'Only Head Pastors, Branch Pastors, and General Secretaries can reset follow-up templates.',
+        });
+        return;
+      }
+      try {
+        const template = await resetFollowUpTemplateSql({
+          uid: req.authUser.uid,
+          name: req.authUser.name,
+        });
+        await insertActivityLogSql({
+          branchId: 'headquarters',
+          actorUid: req.authUser.uid,
+          actorEmail: req.authUser.email,
+          action: 'followup_template_reset',
+          targetType: 'scheduled_email',
+          targetId: 'default',
+          summary: `Reset automated member follow-up email template to default (${req.authUser.name}).`,
+        });
+        res.json({ ok: true, template });
+      } catch {
+        res.status(500).json({ error: 'Failed to reset follow-up template.' });
+      }
+    }
+  );
+
+  // Unified Communication Compose / Schedule / Send Now through scheduled_emails + Email Provider
+  app.post('/api/communications/dispatch', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const cfg = getEmailProviderConfig();
+    const body = (req.body || {}) as {
+      scheduleKey?: string;
+      branchId?: string;
+      branchName?: string;
+      branchCode?: string;
+      departmentId?: string;
+      departmentName?: string;
+      audienceType?: 'all_active' | 'department' | 'leadership';
+      audienceLabel?: string;
+      includeInactive?: boolean;
+      subject?: string;
+      message?: string;
+      meetingDate?: string;
+      meetingTime?: string;
+      venue?: string;
+      recurrence?: EmailRecurrence;
+      nextRunAt?: string;
+      sendNow?: boolean;
+      sentTodayBaseline?: number;
+      recipients?: Array<{ name: string; email: string }>;
+    };
+
+    if (!body.branchId || !body.subject || !body.message) {
+      res.status(400).json({ error: 'branchId, subject, and message are required.' });
+      return;
+    }
+
+    const caller = await resolveCallerRole(req.authUser!);
+    const audienceType = body.audienceType || (body.departmentId ? 'department' : 'all_active');
+    const dispatchPerm = authorizeCommunicationDispatch(caller, {
+      branchId: body.branchId,
+      audienceType,
+      departmentId: body.departmentId,
+    });
+    if (!dispatchPerm.allowed) {
+      res.status(403).json({ error: dispatchPerm.reason || 'Permission denied.' });
+      return;
+    }
+
+    const scheduleKey =
+      (body.scheduleKey || '').trim() ||
+      `comm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const recurrence: EmailRecurrence =
+      body.recurrence === 'weekly' || body.recurrence === 'monthly' ? body.recurrence : 'once';
+    const nextRunIso =
+      body.nextRunAt && !Number.isNaN(Date.parse(body.nextRunAt))
+        ? new Date(body.nextRunAt).toISOString()
+        : new Date().toISOString();
+
+    try {
+      let recipients = Array.isArray(body.recipients)
+        ? body.recipients.filter((r) => EMAIL_RE.test((r.email || '').trim()))
+        : [];
+      if (recipients.length === 0) {
+        recipients = await resolveScheduledEmailRecipientsSql({
+          branchId: body.branchId,
+          departmentId: body.departmentId || '',
+          audienceType,
+          includeInactive: Boolean(body.includeInactive),
+        });
+      }
+
+      if (!body.sendNow) {
+        const scheduledStatus = recurrence === 'once' ? 'SCHEDULED' : 'active';
+        const row = await upsertScheduledEmailSql({
+          scheduleKey,
+          branchId: body.branchId,
+          branchName: body.branchName || 'GraceLove Chapel',
+          branchCode: body.branchCode,
+          departmentId: body.departmentId || '',
+          departmentName: body.departmentName || body.audienceLabel || '',
+          audienceType,
+          includeInactive: Boolean(body.includeInactive),
+          sourceType: 'communication',
+          recipientCount: recipients.length,
+          recipientEmails: recipients,
+          subject: body.subject,
+          message: body.message,
+          meetingDate: body.meetingDate || '',
+          meetingTime: body.meetingTime || '',
+          venue: body.venue || '',
+          recurrence,
+          nextRunAt: nextRunIso,
+          status: scheduledStatus,
+          createdByUid: req.authUser?.uid,
+          createdByEmail: req.authUser?.email,
+          createdByName: req.authUser?.name,
+        });
+
+        await insertActivityLogSql({
+          branchId: body.branchId,
+          actorUid: req.authUser?.uid,
+          actorEmail: req.authUser?.email,
+          action: 'communication_scheduled',
+          targetType: 'scheduled_email',
+          targetId: scheduleKey,
+          summary: `Scheduled communication "${body.subject.slice(0, 80)}" (${recipients.length} recipients).`,
+        });
+
+        res.json({
+          ok: true,
+          scheduleKey,
+          status: scheduledStatus,
+          recipientCount: recipients.length,
+          sentCount: 0,
+          queuedCount: recipients.length,
+          failedCount: 0,
+          scheduledEmail: row,
+        });
+        return;
+      }
+
+      // Send Now requested
+      if (!cfg.configured) {
+        for (const r of recipients) {
+          console.log(
+            `[Communication Console Fallback] To: ${r.name} <${r.email}> | Subject: ${body.subject}`
+          );
+        }
+        const queuedMsg =
+          'Console fallback mode is active (set BREVO_API_KEY and EMAIL_FROM for live delivery). Campaign queued safely in scheduled_emails.';
+        const row = await upsertScheduledEmailSql({
+          scheduleKey,
+          branchId: body.branchId,
+          branchName: body.branchName || 'GraceLove Chapel',
+          branchCode: body.branchCode,
+          departmentId: body.departmentId || '',
+          departmentName: body.departmentName || body.audienceLabel || '',
+          audienceType,
+          includeInactive: Boolean(body.includeInactive),
+          sourceType: 'communication',
+          recipientCount: recipients.length,
+          recipientEmails: recipients,
+          subject: body.subject,
+          message: body.message,
+          meetingDate: body.meetingDate || '',
+          meetingTime: body.meetingTime || '',
+          venue: body.venue || '',
+          recurrence,
+          nextRunAt: nextRunIso,
+          status: 'QUEUED',
+          lastError: queuedMsg,
+          lastSentCount: 0,
+          createdByUid: req.authUser?.uid,
+          createdByEmail: req.authUser?.email,
+          createdByName: req.authUser?.name,
+        });
+        res.json({
+          ok: true,
+          provider: 'console',
+          scheduleKey,
+          status: 'QUEUED',
+          recipientCount: recipients.length,
+          sentCount: 0,
+          queuedCount: recipients.length,
+          failedCount: 0,
+          message: queuedMsg,
+          scheduledEmail: row,
+        });
+        return;
+      }
+
+      const effectiveSentStart = getEffectiveSentToday(body.sentTodayBaseline);
+      const baseUrl = resolveBaseUrl(req);
+      let sentCount = 0;
+      let failedCount = 0;
+      let deferredCount = 0;
+      let lastError = '';
+
+      for (let i = 0; i < recipients.length; i += 5) {
+        if (effectiveSentStart + sentCount >= cfg.dailyLimit) {
+          deferredCount += recipients.length - i;
+          lastError = `Daily free limit (${cfg.dailyLimit}/day) reached; remaining recipients queued.`;
+          break;
+        }
+        const slice = recipients.slice(i, i + 5);
+        const outcomes = await Promise.all(
+          slice.map(async (recipient, idx) => {
+            const rendered = buildCommunicationEmailHtml({
+              branchName: (body.branchName || 'GraceLove Chapel').slice(0, 120),
+              audienceLabel: (
+                body.audienceLabel ||
+                body.departmentName ||
+                (audienceType === 'leadership' ? 'Leadership Team' : 'Active Members')
+              ).slice(0, 120),
+              subject: body.subject!.slice(0, 140),
+              message: body.message!.slice(0, 2000),
+              recipientName: recipient.name || 'Member',
+              meetingDate: body.meetingDate?.trim() || undefined,
+              meetingTime: body.meetingTime?.trim() || undefined,
+              venue: body.venue?.trim() || undefined,
+              logoAbsoluteUrl: `${baseUrl}/assets/aistudio/glc_logo_with_stroke_fbdd524a.png`,
+            });
+            return sendSingleEmail({
+              to: recipient.email.trim(),
+              toName: recipient.name || undefined,
+              subject: rendered.subject,
+              html: rendered.html,
+              text: rendered.text,
+              idempotencyKey: `comm:${scheduleKey}:${Date.now()}:${i + idx}`,
+              tags: ['gracelove-chapel', 'communications', audienceType],
+            });
+          })
+        );
+
+        for (const o of outcomes) {
+          if (o.accepted) sentCount += 1;
+          else if (o.quotaLimited) {
+            deferredCount += 1;
+            lastError = o.error || 'Daily email quota reached.';
+          } else {
+            failedCount += 1;
+            lastError = o.error || 'Delivery error.';
+          }
+        }
+        if (i + 5 < recipients.length) await sleep(250);
+      }
+
+      quotaState.sentCount = Math.max(quotaState.sentCount, effectiveSentStart + sentCount);
+
+      let finalStatus: 'SENT' | 'QUEUED' | 'FAILED' | 'active' = 'SENT';
+      if (deferredCount > 0) {
+        finalStatus = 'QUEUED';
+      } else if (failedCount > 0 && sentCount === 0 && recipients.length > 0) {
+        finalStatus = 'FAILED';
+      } else if (recurrence !== 'once') {
+        finalStatus = 'active';
+      }
+
+      const nextFollowRun =
+        recurrence === 'once'
+          ? nextRunIso
+          : computeNextScheduledRunIso(nextRunIso, recurrence) || nextRunIso;
+
+      const row = await upsertScheduledEmailSql({
+        scheduleKey,
+        branchId: body.branchId,
+        branchName: body.branchName || 'GraceLove Chapel',
+        branchCode: body.branchCode,
+        departmentId: body.departmentId || '',
+        departmentName: body.departmentName || body.audienceLabel || '',
+        audienceType,
+        includeInactive: Boolean(body.includeInactive),
+        sourceType: 'communication',
+        recipientCount: recipients.length,
+        recipientEmails: recipients,
+        subject: body.subject,
+        message: body.message,
+        meetingDate: body.meetingDate || '',
+        meetingTime: body.meetingTime || '',
+        venue: body.venue || '',
+        recurrence,
+        nextRunAt: nextFollowRun,
+        status: finalStatus,
+        lastError,
+        lastSentCount: sentCount,
+        createdByUid: req.authUser?.uid,
+        createdByEmail: req.authUser?.email,
+        createdByName: req.authUser?.name,
+      });
+
+      await insertActivityLogSql({
+        branchId: body.branchId,
+        actorUid: req.authUser?.uid,
+        actorEmail: req.authUser?.email,
+        action: 'communication_sent',
+        targetType: 'scheduled_email',
+        targetId: scheduleKey,
+        summary: `Dispatched communication "${body.subject.slice(0, 80)}": ${sentCount} sent, ${deferredCount} queued, ${failedCount} failed.`,
+      });
+
+      res.json({
+        ok: true,
+        provider: cfg.provider,
+        scheduleKey,
+        status: finalStatus,
+        recipientCount: recipients.length,
+        sentCount,
+        queuedCount: deferredCount,
+        failedCount,
+        nextRunAt: nextFollowRun,
+        lastError: lastError || undefined,
+        dailyLimit: cfg.dailyLimit,
+        sentToday: quotaState.sentCount,
+        remainingToday: Math.max(0, cfg.dailyLimit - quotaState.sentCount),
+        scheduledEmail: row,
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to dispatch or schedule communication.' });
+    }
+  });
+
+  // 11. Cron Endpoint for Automated Recurring Scheduled Emails (Communications + Dept Reminders)
+  // Secured by CRON_SECRET (Authorization: Bearer, x-cron-secret, or ?secret=) or Firebase Admin auth
   const handleDepartmentEmailCron = async (req: AuthedRequest, res: Response) => {
-    const cfg = getBrevoConfig();
-    const authHeader = String(req.headers.authorization || '').trim();
-    const bearerSecret = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
-    const cronHeader = String(req.headers['x-cron-secret'] || '').trim() || bearerSecret;
-    const isValidCron = Boolean(cfg.cronSecret && cronHeader && safeEquals(cronHeader, cfg.cronSecret));
+    const cfg = getEmailProviderConfig();
+    const isValidCron = isCronSecretValid(req);
+    let caller: CallerContext | null = null;
 
     if (!isValidCron) {
-      // Allow authenticated Firebase admin manual runs when CRON_SECRET header isn't supplied
+      const authHeader = String(req.headers.authorization || '').trim();
+      const bearerSecret = authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : '';
       const user = bearerSecret ? await verifyFirebaseIdToken(bearerSecret) : null;
       if (!user || !user.emailVerified) {
         res.status(401).json({ error: 'Valid CRON_SECRET or authenticated administrator token required.' });
         return;
       }
+      caller = await resolveCallerRole(user);
+      if (
+        !isCallerApproved(caller.accountStatus) ||
+        !(STAFF_COMM_ROLES as readonly string[]).includes(caller.role)
+      ) {
+        res.status(403).json({ error: 'Only approved church leadership or department staff may run scheduled email dispatches.' });
+        return;
+      }
       req.authUser = user;
-    }
-
-    if (!cfg.configured) {
-      res.status(503).json({
-        code: 'PROVIDER_NOT_CONFIGURED',
-        error: 'Brevo is not configured yet. Scheduled department emails remain safely saved.',
-      });
-      return;
     }
 
     const body = (req.body || {}) as {
@@ -1973,8 +4137,11 @@ async function startServer() {
       jobs?: Array<{
         id: string;
         sqlId?: number;
+        branchId?: string;
         branchName: string;
+        departmentId?: string;
         departmentName: string;
+        audienceType?: string;
         subject: string;
         message: string;
         meetingDate: string;
@@ -1989,19 +4156,47 @@ async function startServer() {
     let jobs = Array.isArray(body.jobs) ? body.jobs : [];
     let sourceMode: 'payload' | 'cloudsql' = 'payload';
 
-    // If no explicit jobs array was sent, query due scheduled_emails directly from Cloud SQL!
+    if (jobs.length > 0 && caller && caller.role !== 'super_admin') {
+      const unauthorizedJob = jobs.find((j) => {
+        const perm = authorizeRoleAndBranch(caller!, STAFF_COMM_ROLES, j.branchId);
+        if (!perm.allowed) return true;
+        if (caller!.role === 'department_head') {
+          return !authorizeDepartmentAccess(caller!, j.departmentId).allowed;
+        }
+        return false;
+      });
+      if (unauthorizedJob) {
+        res.status(403).json({ error: 'Scheduled jobs include a branch or department outside your assigned scope.' });
+        return;
+      }
+    }
+
     if (jobs.length === 0) {
       sourceMode = 'cloudsql';
       try {
         const dueRows = await listDueScheduledEmailsSql(new Date());
+        const scopedDueRows =
+          caller && caller.role !== 'super_admin'
+            ? dueRows.filter(
+                (r) =>
+                  caller!.branchIds.includes(r.branchId) &&
+                  (caller!.role !== 'department_head' ||
+                    authorizeDepartmentAccess(caller!, r.departmentId).allowed)
+              )
+            : dueRows;
         const hydrated = [];
-        for (const row of dueRows) {
-          const recipients = await getDepartmentRecipientsSql(row.departmentId);
+        for (const row of scopedDueRows) {
+          const recipients = await resolveScheduledEmailRecipientsSql(row);
           hydrated.push({
             id: row.scheduleKey || String(row.id),
             sqlId: row.id,
+            branchId: row.branchId,
             branchName: row.branchName,
-            departmentName: row.departmentName,
+            departmentId: row.departmentId,
+            departmentName:
+              row.departmentName ||
+              (row.audienceType === 'leadership' ? 'Leadership Team' : 'Active Members'),
+            audienceType: row.audienceType,
             subject: row.subject,
             message: row.message,
             meetingDate: row.meetingDate,
@@ -2027,17 +4222,68 @@ async function startServer() {
     if (jobs.length === 0) {
       res.json({
         ok: true,
-        provider: 'brevo',
+        provider: cfg.provider,
         mode: isValidCron ? 'cron' : 'manual_admin',
         sourceMode,
         processedJobs: 0,
         sentCount: 0,
         failedCount: 0,
         deferredCount: 0,
-        dailyLimit: BREVO_FREE_DAILY_LIMIT,
-        remainingToday: Math.max(0, BREVO_FREE_DAILY_LIMIT - getEffectiveSentToday(body.sentTodayBaseline)),
+        dailyLimit: cfg.dailyLimit,
+        remainingToday: Math.max(0, cfg.dailyLimit - getEffectiveSentToday(body.sentTodayBaseline)),
         jobResults: [],
-        message: 'No scheduled department reminder emails are due right now.',
+        message: 'No scheduled emails are due right now.',
+      });
+      return;
+    }
+
+    if (!cfg.configured) {
+      let queuedRecipients = 0;
+      const jobResults = [];
+      for (const job of jobs) {
+        const validRecipients = (job.recipients || []).filter((r) =>
+          EMAIL_RE.test((r.email || '').trim())
+        );
+        for (const r of validRecipients) {
+          console.log(
+            `[Scheduled Email Fallback] To: ${r.name} <${r.email}> | Subject: ${job.subject}`
+          );
+          queuedRecipients += 1;
+        }
+        if (typeof job.sqlId === 'number') {
+          await updateScheduledEmailResultSql({
+            id: job.sqlId,
+            status: 'QUEUED',
+            lastSentCount: 0,
+            lastError: 'Console fallback active (set BREVO_API_KEY and EMAIL_FROM for live delivery).',
+            nextRunAt: null,
+          }).catch(() => undefined);
+        }
+        jobResults.push({
+          id: job.id,
+          status: 'deferred' as const,
+          sentCount: 0,
+          failedCount: 0,
+          deferredCount: validRecipients.length,
+          nextRunAt: job.nextRunAt,
+          completed: false,
+        });
+      }
+      res.json({
+        ok: true,
+        provider: 'console',
+        mode: isValidCron ? 'cron' : 'manual_admin',
+        sourceMode,
+        processedJobs: jobs.length,
+        sentCount: 0,
+        failedCount: 0,
+        deferredCount: queuedRecipients,
+        dailyLimit: cfg.dailyLimit,
+        sentToday: quotaState.sentCount,
+        remainingToday: Math.max(0, cfg.dailyLimit - quotaState.sentCount),
+        jobResults,
+        message:
+          'Console fallback active (set BREVO_API_KEY and EMAIL_FROM for live delivery). Due emails remain safely queued.',
       });
       return;
     }
@@ -2065,31 +4311,45 @@ async function startServer() {
       let lastError = '';
 
       for (const recipient of recipients) {
-        if (effectiveSentStart + sentTotal >= BREVO_FREE_DAILY_LIMIT) {
+        if (effectiveSentStart + sentTotal >= cfg.dailyLimit) {
           jobDeferred += 1;
           deferredTotal += 1;
           continue;
         }
-        const rendered = buildDepartmentMeetingEmailHtml({
-          departmentName: (job.departmentName || 'Department').slice(0, 120),
-          branchName: (job.branchName || 'GraceLove Chapel').slice(0, 120),
-          subject: (job.subject || 'Meeting Reminder').slice(0, 140),
-          message: (job.message || '').slice(0, 2000),
-          meetingDate: (job.meetingDate || '').slice(0, 20),
-          meetingTime: (job.meetingTime || 'TBA').slice(0, 20),
-          venue: job.venue ? job.venue.slice(0, 160) : undefined,
-          recipientName: recipient.name || 'Member',
-          logoAbsoluteUrl: `${baseUrl}/assets/aistudio/glc_logo_with_stroke_fbdd524a.png`,
-        });
 
-        const outcome = await sendSingleEmailViaBrevo({
+        const rendered =
+          job.audienceType === 'department' && job.meetingDate
+            ? buildDepartmentMeetingEmailHtml({
+                departmentName: (job.departmentName || 'Department').slice(0, 120),
+                branchName: (job.branchName || 'GraceLove Chapel').slice(0, 120),
+                subject: (job.subject || 'Meeting Reminder').slice(0, 140),
+                message: (job.message || '').slice(0, 2000),
+                meetingDate: (job.meetingDate || '').slice(0, 20),
+                meetingTime: (job.meetingTime || 'TBA').slice(0, 20),
+                venue: job.venue ? job.venue.slice(0, 160) : undefined,
+                recipientName: recipient.name || 'Member',
+                logoAbsoluteUrl: `${baseUrl}/assets/aistudio/glc_logo_with_stroke_fbdd524a.png`,
+              })
+            : buildCommunicationEmailHtml({
+                branchName: (job.branchName || 'GraceLove Chapel').slice(0, 120),
+                audienceLabel: (job.departmentName || 'Church Family').slice(0, 120),
+                subject: (job.subject || 'Church Notice').slice(0, 140),
+                message: (job.message || '').slice(0, 2000),
+                recipientName: recipient.name || 'Member',
+                meetingDate: job.meetingDate || undefined,
+                meetingTime: job.meetingTime || undefined,
+                venue: job.venue || undefined,
+                logoAbsoluteUrl: `${baseUrl}/assets/aistudio/glc_logo_with_stroke_fbdd524a.png`,
+              });
+
+        const outcome = await sendSingleEmail({
           to: recipient.email.trim(),
           toName: recipient.name || undefined,
           subject: rendered.subject,
           html: rendered.html,
           text: rendered.text,
           idempotencyKey: `cron:${job.id}:${job.nextRunAt}:${recipient.email.trim().toLowerCase()}`,
-          tags: ['gracelove-chapel', 'scheduled-department', job.recurrence || 'once'],
+          tags: ['gracelove-chapel', 'scheduled-email', job.recurrence || 'once'],
         });
 
         if (outcome.accepted) {
@@ -2124,7 +4384,7 @@ async function startServer() {
           id: job.sqlId,
           status:
             jobDeferred > 0
-              ? 'active'
+              ? 'QUEUED'
               : jobFailed > 0 && jobSent === 0
               ? 'FAILED'
               : completed
@@ -2151,15 +4411,15 @@ async function startServer() {
 
     res.json({
       ok: true,
-      provider: 'brevo',
+      provider: cfg.provider,
       sourceMode,
       processedJobs: jobs.length,
       sentCount: sentTotal,
       failedCount: failedTotal,
       deferredCount: deferredTotal,
-      dailyLimit: BREVO_FREE_DAILY_LIMIT,
+      dailyLimit: cfg.dailyLimit,
       sentToday: quotaState.sentCount,
-      remainingToday: Math.max(0, BREVO_FREE_DAILY_LIMIT - quotaState.sentCount),
+      remainingToday: Math.max(0, cfg.dailyLimit - quotaState.sentCount),
       jobResults,
     });
   };
@@ -2167,8 +4427,949 @@ async function startServer() {
   app.get('/api/cron/send-department-emails', handleDepartmentEmailCron);
   app.post('/api/cron/send-department-emails', handleDepartmentEmailCron);
 
+  // 12. Automated Attendance Follow-Up (1-Month >= 30d) & Auto-Inactivation (3-Month >= 90d) Cron + Manual Run
+  const handleAttendanceAutomationCron = async (req: AuthedRequest, res: Response) => {
+    const cfg = getEmailProviderConfig();
+    const isValidCron = isCronSecretValid(req);
+    let caller: CallerContext | null = null;
+
+    if (!isValidCron) {
+      const authHeader = String(req.headers.authorization || '').trim();
+      const bearerSecret = authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : '';
+      const user = bearerSecret ? await verifyFirebaseIdToken(bearerSecret) : null;
+      if (!user || !user.emailVerified) {
+        res.status(401).json({ error: 'Valid CRON_SECRET or authenticated administrator token required.' });
+        return;
+      }
+      caller = await resolveCallerRole(user);
+      if (
+        !isCallerApproved(caller.accountStatus) ||
+        !(STAFF_LEADERSHIP_ROLES as readonly string[]).includes(caller.role)
+      ) {
+        res.status(403).json({ error: 'Only approved Head Pastors, Branch Pastors, or General Secretaries may run attendance automations.' });
+        return;
+      }
+      req.authUser = user;
+    }
+
+    const body = (req.body || {}) as {
+      branchId?: string;
+      churchName?: string;
+      branches?: Array<{ branchId: string; name: string; code: string; status?: string }>;
+      members?: MemberSqlSyncInput[];
+      sentTodayBaseline?: number;
+    };
+
+    if (caller && caller.role !== 'super_admin') {
+      const branchPerm = authorizeRoleAndBranch(caller, STAFF_LEADERSHIP_ROLES, body.branchId);
+      if (!branchPerm.allowed) {
+        res.status(403).json({ error: branchPerm.reason || 'Branch permission denied.' });
+        return;
+      }
+      if (
+        Array.isArray(body.branches) &&
+        body.branches.some((b) => b.branchId && !caller!.branchIds.includes(b.branchId))
+      ) {
+        res.status(403).json({ error: 'Cannot sync branches outside your assigned branch scope.' });
+        return;
+      }
+      if (
+        Array.isArray(body.members) &&
+        body.members.some((m) => m.branchId && !caller!.branchIds.includes(m.branchId))
+      ) {
+        res.status(403).json({ error: 'Cannot evaluate or sync members outside your assigned branch scope.' });
+        return;
+      }
+    }
+
+    try {
+      // Sync optional branch/member snapshot from UI so Firestore members are evaluated & mirrored
+      if (Array.isArray(body.branches)) {
+        for (const b of body.branches) {
+          if (b.branchId && b.name && b.code) {
+            await upsertBranchDirectorySql({
+              branchId: b.branchId,
+              name: b.name,
+              code: b.code,
+              status: b.status || 'active',
+            });
+          }
+        }
+      }
+
+      if (Array.isArray(body.members)) {
+        for (const m of body.members) {
+          if (m.id && m.memberCode && m.branchId) {
+            await upsertMemberSql({
+              ...m,
+              createdByUid: req.authUser?.uid,
+              createdByEmail: req.authUser?.email,
+              createdByName: req.authUser?.name,
+            });
+          }
+        }
+      }
+
+      const effectiveSentStart = getEffectiveSentToday(body.sentTodayBaseline);
+      let quotaSpent = 0;
+      const baseUrl = resolveBaseUrl(req);
+
+      const summary = await runAttendanceAutomationsSql({
+        branchId: body.branchId || null,
+        churchName: body.churchName,
+        actorUid: req.authUser?.uid || 'system-cron',
+        actorEmail: req.authUser?.email || 'cron@gracelove.local',
+        dispatcher: {
+          isConfigured: () => cfg.configured,
+          logoAbsoluteUrl: `${baseUrl}/assets/aistudio/glc_logo_with_stroke_fbdd524a.png`,
+          sendEmail: async (emailArgs) => {
+            if (effectiveSentStart + quotaSpent >= cfg.dailyLimit) {
+              return {
+                accepted: false,
+                quotaLimited: true,
+                error: `Free daily limit reached (${cfg.dailyLimit}/day); follow-up queued.`,
+              };
+            }
+            const outcome = await sendSingleEmail({
+              ...emailArgs,
+              tags: ['gracelove-chapel', 'attendance-followup'],
+            });
+            if (outcome.accepted) quotaSpent += 1;
+            return outcome;
+          },
+        },
+      });
+
+      quotaState.sentCount = Math.max(quotaState.sentCount, effectiveSentStart + quotaSpent);
+
+      await insertActivityLogSql({
+        branchId: body.branchId || 'headquarters',
+        actorUid: req.authUser?.uid || 'system-cron',
+        actorEmail: req.authUser?.email || 'cron@gracelove.local',
+        action: 'attendance_automation_run',
+        targetType: 'attendance',
+        targetId: body.branchId || 'all',
+        summary: `Attendance automation checked ${summary.evaluatedCount} members: ${summary.oneMonthCount} 1-month follow-ups, ${summary.threeMonthInactivatedCount} 3-month auto-inactivated.`,
+      });
+
+      res.json({
+        ok: true,
+        provider: cfg.provider,
+        mode: isValidCron ? 'cron' : 'manual_admin',
+        providerConfigured: cfg.configured,
+        ...summary,
+        dailyLimit: cfg.dailyLimit,
+        sentToday: quotaState.sentCount,
+        remainingToday: Math.max(0, cfg.dailyLimit - quotaState.sentCount),
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Attendance automation check failed.',
+      });
+    }
+  };
+
+  app.get('/api/cron/attendance-automations', handleAttendanceAutomationCron);
+  app.post('/api/cron/attendance-automations', handleAttendanceAutomationCron);
+
+  // ------------------------------------------------------------------
+  // 12. Automated Member Birthday Notifications & FCM Device Tokens
+  // ------------------------------------------------------------------
+  app.get('/api/birthdays/settings', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus)) {
+        res.status(403).json({ error: 'Account approval required.' });
+        return;
+      }
+      const settings = await getBirthdaySettingsSql();
+      res.json({ ok: true, settings });
+    } catch {
+      res.status(500).json({ error: 'Failed to load birthday reminder settings.' });
+    }
+  });
+
+  app.put('/api/birthdays/settings', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus)) {
+        res.status(403).json({ error: 'Account approval required.' });
+        return;
+      }
+      if (caller.role !== 'super_admin' && caller.role !== 'general_secretary') {
+        res.status(403).json({
+          error: 'Only the Head Pastor or General Secretary may configure birthday reminder schedules.',
+        });
+        return;
+      }
+      const body = (req.body || {}) as {
+        enabled?: boolean;
+        reminderDaysBefore?: number[];
+        sendHourAccra?: number;
+        includeAge?: boolean;
+      };
+      const settings = await upsertBirthdaySettingsSql({
+        enabled: body.enabled !== false,
+        reminderDaysBefore: Array.isArray(body.reminderDaysBefore) ? body.reminderDaysBefore : [7, 3, 0],
+        sendHourAccra: typeof body.sendHourAccra === 'number' ? body.sendHourAccra : 7,
+        includeAge: Boolean(body.includeAge),
+        updatedByUid: req.authUser!.uid,
+        updatedByName: req.authUser!.name || req.authUser!.email || 'Administrator',
+      });
+      res.json({ ok: true, settings });
+    } catch {
+      res.status(500).json({ error: 'Failed to save birthday reminder settings.' });
+    }
+  });
+
+  app.get('/api/birthdays/logs', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus)) {
+        res.status(403).json({ error: 'Account approval required.' });
+        return;
+      }
+      if (caller.role === 'financial_secretary' || caller.role === 'general_member') {
+        res.status(403).json({ error: 'You do not have permission to view birthday notification logs.' });
+        return;
+      }
+      const branchParam = typeof req.query.branchId === 'string' ? req.query.branchId.trim() : undefined;
+      if (
+        caller.role !== 'super_admin' &&
+        branchParam &&
+        branchParam !== 'all' &&
+        !caller.branchIds.includes(branchParam)
+      ) {
+        res.status(403).json({ error: 'You cannot view birthday logs outside your assigned branch.' });
+        return;
+      }
+      const isHq = caller.role === 'super_admin';
+      const isBranchSec = caller.role === 'general_secretary';
+      const effectiveBranch = isHq
+        ? branchParam
+        : isBranchSec
+        ? branchParam || (caller.branchIds.length === 1 ? caller.branchIds[0] : undefined)
+        : undefined;
+      const logs = await listBirthdayLogsSql({
+        branchId: effectiveBranch,
+        recipientUid: isHq || isBranchSec ? undefined : req.authUser!.uid,
+        limit: 120,
+      });
+      const scopedLogs =
+        !isHq && isBranchSec && caller.branchIds.length > 0
+          ? logs.filter((l) => caller.branchIds.includes(l.branchId))
+          : logs;
+      res.json({ ok: true, logs: scopedLogs });
+    } catch {
+      res.status(500).json({ error: 'Failed to load birthday notification logs.' });
+    }
+  });
+
+  app.post('/api/birthdays/run', async (req: AuthedRequest, res: Response) => {
+    const isCron = isCronSecretValid(req);
+    let actorUid = 'system-birthday-cron';
+    let birthdayCaller: CallerContext | null = null;
+    if (!isCron) {
+      const authHeader = String(req.headers.authorization || '').trim();
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const decoded = token ? await verifyFirebaseIdToken(token) : null;
+      if (!decoded || !decoded.emailVerified) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const caller = await resolveCallerRole(decoded);
+      if (!isCallerApproved(caller.accountStatus)) {
+        res.status(403).json({ error: 'Account approval required.' });
+        return;
+      }
+      if (caller.role !== 'super_admin' && caller.role !== 'general_secretary') {
+        res.status(403).json({
+          error: 'Only the Head Pastor or General Secretary may trigger birthday notifications.',
+        });
+        return;
+      }
+      birthdayCaller = caller;
+      actorUid = decoded.uid;
+    }
+
+    try {
+      const settings = await getBirthdaySettingsSql();
+      const fcmConfigured = Boolean((process.env.FCM_SERVICE_ACCOUNT_JSON || '').trim());
+      if (!settings.enabled) {
+        res.json({
+          ok: true,
+          checkedMembers: 0,
+          created: 0,
+          skippedDuplicate: 0,
+          failed: 0,
+          fcmConfigured,
+          inAppNotifications: [],
+          message: 'Birthday reminders are currently paused in settings.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        referenceDateIso?: string;
+        members?: Array<{
+          id: string;
+          branchId: string;
+          firstName: string;
+          lastName: string;
+          dateOfBirth?: string;
+          photoURL?: string;
+          status: string;
+        }>;
+        branches?: Array<{ branchId: string; name: string }>;
+        departments?: Array<{ id: string; branchId: string; name: string }>;
+        memberships?: Array<{ memberId: string; branchId: string; departmentId: string }>;
+        users?: Array<{
+          uid: string;
+          displayName: string;
+          email: string;
+          role: string;
+          accountStatus: string;
+          branchIds?: string[];
+          departmentIds?: string[];
+          notificationPreferences?: { birthdayRemindersEnabled?: boolean };
+        }>;
+      };
+
+      const refDate =
+        body.referenceDateIso && !Number.isNaN(Date.parse(body.referenceDateIso))
+          ? new Date(body.referenceDateIso)
+          : new Date();
+      const todayAccra = getAccraDateParts(refDate);
+      const reminderSet = new Set(settings.reminderDaysBefore);
+
+      const branchMap = new Map<string, string>();
+      for (const b of body.branches || []) branchMap.set(b.branchId, b.name);
+
+      const disabledUids = await getAllDisabledBirthdayRecipientUidsSql();
+      const membersList = Array.isArray(body.members) ? body.members : [];
+      const activeMembers = membersList.filter((m) => {
+        if (m.status !== 'active' || !m.dateOfBirth) return false;
+        if (
+          birthdayCaller &&
+          birthdayCaller.role !== 'super_admin' &&
+          birthdayCaller.branchIds.length > 0
+        ) {
+          return birthdayCaller.branchIds.includes(m.branchId);
+        }
+        return true;
+      });
+
+      let created = 0;
+      let skippedDuplicate = 0;
+      let failed = 0;
+      const inAppNotifications: Array<{
+        docId: string;
+        branchId: string;
+        memberId: string;
+        recipientUid: string;
+        title: string;
+        message: string;
+        imageUrl?: string;
+      }> = [];
+
+      for (const m of activeMembers) {
+        const timing = computeBirthdayTiming(m.dateOfBirth, refDate);
+        if (!timing || !reminderSet.has(timing.daysUntil)) continue;
+
+        const notificationType = notificationTypeForDaysBefore(timing.daysUntil);
+        const recipients = resolveBirthdayRecipients({
+          member: { id: m.id, branchId: m.branchId },
+          memberships: (body.memberships || []) as never,
+          departments: (body.departments || []) as never,
+          users: (body.users || []) as never,
+          disabledRecipientUids: disabledUids,
+        });
+
+        const fullName = `${m.firstName} ${m.lastName}`.trim();
+        const branchName = branchMap.get(m.branchId) || m.branchId;
+
+        for (const recipient of recipients) {
+          const idempotencyKey = buildBirthdayIdempotencyKey(
+            m.id,
+            timing.nextBirthdayYear,
+            notificationType,
+            recipient.uid
+          );
+
+          const existing = await findBirthdayLogByKeySql(idempotencyKey);
+          if (
+            existing &&
+            (existing.deliveryStatus === 'in_app_only' ||
+              existing.deliveryStatus === 'submitted' ||
+              existing.deliveryStatus === 'accepted')
+          ) {
+            skippedDuplicate += 1;
+            continue;
+          }
+
+          const content = formatBirthdayNotificationContent({
+            memberName: fullName,
+            departmentNames: recipient.matchedDepartments,
+            branchName,
+            dateOfBirth: m.dateOfBirth!,
+            daysBefore: timing.daysUntil,
+            includeAge: settings.includeAge,
+            turningAge: timing.turningAge,
+          });
+
+          try {
+            const docId = buildBirthdayNotificationDocId(idempotencyKey);
+            const sentAt = new Date().toISOString();
+            const safeImg =
+              m.photoURL && /^https?:\/\//i.test(m.photoURL) ? m.photoURL.slice(0, 1000) : '';
+
+            await upsertBirthdayLogSql({
+              idempotencyKey,
+              memberId: m.id,
+              memberName: fullName,
+              memberPhotoUrl: safeImg,
+              branchId: m.branchId,
+              branchName,
+              departmentNames: recipient.matchedDepartments,
+              birthdayDate: m.dateOfBirth!,
+              birthdayYear: timing.nextBirthdayYear,
+              notificationType,
+              recipientUid: recipient.uid,
+              recipientName: recipient.displayName,
+              recipientRole: recipient.role,
+              scheduledDate: todayAccra.iso,
+              sentAt,
+              deliveryStatus: fcmConfigured ? 'submitted' : 'in_app_only',
+              channel: fcmConfigured ? 'in_app+fcm' : 'in_app',
+              errorDetails: '',
+              attemptCount: (existing?.attemptCount || 0) + 1,
+            });
+
+            inAppNotifications.push({
+              docId,
+              branchId: m.branchId,
+              memberId: m.id,
+              recipientUid: recipient.uid,
+              title: content.title,
+              message: content.body,
+              ...(safeImg ? { imageUrl: safeImg } : {}),
+            });
+            created += 1;
+          } catch (err) {
+            failed += 1;
+            await upsertBirthdayLogSql({
+              idempotencyKey,
+              memberId: m.id,
+              memberName: fullName,
+              memberPhotoUrl: '',
+              branchId: m.branchId,
+              branchName,
+              departmentNames: recipient.matchedDepartments,
+              birthdayDate: m.dateOfBirth!,
+              birthdayYear: timing.nextBirthdayYear,
+              notificationType,
+              recipientUid: recipient.uid,
+              recipientName: recipient.displayName,
+              recipientRole: recipient.role,
+              scheduledDate: todayAccra.iso,
+              deliveryStatus: 'failed',
+              channel: 'in_app',
+              errorDetails: err instanceof Error ? err.message : 'Notification ledger error',
+              attemptCount: (existing?.attemptCount || 0) + 1,
+            });
+          }
+        }
+      }
+
+      if (created > 0) {
+        await insertActivityLogSql({
+          branchId: 'headquarters',
+          actorUid,
+          actorEmail: 'birthday-automation@gracelove.local',
+          action: 'birthday_reminder_sent',
+          targetType: 'birthday_notification',
+          targetId: todayAccra.iso,
+          summary: `Birthday check (${todayAccra.iso}, Africa/Accra): ${created} created, ${skippedDuplicate} duplicate skipped, ${failed} failed.`,
+        });
+      }
+
+      res.json({
+        ok: true,
+        checkedMembers: activeMembers.length,
+        created,
+        skippedDuplicate,
+        failed,
+        fcmConfigured,
+        inAppNotifications,
+        message: fcmConfigured
+          ? `Processed ${activeMembers.length} members.`
+          : `Processed ${activeMembers.length} members (in-app notifications active; configure FCM_SERVICE_ACCOUNT_JSON / Cloud Functions for device push).`,
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Birthday notification check failed.' });
+    }
+  });
+
+  app.get('/api/notifications/preferences', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const preferences = await getUserNotificationPreferencesSql(req.authUser!.uid);
+      res.json({ ok: true, preferences });
+    } catch {
+      res.status(500).json({ error: 'Failed to load notification preferences.' });
+    }
+  });
+
+  app.put('/api/notifications/preferences', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        birthdayRemindersEnabled?: boolean;
+        pushNotificationsEnabled?: boolean;
+        inAppRemindersEnabled?: boolean;
+      };
+      const preferences = await upsertUserNotificationPreferencesSql(req.authUser!.uid, {
+        birthdayRemindersEnabled: body.birthdayRemindersEnabled !== false,
+        pushNotificationsEnabled: body.pushNotificationsEnabled !== false,
+        inAppRemindersEnabled: body.inAppRemindersEnabled !== false,
+      });
+      res.json({ ok: true, preferences });
+    } catch {
+      res.status(500).json({ error: 'Failed to save notification preferences.' });
+    }
+  });
+
+  app.get('/api/notifications/device-tokens', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const tokens = await listUserDeviceTokensSql(req.authUser!.uid);
+      res.json({ ok: true, tokens });
+    } catch {
+      res.status(500).json({ error: 'Failed to list device notification tokens.' });
+    }
+  });
+
+  app.post('/api/notifications/device-tokens', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        token?: string;
+        deviceLabel?: string;
+        platform?: string;
+      };
+      const token = (body.token || '').trim();
+      if (token.length < 16 || token.length > 512) {
+        res.status(400).json({ error: 'Invalid device notification token.' });
+        return;
+      }
+      await upsertUserDeviceTokenSql({
+        uid: req.authUser!.uid,
+        token,
+        deviceLabel: body.deviceLabel,
+        platform: body.platform,
+      });
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to register device notification token.' });
+    }
+  });
+
+  app.delete('/api/notifications/device-tokens', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as { token?: string };
+      const token = (body.token || '').trim();
+      if (!token) {
+        res.status(400).json({ error: 'Token is required.' });
+        return;
+      }
+      await deactivateDeviceTokenSql(token, req.authUser!.uid);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to deactivate device notification token.' });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Module A/B/C/D: Departmental Monthly Reports, Worker Commitment & 7-Stage Pipeline
+  // ------------------------------------------------------------------
+
+  app.get('/api/departments/reports', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId.trim() : 'all';
+    const departmentId = typeof req.query.departmentId === 'string' ? req.query.departmentId.trim() : '';
+    const monthYear = typeof req.query.monthYear === 'string' ? req.query.monthYear.trim() : '';
+
+    const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, branchId, { allowAllForNonHq: true });
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+
+    if (caller.role === 'department_head' && departmentId) {
+      const deptPerm = authorizeDepartmentAccess(caller, departmentId);
+      if (!deptPerm.allowed) {
+        res.status(403).json({ error: deptPerm.reason || 'Department access denied.' });
+        return;
+      }
+    }
+
+    const branchFilter =
+      caller.role === 'super_admin'
+        ? branchId && branchId !== 'all'
+          ? [branchId]
+          : null
+        : branchId && branchId !== 'all'
+          ? [branchId]
+          : caller.branchIds;
+
+    const deptFilter =
+      departmentId
+        ? [departmentId]
+        : caller.role === 'department_head' && (caller.departmentIds || []).length > 0
+          ? (caller.departmentIds || [])
+          : null;
+
+    try {
+      const reports = await listDepartmentReportsFilteredSql({
+        branchIds: branchFilter,
+        departmentIds: deptFilter,
+        monthYear: /^\d{4}-\d{2}$/.test(monthYear) ? monthYear : undefined,
+      });
+      res.json({ ok: true, reports });
+    } catch {
+      res.status(500).json({ error: 'Failed to load departmental monthly reports.' });
+    }
+  });
+
+  app.post('/api/departments/reports', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    const body = (req.body || {}) as {
+      branchId?: string;
+      departmentId?: string;
+      monthYear?: string;
+      activitiesText?: string;
+      attendanceSummaryText?: string;
+      evangelismSummaryText?: string;
+      financialSummaryText?: string;
+      challengesText?: string;
+      nextMonthPlansText?: string;
+      status?: string;
+      reviewRemarks?: string;
+    };
+
+    const branchId = String(body.branchId || '').trim();
+    const departmentId = String(body.departmentId || '').trim();
+
+    const branchPerm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, branchId);
+    if (!branchPerm.allowed) {
+      res.status(403).json({ error: branchPerm.reason || 'Permission denied.' });
+      return;
+    }
+
+    const deptPerm = authorizeDepartmentAccess(caller, departmentId);
+    if (!deptPerm.allowed) {
+      res.status(403).json({ error: deptPerm.reason || 'Department access denied.' });
+      return;
+    }
+
+    const validation = validateDepartmentReportInput(body);
+    if (!validation.valid) {
+      res.status(400).json({ error: validation.error || 'Invalid report payload.' });
+      return;
+    }
+
+    const access = canEditMemberGrowthAccess(caller.role);
+    if (
+      (validation.normalizedStatus === 'REVIEWED' || (body.reviewRemarks && body.reviewRemarks.trim())) &&
+      !access.canReviewDepartmentReport
+    ) {
+      res.status(403).json({
+        error: 'Only Head Pastor, Branch Pastors, or General Secretaries may mark reports as Reviewed.',
+      });
+      return;
+    }
+
+    try {
+      await ensureSqlUser(req.authUser!.uid, req.authUser!.email, req.authUser!.name);
+      const report = await upsertDepartmentReportSql({
+        branchId,
+        departmentId,
+        monthYear: String(body.monthYear || '').trim(),
+        activitiesText: String(body.activitiesText || '').trim().slice(0, 4000),
+        attendanceSummaryText: String(body.attendanceSummaryText || '').trim().slice(0, 2000),
+        evangelismSummaryText: String(body.evangelismSummaryText || '').trim().slice(0, 2000),
+        financialSummaryText: String(body.financialSummaryText || '').trim().slice(0, 2000),
+        challengesText: String(body.challengesText || '').trim().slice(0, 2000),
+        nextMonthPlansText: String(body.nextMonthPlansText || '').trim().slice(0, 2000),
+        status: validation.normalizedStatus,
+        reviewRemarks: access.canReviewDepartmentReport
+          ? String(body.reviewRemarks || '').trim().slice(0, 1000)
+          : undefined,
+        userId: req.authUser!.uid,
+        userName: req.authUser!.name || req.authUser!.email,
+      });
+
+      await insertActivityLogSql({
+        branchId,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email,
+        action: 'department_report_saved',
+        targetType: 'department_report',
+        targetId: report.reportId,
+        summary: `Saved ${validation.normalizedStatus} monthly report (${report.monthYear}) for department ${departmentId}.`,
+      });
+
+      res.json({ ok: true, report });
+    } catch {
+      res.status(500).json({ error: 'Failed to save departmental monthly report.' });
+    }
+  });
+
+  app.get('/api/members/growth', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId.trim() : 'all';
+
+    const perm = authorizeRoleAndBranch(
+      caller,
+      ['super_admin', 'branch_pastor', 'general_secretary', 'department_head', 'financial_secretary'],
+      branchId,
+      { allowAllForNonHq: true }
+    );
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+
+    const branchFilter =
+      caller.role === 'super_admin'
+        ? branchId && branchId !== 'all'
+          ? [branchId]
+          : null
+        : branchId && branchId !== 'all'
+          ? [branchId]
+          : caller.branchIds;
+
+    try {
+      const profiles = await listMembersGrowthSql({
+        branchIds: branchFilter,
+        includeTithe: canViewMemberFinancialCommitment(caller.role),
+      });
+      res.json({ ok: true, profiles });
+    } catch {
+      res.status(500).json({ error: 'Failed to load spiritual growth and worker evaluation profiles.' });
+    }
+  });
+
+  app.put('/api/members/:memberId/growth', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    const memberId = String(req.params.memberId || '').trim();
+    if (!memberId) {
+      res.status(400).json({ error: 'Member ID is required.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      branchId?: string;
+      memberCode?: string;
+      firstName?: string;
+      lastName?: string;
+      phone?: string;
+      email?: string;
+      entryCategory?: string;
+      conversionDate?: string;
+      invitedByMemberId?: string;
+      invitedByName?: string;
+      assignedOfficerId?: string;
+      discipleshipCount?: number;
+      membershipStage?: string;
+      titheCommitmentStatus?: string;
+      workerEvaluationScore?: number;
+      workerEvaluationNotes?: string;
+      trainingSessionsCount?: number;
+      spiritualPipeline?: unknown;
+    };
+
+    const existingBranch = await getMemberBranchInSql(memberId);
+    const effectiveBranchId = existingBranch || String(body.branchId || '').trim();
+
+    if (existingBranch && body.branchId && body.branchId.trim() && existingBranch !== body.branchId.trim()) {
+      res.status(403).json({ error: 'Member branch mismatch detected.' });
+      return;
+    }
+
+    const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, effectiveBranchId);
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+
+    const access = canEditMemberGrowthAccess(caller.role);
+    if (!access.canEditGrowth) {
+      res.status(403).json({ error: 'Your role cannot update spiritual growth profiles.' });
+      return;
+    }
+
+    try {
+      const updated = await upsertMemberGrowthSql({
+        memberId,
+        memberCode: body.memberCode,
+        branchId: effectiveBranchId,
+        firstName: body.firstName,
+        lastName: body.lastName,
+        phone: body.phone,
+        email: body.email,
+        entryCategory: body.entryCategory,
+        conversionDate: body.conversionDate,
+        invitedByMemberId: body.invitedByMemberId,
+        invitedByName: body.invitedByName,
+        assignedOfficerId: body.assignedOfficerId,
+        discipleshipCount: body.discipleshipCount,
+        membershipStage: body.membershipStage,
+        titheCommitmentStatus: body.titheCommitmentStatus,
+        canUpdateTithe: access.canEditTitheCommitment,
+        workerEvaluationScore: body.workerEvaluationScore,
+        workerEvaluationNotes: body.workerEvaluationNotes,
+        trainingSessionsCount: body.trainingSessionsCount,
+        spiritualPipeline: body.spiritualPipeline,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email,
+        actorName: req.authUser!.name,
+      });
+
+      await insertActivityLogSql({
+        branchId: effectiveBranchId,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email,
+        action: 'member_growth_updated',
+        targetType: 'member',
+        targetId: memberId,
+        summary: `Updated spiritual growth & worker commitment evaluation for ${memberId}.`,
+      });
+
+      res.json({ ok: true, profile: updated });
+    } catch {
+      res.status(500).json({ error: 'Failed to save member spiritual growth profile.' });
+    }
+  });
+
+  app.get('/api/members/followup-logs', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId.trim() : 'all';
+    const memberId = typeof req.query.memberId === 'string' ? req.query.memberId.trim() : undefined;
+
+    const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, branchId, { allowAllForNonHq: true });
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+
+    const branchFilter =
+      caller.role === 'super_admin'
+        ? branchId && branchId !== 'all'
+          ? [branchId]
+          : null
+        : branchId && branchId !== 'all'
+          ? [branchId]
+          : caller.branchIds;
+
+    try {
+      const logs = await listFollowUpLogsFilteredSql({
+        branchIds: branchFilter,
+        memberId,
+      });
+      res.json({ ok: true, logs });
+    } catch {
+      res.status(500).json({ error: 'Failed to load member follow-up logs.' });
+    }
+  });
+
+  app.post('/api/members/:memberId/followup-logs', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const caller = await resolveCallerRole(req.authUser!);
+    const memberId = String(req.params.memberId || '').trim();
+    if (!memberId) {
+      res.status(400).json({ error: 'Member ID is required.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      branchId?: string;
+      contactDate?: string;
+      channel?: string;
+      outcome?: string;
+      notes?: string;
+      nextActionDate?: string;
+    };
+
+    const existingBranch = await getMemberBranchInSql(memberId);
+    const effectiveBranchId = existingBranch || String(body.branchId || '').trim();
+    if (existingBranch && body.branchId && body.branchId.trim() && existingBranch !== body.branchId.trim()) {
+      res.status(403).json({ error: 'Member branch mismatch detected.' });
+      return;
+    }
+
+    const perm = authorizeRoleAndBranch(caller, STAFF_COMM_ROLES, effectiveBranchId);
+    if (!perm.allowed) {
+      res.status(403).json({ error: perm.reason || 'Permission denied.' });
+      return;
+    }
+
+    const channel = String(body.channel || 'WHATSAPP').trim().toUpperCase();
+    const outcome = String(body.outcome || 'REACHED_POSITIVE').trim().toUpperCase();
+    const contactDate = String(body.contactDate || new Date().toISOString().slice(0, 10)).trim();
+    if (!['CALL', 'WHATSAPP', 'VISIT', 'EMAIL'].includes(channel)) {
+      res.status(400).json({ error: 'Invalid follow-up channel.' });
+      return;
+    }
+    if (
+      !['REACHED_POSITIVE', 'NEEDS_PRAYER', 'PROMISED_TO_COME', 'NO_ANSWER', 'RELOCATED'].includes(outcome)
+    ) {
+      res.status(400).json({ error: 'Invalid follow-up outcome.' });
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(contactDate)) {
+      res.status(400).json({ error: 'Contact date must be YYYY-MM-DD.' });
+      return;
+    }
+
+    try {
+      await ensureSqlUser(req.authUser!.uid, req.authUser!.email, req.authUser!.name);
+      const log = await createFollowUpLogSql({
+        branchId: effectiveBranchId,
+        memberId,
+        officerId: req.authUser!.uid,
+        officerName: req.authUser!.name || req.authUser!.email,
+        contactDate,
+        channel,
+        outcome,
+        notes: String(body.notes || '').trim().slice(0, 1000),
+        nextActionDate: String(body.nextActionDate || '').trim().slice(0, 20),
+        createdByUid: req.authUser!.uid,
+      });
+
+      await insertActivityLogSql({
+        branchId: effectiveBranchId,
+        actorUid: req.authUser!.uid,
+        actorEmail: req.authUser!.email,
+        action: 'member_followup_logged',
+        targetType: 'member',
+        targetId: memberId,
+        summary: `Logged ${channel} follow-up (${outcome}) for member ${memberId}.`,
+      });
+
+      res.status(201).json({ ok: true, log });
+    } catch {
+      res.status(500).json({ error: 'Failed to create follow-up log.' });
+    }
+  });
+
+  return app;
+}
+
+async function startServer() {
+  const app = createApp();
+
   // Mount Vite middlewares in development or static dist in production
   if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -2187,4 +5388,10 @@ async function startServer() {
   });
 }
 
-void startServer();
+const isDirectMain =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (!process.env.VERCEL && isDirectMain) {
+  void startServer();
+}

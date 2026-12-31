@@ -1,13 +1,54 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const env = (import.meta.env || {}) as Record<string, string | undefined>;
+const resolvedFirebaseConfig = {
+  projectId: (env.VITE_FIREBASE_PROJECT_ID || firebaseConfig.projectId || '').trim(),
+  appId: (env.VITE_FIREBASE_APP_ID || firebaseConfig.appId || '').trim(),
+  apiKey: (env.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey || '').trim(),
+  authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN || firebaseConfig.authDomain || '').trim(),
+  firestoreDatabaseId: (
+    env.VITE_FIREBASE_DATABASE_ID ||
+    firebaseConfig.firestoreDatabaseId ||
+    '(default)'
+  ).trim(),
+  messagingSenderId: (
+    env.VITE_FIREBASE_MESSAGING_SENDER_ID ||
+    firebaseConfig.messagingSenderId ||
+    ''
+  ).trim(),
+  measurementId: (env.VITE_FIREBASE_MEASUREMENT_ID || firebaseConfig.measurementId || '').trim(),
+};
+
+const app = initializeApp(resolvedFirebaseConfig);
+export { app as firebaseApp };
+export const db = initializeFirestore(
+  app,
+  {
+    experimentalAutoDetectLongPolling: true,
+    ignoreUndefinedProperties: true,
+  },
+  resolvedFirebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const firebaseProjectId = resolvedFirebaseConfig.projectId;
+
+export async function getMessagingIfSupported() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const { getMessaging, isSupported } = await import('firebase/messaging');
+    const supported = await isSupported();
+    if (!supported) return null;
+    return getMessaging(app);
+  } catch {
+    return null;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

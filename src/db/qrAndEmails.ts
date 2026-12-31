@@ -1,10 +1,12 @@
-import { and, desc, eq, lte, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, lte, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
+  activityLogs,
   attendanceRecords,
   branches,
   departmentMemberships,
   departments,
+  members,
   qrSubmissions,
   registrationBatches,
   scheduledEmails,
@@ -31,6 +33,29 @@ function parseDepartmentNamesJson(raw: string | null | undefined): string[] {
     return Array.isArray(parsed)
       ? parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
       : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseRecipientEmailsJson(raw: string | null | undefined): Array<{ name: string; email: string }> {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => {
+        if (typeof item === 'string') return { name: 'Member', email: item.trim() };
+        if (item && typeof item === 'object' && 'email' in item) {
+          const obj = item as { name?: string; email?: string };
+          return {
+            name: String(obj.name || 'Member').trim(),
+            email: String(obj.email || '').trim(),
+          };
+        }
+        return null;
+      })
+      .filter((x): x is { name: string; email: string } => Boolean(x && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.email)));
   } catch {
     return [];
   }
@@ -101,6 +126,23 @@ export async function upsertBranchDirectorySql(args: {
   }
 }
 
+export async function ensureBranchExistsSql(branchId: string, branchName?: string, branchCode?: string) {
+  if (!branchId || branchId === 'all' || branchId === 'headquarters') return;
+  const existingBranch = await db
+    .select()
+    .from(branches)
+    .where(eq(branches.branchId, branchId))
+    .limit(1);
+  if (existingBranch.length === 0) {
+    await upsertBranchDirectorySql({
+      branchId,
+      name: branchName || branchId,
+      code: branchCode || `GLC-${branchId.slice(0, 4).toUpperCase()}`,
+      status: 'active',
+    });
+  }
+}
+
 export async function upsertDepartmentSql(args: {
   departmentId: string;
   branchId: string;
@@ -111,20 +153,7 @@ export async function upsertDepartmentSql(args: {
   status?: string;
 }) {
   try {
-    // Ensure branch FK exists
-    const existingBranch = await db
-      .select()
-      .from(branches)
-      .where(eq(branches.branchId, args.branchId))
-      .limit(1);
-    if (existingBranch.length === 0) {
-      await upsertBranchDirectorySql({
-        branchId: args.branchId,
-        name: args.branchName || args.branchId,
-        code: args.branchCode || `GLC-${args.branchId.slice(0, 4).toUpperCase()}`,
-        status: 'active',
-      });
-    }
+    await ensureBranchExistsSql(args.branchId, args.branchName, args.branchCode);
 
     const [row] = await db
       .insert(departments)
@@ -306,7 +335,6 @@ export async function createPublicQrSubmissionSql(args: {
     const normPhone = normalizePhone(args.phone);
     const normEmail = normalizeEmail(args.email || '');
 
-    // Check duplicate phone or email gracefully within the same branch
     const dupConditions = [];
     if (normPhone) dupConditions.push(eq(qrSubmissions.normalizedPhone, normPhone));
     if (normEmail) dupConditions.push(eq(qrSubmissions.normalizedEmail, normEmail));
@@ -435,6 +463,24 @@ export async function listQrSubmissionsSql(filters?: { batchToken?: string; bran
   }
 }
 
+export async function getQrSubmissionByIdSql(submissionId: string) {
+  try {
+    const rows = await db
+      .select({
+        submissionId: qrSubmissions.submissionId,
+        branchId: qrSubmissions.branchId,
+        status: qrSubmissions.status,
+      })
+      .from(qrSubmissions)
+      .where(eq(qrSubmissions.submissionId, submissionId))
+      .limit(1);
+    return rows[0] || null;
+  } catch (error) {
+    console.error('Database getQrSubmissionByIdSql failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
 export async function updateQrSubmissionStatusSql(args: {
   submissionId: string;
   status: 'pending' | 'imported' | 'duplicate_flagged' | 'dismissed';
@@ -519,14 +565,18 @@ export async function recordAttendanceBatchSql(args: {
   entries: Array<{ memberId: string; memberName: string; status: 'present' | 'absent' | 'excused' }>;
 }) {
   try {
-    await upsertDepartmentSql({
-      departmentId: args.departmentId,
-      branchId: args.branchId,
-      branchName: args.branchName,
-      branchCode: args.branchCode,
-      name: args.departmentName,
-      status: 'active',
-    });
+    if (args.departmentId) {
+      await upsertDepartmentSql({
+        departmentId: args.departmentId,
+        branchId: args.branchId,
+        branchName: args.branchName,
+        branchCode: args.branchCode,
+        name: args.departmentName || 'Ministry',
+        status: 'active',
+      });
+    } else {
+      await ensureBranchExistsSql(args.branchId, args.branchName, args.branchCode);
+    }
 
     if (args.recordedByUid) {
       await ensureSqlUser(
@@ -537,14 +587,17 @@ export async function recordAttendanceBatchSql(args: {
     }
 
     const savedCount = args.entries.length;
+    const presentIds: string[] = [];
+    const scopeKey = args.departmentId || args.branchId;
+
     for (const entry of args.entries) {
-      const recordId = `attrec-${args.departmentId}-${args.sessionDate}-${entry.memberId}`.slice(0, 120);
+      const recordId = `attrec-${scopeKey}-${args.sessionDate}-${entry.memberId}`.slice(0, 120);
       await db
         .insert(attendanceRecords)
         .values({
           recordId,
           branchId: args.branchId,
-          departmentId: args.departmentId,
+          departmentId: args.departmentId || '',
           sessionDate: args.sessionDate,
           serviceTitle: args.serviceTitle.trim().slice(0, 120) || 'Department Meeting',
           memberId: entry.memberId,
@@ -559,8 +612,35 @@ export async function recordAttendanceBatchSql(args: {
             serviceTitle: args.serviceTitle.trim().slice(0, 120) || 'Department Meeting',
           },
         });
+
+      if (entry.status === 'present') {
+        presentIds.push(entry.memberId);
+      }
     }
-    return { savedCount };
+
+    // Automatically update lastAttendedAt & reactivate / reset follow-up for PRESENT members
+    const attendedAt =
+      args.sessionDate && /^\d{4}-\d{2}-\d{2}$/.test(args.sessionDate)
+        ? new Date(`${args.sessionDate}T10:00:00.000Z`)
+        : new Date();
+    if (presentIds.length > 0) {
+      await db
+        .update(members)
+        .set({
+          lastAttendedAt: attendedAt,
+          oneMonthFollowupSentAt: null,
+          status: 'active',
+          updatedAt: new Date(),
+        })
+        .where(
+          or(
+            inArray(members.firestoreId, presentIds),
+            inArray(members.memberCode, presentIds)
+          )
+        );
+    }
+
+    return { savedCount, presentUpdatedCount: presentIds.length };
   } catch (error) {
     console.error('Database recordAttendanceBatchSql failed:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
@@ -572,8 +652,13 @@ export async function upsertScheduledEmailSql(args: {
   branchId: string;
   branchName: string;
   branchCode?: string;
-  departmentId: string;
-  departmentName: string;
+  departmentId?: string;
+  departmentName?: string;
+  audienceType?: string;
+  includeInactive?: boolean;
+  sourceType?: string;
+  recipientCount?: number;
+  recipientEmails?: Array<{ name: string; email: string }>;
   subject: string;
   message: string;
   meetingDate: string;
@@ -582,34 +667,53 @@ export async function upsertScheduledEmailSql(args: {
   recurrence: string;
   nextRunAt: string;
   status: string;
+  lastError?: string;
+  lastSentCount?: number;
   createdByUid?: string;
   createdByEmail?: string;
   createdByName?: string;
 }) {
   try {
-    await upsertDepartmentSql({
-      departmentId: args.departmentId,
-      branchId: args.branchId,
-      branchName: args.branchName,
-      branchCode: args.branchCode,
-      name: args.departmentName,
-      status: 'active',
-    });
+    if (args.branchId && args.branchId !== 'all') {
+      await ensureBranchExistsSql(args.branchId, args.branchName, args.branchCode);
+    }
+    if (args.departmentId && args.departmentName && args.branchId !== 'all') {
+      await upsertDepartmentSql({
+        departmentId: args.departmentId,
+        branchId: args.branchId,
+        branchName: args.branchName,
+        branchCode: args.branchCode,
+        name: args.departmentName,
+        status: 'active',
+      });
+    }
 
     if (args.createdByUid) {
       await ensureSqlUser(args.createdByUid, args.createdByEmail || '', args.createdByName || '');
     }
 
     const nextDate = !Number.isNaN(Date.parse(args.nextRunAt)) ? new Date(args.nextRunAt) : new Date();
+    const recJson = Array.isArray(args.recipientEmails)
+      ? JSON.stringify(args.recipientEmails.slice(0, 500))
+      : undefined;
 
     const [row] = await db
       .insert(scheduledEmails)
       .values({
         scheduleKey: args.scheduleKey,
         branchId: args.branchId,
-        branchName: args.branchName.slice(0, 120),
-        departmentId: args.departmentId,
-        departmentName: args.departmentName.slice(0, 120),
+        branchName: (args.branchName || 'GraceLove Chapel').slice(0, 120),
+        departmentId: (args.departmentId || '').slice(0, 128),
+        departmentName: (args.departmentName || '').slice(0, 120),
+        audienceType: (args.audienceType || (args.departmentId ? 'department' : 'all_active')).slice(0, 40),
+        includeInactive: Boolean(args.includeInactive),
+        sourceType: (args.sourceType || 'department_reminder').slice(0, 40),
+        recipientCount: String(
+          typeof args.recipientCount === 'number'
+            ? args.recipientCount
+            : args.recipientEmails?.length || 0
+        ),
+        recipientEmailsJson: recJson || '[]',
         subject: args.subject.slice(0, 140),
         message: args.message.slice(0, 2000),
         meetingDate: args.meetingDate.slice(0, 20),
@@ -617,12 +721,22 @@ export async function upsertScheduledEmailSql(args: {
         venue: (args.venue || '').slice(0, 160),
         recurrence: args.recurrence || 'once',
         nextRunAt: nextDate,
+        lastSentCount: String(args.lastSentCount || 0),
+        lastError: (args.lastError || '').slice(0, 300),
         status: args.status || 'active',
         createdByUid: args.createdByUid || null,
       })
       .onConflictDoUpdate({
         target: scheduledEmails.scheduleKey,
         set: {
+          branchName: (args.branchName || 'GraceLove Chapel').slice(0, 120),
+          audienceType: (args.audienceType || (args.departmentId ? 'department' : 'all_active')).slice(0, 40),
+          includeInactive: Boolean(args.includeInactive),
+          sourceType: (args.sourceType || 'department_reminder').slice(0, 40),
+          ...(typeof args.recipientCount === 'number'
+            ? { recipientCount: String(args.recipientCount) }
+            : {}),
+          ...(recJson ? { recipientEmailsJson: recJson } : {}),
           subject: args.subject.slice(0, 140),
           message: args.message.slice(0, 2000),
           meetingDate: args.meetingDate.slice(0, 20),
@@ -630,6 +744,10 @@ export async function upsertScheduledEmailSql(args: {
           venue: (args.venue || '').slice(0, 160),
           recurrence: args.recurrence || 'once',
           nextRunAt: nextDate,
+          ...(typeof args.lastSentCount === 'number'
+            ? { lastSentCount: String(args.lastSentCount), lastSentAt: new Date() }
+            : {}),
+          ...(typeof args.lastError === 'string' ? { lastError: args.lastError.slice(0, 300) } : {}),
           status: args.status || 'active',
         },
       })
@@ -646,28 +764,77 @@ export async function listDueScheduledEmailsSql(now = new Date()) {
     return await db
       .select()
       .from(scheduledEmails)
-      .where(and(eq(scheduledEmails.status, 'active'), lte(scheduledEmails.nextRunAt, now)))
+      .where(
+        and(
+          inArray(scheduledEmails.status, ['active', 'SCHEDULED', 'QUEUED']),
+          lte(scheduledEmails.nextRunAt, now)
+        )
+      )
       .orderBy(scheduledEmails.nextRunAt)
-      .limit(25);
+      .limit(35);
   } catch (error) {
     console.error('Database listDueScheduledEmailsSql failed:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
 }
 
-export async function getDepartmentRecipientsSql(departmentId: string) {
+export async function listAllScheduledEmailsSql(branchIds?: string[] | null) {
+  try {
+    const rows =
+      branchIds && branchIds.length > 0
+        ? await db
+            .select()
+            .from(scheduledEmails)
+            .where(inArray(scheduledEmails.branchId, branchIds))
+            .orderBy(desc(scheduledEmails.createdAt))
+            .limit(150)
+        : await db
+            .select()
+            .from(scheduledEmails)
+            .orderBy(desc(scheduledEmails.createdAt))
+            .limit(150);
+    return rows;
+  } catch (error) {
+    console.error('Database listAllScheduledEmailsSql failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function getDepartmentRecipientsSql(departmentId: string, includeInactive = false) {
   try {
     const rows = await db
       .select({
+        memberId: departmentMemberships.memberId,
         name: departmentMemberships.memberName,
         email: departmentMemberships.memberEmail,
       })
       .from(departmentMemberships)
       .where(eq(departmentMemberships.departmentId, departmentId));
 
+    // Check members table status so inactive members are excluded unless opted-in
+    const memberIds = rows.map((r) => r.memberId).filter(Boolean);
+    const statusByMemberId = new Map<string, string>();
+    if (memberIds.length > 0) {
+      const mRows = await db
+        .select({
+          firestoreId: members.firestoreId,
+          status: members.status,
+          email: members.email,
+        })
+        .from(members)
+        .where(inArray(members.firestoreId, memberIds));
+      for (const m of mRows) {
+        if (m.firestoreId) statusByMemberId.set(m.firestoreId, m.status);
+      }
+    }
+
     const seen = new Set<string>();
     const recipients: Array<{ name: string; email: string }> = [];
     for (const r of rows) {
+      const st = statusByMemberId.get(r.memberId);
+      if (st === 'archived' || st === 'transferred') continue;
+      if (!includeInactive && st === 'inactive') continue;
+
       const email = normalizeEmail(r.email);
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
       if (seen.has(email)) continue;
@@ -679,6 +846,41 @@ export async function getDepartmentRecipientsSql(departmentId: string) {
     console.error('Database getDepartmentRecipientsSql failed:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
+}
+
+export async function resolveScheduledEmailRecipientsSql(row: {
+  branchId: string;
+  departmentId: string;
+  audienceType: string;
+  includeInactive: boolean;
+  recipientEmailsJson?: string | null;
+}) {
+  // If explicit recipient snapshot was stored (e.g. leadership or attendance follow-up), use it cleanly
+  const snapshot = parseRecipientEmailsJson(row.recipientEmailsJson);
+  if (snapshot.length > 0) return snapshot;
+
+  if (row.audienceType === 'department' && row.departmentId) {
+    return getDepartmentRecipientsSql(row.departmentId, row.includeInactive);
+  }
+
+  // Otherwise resolve from active members in branch (or all branches when branchId === 'all')
+  const mRows =
+    row.branchId && row.branchId !== 'all'
+      ? await db.select().from(members).where(eq(members.branchId, row.branchId))
+      : await db.select().from(members);
+
+  const seen = new Set<string>();
+  const recipients: Array<{ name: string; email: string }> = [];
+  for (const m of mRows) {
+    if (m.status === 'archived' || m.status === 'transferred') continue;
+    if (!row.includeInactive && m.status !== 'active') continue;
+    const email = normalizeEmail(m.email);
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
+    if (seen.has(email)) continue;
+    seen.add(email);
+    recipients.push({ name: `${m.firstName} ${m.lastName}`.trim(), email });
+  }
+  return recipients;
 }
 
 export async function updateScheduledEmailResultSql(args: {
@@ -704,5 +906,38 @@ export async function updateScheduledEmailResultSql(args: {
   } catch (error) {
     console.error('Database updateScheduledEmailResultSql failed:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function insertActivityLogSql(args: {
+  logId?: string;
+  branchId: string;
+  actorUid?: string;
+  actorEmail?: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  summary: string;
+}) {
+  const logId = args.logId || `sqllog-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    const [row] = await db
+      .insert(activityLogs)
+      .values({
+        logId,
+        branchId: args.branchId || 'headquarters',
+        actorUid: args.actorUid || 'system-cron',
+        actorEmail: args.actorEmail || 'automation@gracelove.local',
+        action: args.action.slice(0, 80),
+        targetType: args.targetType.slice(0, 60),
+        targetId: args.targetId.slice(0, 128),
+        summary: args.summary.slice(0, 300),
+      })
+      .onConflictDoNothing({ target: activityLogs.logId })
+      .returning();
+    return row || null;
+  } catch (error) {
+    console.error('Database insertActivityLogSql failed:', error);
+    return null;
   }
 }

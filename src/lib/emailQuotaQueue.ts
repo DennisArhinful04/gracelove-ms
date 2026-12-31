@@ -11,6 +11,7 @@ export const BREVO_FREE_DAILY_LIMIT = 300;
 export const BREVO_SMTP_ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
 export const BREVO_ACCOUNT_ENDPOINT = 'https://api.brevo.com/v3/account';
 export const BREVO_SENDERS_ENDPOINT = 'https://api.brevo.com/v3/senders';
+export const BREVO_WEBHOOKS_ENDPOINT = 'https://api.brevo.com/v3/webhooks';
 
 export const PRIORITY_RANKS: Record<EmailQueuePriority, number> = {
   critical: 1,
@@ -124,6 +125,159 @@ export function planQuotaDispatch<T extends PrioritizableQueueEntry>(
   };
 }
 
+export type EmailSubmissionOutcome =
+  | 'accepted'
+  | 'definite_rejection'
+  | 'temporary_error'
+  | 'uncertain_timeout'
+  | 'quota_limited';
+
+const EMAIL_FORMAT_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const CONSUMER_FREEMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.co.uk',
+  'hotmail.com',
+  'outlook.com',
+  'live.com',
+  'icloud.com',
+  'aol.com',
+  'protonmail.com',
+]);
+
+/**
+ * Returns true if the sender address uses a consumer freemail domain (e.g. @gmail.com)
+ * which frequently fails DMARC alignment or triggers spam filtering on transactional relays.
+ */
+export function isConsumerFreemailDomain(email?: string | null): boolean {
+  if (!email) return false;
+  const domain = email.trim().toLowerCase().split('@')[1] || '';
+  return CONSUMER_FREEMAIL_DOMAINS.has(domain);
+}
+
+/**
+ * Deterministic idempotency key per (event, recipient, notificationType, version).
+ * Prevents duplicate submissions and wasted Brevo credits on retries/double-clicks.
+ */
+export function buildEmailIdempotencyKey(
+  eventId: string,
+  recipientId: string,
+  notificationType: string,
+  versionTag?: string | number
+): string {
+  const cleanEvent = String(eventId || 'evt').trim().replace(/[^a-zA-Z0-9_.-]/g, '-');
+  const cleanRecipient = String(recipientId || 'rcp').trim().toLowerCase().replace(/[^a-zA-Z0-9_.@-]/g, '-');
+  const cleanType = String(notificationType || 'invitation').trim().replace(/[^a-zA-Z0-9_.-]/g, '-');
+  const base = `${cleanEvent}:${cleanRecipient}:${cleanType}`;
+  if (versionTag !== undefined && versionTag !== '') {
+    return `${base}:v${String(versionTag).trim().replace(/[^a-zA-Z0-9_.-]/g, '-')}`.slice(0, 180);
+  }
+  return base.slice(0, 180);
+}
+
+export interface DeduplicateRecipientsResult<T> {
+  unique: T[];
+  skippedInvalid: number;
+  skippedDuplicate: number;
+}
+
+/**
+ * Filters out empty/invalid emails and deduplicates case-insensitively before calling Brevo.
+ */
+export function deduplicateRecipients<T extends { email?: string | null }>(
+  recipients: T[]
+): DeduplicateRecipientsResult<T> {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  let skippedInvalid = 0;
+  let skippedDuplicate = 0;
+
+  for (const r of recipients) {
+    const normalized = (r.email || '').trim().toLowerCase();
+    if (!normalized || !EMAIL_FORMAT_RE.test(normalized)) {
+      skippedInvalid += 1;
+      continue;
+    }
+    if (seen.has(normalized)) {
+      skippedDuplicate += 1;
+      continue;
+    }
+    seen.add(normalized);
+    unique.push(r);
+  }
+
+  return { unique, skippedInvalid, skippedDuplicate };
+}
+
+/**
+ * Determines whether a delivery record may be safely retried without risking
+ * duplicate sends or unnecessary credit consumption.
+ * NEVER auto-retry accepted, sent, delivered, processing, or uncertain_timeout records.
+ */
+export function canSafelyRetryStatus(
+  status: InvitationDeliveryStatus,
+  submissionOutcome?: EmailSubmissionOutcome | string | null
+): boolean {
+  if (
+    status === 'accepted' ||
+    status === 'sent' ||
+    status === 'delivered' ||
+    status === 'processing' ||
+    status === 'complaint' ||
+    status === 'cancelled' ||
+    status === 'skipped'
+  ) {
+    return false;
+  }
+  if (submissionOutcome === 'uncertain_timeout' || submissionOutcome === 'accepted') {
+    return false;
+  }
+  if (status === 'failed' || status === 'deferred') {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Status precedence prevents delayed webhook events (e.g. a late "sent"/"request")
+ * from overwriting stronger or terminal delivery outcomes (e.g. "delivered", "bounced", "complaint").
+ */
+const DELIVERY_STATUS_RANK: Record<InvitationDeliveryStatus, number> = {
+  cancelled: 100,
+  skipped: 100,
+  complaint: 95,
+  blocked: 90,
+  bounced: 85,
+  delivered: 80,
+  failed: 70,
+  deferred: 50,
+  sent: 40,
+  accepted: 30,
+  processing: 20,
+  awaiting_provider: 10,
+  queued: 5,
+};
+
+export function shouldAdvanceDeliveryStatus(
+  currentStatus: InvitationDeliveryStatus | string | null | undefined,
+  nextStatus: InvitationDeliveryStatus
+): boolean {
+  if (!currentStatus) return true;
+  const cur = currentStatus as InvitationDeliveryStatus;
+  if (!(cur in DELIVERY_STATUS_RANK)) return true;
+  // Allow retrying a failed record to re-enter accepted/processing/sent/delivered
+  if (cur === 'failed' && (nextStatus === 'queued' || nextStatus === 'processing' || nextStatus === 'accepted' || nextStatus === 'sent' || nextStatus === 'delivered')) {
+    return true;
+  }
+  // Allow a deferred message to advance to delivered, bounced, blocked, complaint, or failed
+  if (cur === 'deferred' && DELIVERY_STATUS_RANK[nextStatus] > DELIVERY_STATUS_RANK.deferred) {
+    return true;
+  }
+  return DELIVERY_STATUS_RANK[nextStatus] >= DELIVERY_STATUS_RANK[cur];
+}
+
 export function shouldCountAsSentToday(
   invitation: Pick<EventInvitation, 'deliveryStatus' | 'sentAt'>,
   todayKey: string = getUtcDateKey()
@@ -133,8 +287,12 @@ export function shouldCountAsSentToday(
   }
   return (
     invitation.deliveryStatus === 'accepted' ||
+    invitation.deliveryStatus === 'sent' ||
     invitation.deliveryStatus === 'delivered' ||
-    invitation.deliveryStatus === 'bounced'
+    invitation.deliveryStatus === 'deferred' ||
+    invitation.deliveryStatus === 'bounced' ||
+    invitation.deliveryStatus === 'blocked' ||
+    invitation.deliveryStatus === 'complaint'
   );
 }
 
@@ -207,7 +365,8 @@ export interface BrevoWebhookUpdate {
 }
 
 /**
- * Maps official Brevo transactional webhook event names to GraceLove invitation updates.
+ * Maps official Brevo transactional webhook event names to GraceLove delivery updates.
+ * Distinct statuses ensure bounces, blocks, spam complaints, and deferrals are never masked.
  */
 export function mapBrevoWebhookEvent(
   eventName: string,
@@ -215,24 +374,48 @@ export function mapBrevoWebhookEvent(
   reason?: string
 ): BrevoWebhookUpdate | null {
   const normalized = (eventName || '').trim().toLowerCase();
+  const cleanReason = reason ? reason.trim().slice(0, 220) : '';
   switch (normalized) {
+    case 'request':
+    case 'sent':
+      return {
+        deliveryStatus: 'sent',
+      };
     case 'delivered':
       return {
         deliveryStatus: 'delivered',
         deliveredAt: timestampIso,
       };
     case 'hard_bounce':
+    case 'hardbounce':
     case 'soft_bounce':
+    case 'softbounce':
     case 'invalid_email':
-    case 'blocked':
-    case 'spam':
+    case 'invalid':
       return {
         deliveryStatus: 'bounced',
         bouncedAt: timestampIso,
-        errorMessage: reason ? `Brevo ${normalized}: ${reason.slice(0, 180)}` : `Brevo ${normalized}`,
+        errorMessage: cleanReason ? `Brevo ${normalized}: ${cleanReason}` : `Brevo ${normalized}`,
+      };
+    case 'blocked':
+      return {
+        deliveryStatus: 'blocked',
+        bouncedAt: timestampIso,
+        errorMessage: cleanReason ? `Brevo blocked: ${cleanReason}` : 'Brevo blocked recipient',
+      };
+    case 'spam':
+    case 'complaint':
+    case 'unsubscribed':
+      return {
+        deliveryStatus: 'complaint',
+        bouncedAt: timestampIso,
+        errorMessage: cleanReason ? `Brevo ${normalized}: ${cleanReason}` : `Brevo ${normalized}`,
       };
     case 'opened':
     case 'unique_opened':
+    case 'uniqueopened':
+    case 'first_opening':
+    case 'loaded_by_proxy':
       return {
         openedAt: timestampIso,
       };
@@ -242,12 +425,13 @@ export function mapBrevoWebhookEvent(
       };
     case 'deferred':
       return {
-        errorMessage: reason ? `Brevo deferred: ${reason.slice(0, 180)}` : 'Brevo temporarily deferred delivery',
+        deliveryStatus: 'deferred',
+        errorMessage: cleanReason ? `Brevo deferred: ${cleanReason}` : 'Brevo temporarily deferred delivery',
       };
     case 'error':
       return {
         deliveryStatus: 'failed',
-        errorMessage: reason ? `Brevo error: ${reason.slice(0, 180)}` : 'Brevo delivery error',
+        errorMessage: cleanReason ? `Brevo error: ${cleanReason}` : 'Brevo delivery error',
       };
     default:
       return null;

@@ -192,21 +192,20 @@
         },
         "photoURL": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 1000
+        },
+        "photoStoragePath": {
+          "type": "string",
+          "maxLength": 300
         },
         "role": {
           "type": "string",
           "enum": [
             "super_admin",
-            "head_office_admin",
-            "general_overseer",
             "branch_pastor",
-            "branch_admin",
             "financial_secretary",
-            "treasurer",
             "general_secretary",
             "department_head",
-            "attendance_officer",
             "general_member"
           ]
         },
@@ -280,12 +279,27 @@
             "branch_activated",
             "branch_deactivated",
             "branch_archived",
-            "user_access_updated"
+            "user_access_updated",
+            "member_created",
+            "member_updated",
+            "member_transferred",
+            "member_archived",
+            "member_auto_inactivated",
+            "attendance_followup_sent",
+            "attendance_automation_run",
+            "communication_scheduled",
+            "communication_sent",
+            "scheduled_email_created",
+            "scheduled_email_updated",
+            "department_email_sent",
+            "profile_photo_updated",
+            "profile_photo_removed",
+            "notification_preferences_updated"
           ]
         },
         "targetType": {
           "type": "string",
-          "enum": ["church", "branch", "user"]
+          "enum": ["church", "branch", "user", "member", "scheduled_email", "announcement", "attendance"]
         },
         "targetId": {
           "type": "string",

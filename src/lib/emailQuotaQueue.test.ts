@@ -4,13 +4,18 @@ import fs from 'node:fs';
 import {
   BREVO_FREE_DAILY_LIMIT,
   buildBrevoEmailPayload,
+  buildEmailIdempotencyKey,
   calculateQuotaSummary,
+  canSafelyRetryStatus,
   compareQueueItems,
+  deduplicateRecipients,
   getNextQuotaResetIso,
   getPriorityForCampaignType,
   getUtcDateKey,
+  isConsumerFreemailDomain,
   mapBrevoWebhookEvent,
   planQuotaDispatch,
+  shouldAdvanceDeliveryStatus,
   shouldCountAsSentToday,
 } from './emailQuotaQueue';
 
@@ -130,7 +135,106 @@ test('mapBrevoWebhookEvent maps Brevo transactional statuses accurately', () => 
     mapBrevoWebhookEvent('error', '2026-12-29T12:03:00Z', 'Rejected')?.deliveryStatus,
     'failed'
   );
+  assert.equal(
+    mapBrevoWebhookEvent('request', '2026-12-29T12:03:00Z')?.deliveryStatus,
+    'sent'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('sent', '2026-12-29T12:03:00Z')?.deliveryStatus,
+    'sent'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('deferred', '2026-12-29T12:03:00Z', '421 busy')?.deliveryStatus,
+    'deferred'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('soft_bounce', '2026-12-29T12:03:00Z', 'Temp fail')?.deliveryStatus,
+    'bounced'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('invalid_email', '2026-12-29T12:03:00Z')?.deliveryStatus,
+    'bounced'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('blocked', '2026-12-29T12:03:00Z', 'Blacklist')?.deliveryStatus,
+    'blocked'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('spam', '2026-12-29T12:03:00Z')?.deliveryStatus,
+    'complaint'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('complaint', '2026-12-29T12:03:00Z')?.deliveryStatus,
+    'complaint'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('hardBounce', '2026-12-29T12:00:00Z', 'Permanent fail')?.deliveryStatus,
+    'bounced'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('softBounce', '2026-12-29T12:03:00Z', 'Temp fail')?.deliveryStatus,
+    'bounced'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('invalid', '2026-12-29T12:03:00Z')?.deliveryStatus,
+    'bounced'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('uniqueOpened', '2026-12-29T12:01:00Z')?.openedAt,
+    '2026-12-29T12:01:00Z'
+  );
+  assert.equal(
+    mapBrevoWebhookEvent('first_opening', '2026-12-29T12:01:00Z')?.openedAt,
+    '2026-12-29T12:01:00Z'
+  );
   assert.equal(mapBrevoWebhookEvent('unknown_event'), null);
+});
+
+test('Email reliability helpers enforce deduplication, idempotency keys, safe retries, status precedence, and freemail detection', () => {
+  assert.equal(isConsumerFreemailDomain('gracelovechapelghana@gmail.com'), true);
+  assert.equal(isConsumerFreemailDomain('ADMIN@YAHOO.COM'), true);
+  assert.equal(isConsumerFreemailDomain('events@gracelovechapel.org'), false);
+  assert.equal(isConsumerFreemailDomain(''), false);
+
+  const key1 = buildEmailIdempotencyKey('evt-1', 'Member@Example.com', 'invitation', 2);
+  const key2 = buildEmailIdempotencyKey('evt-1', 'member@example.com', 'invitation', 2);
+  assert.equal(key1, key2);
+  assert.ok(key1.includes('evt-1'));
+  assert.ok(key1.includes(':v2'));
+
+  const deduped = deduplicateRecipients([
+    { email: 'Alice@Example.com' },
+    { email: '  alice@example.com  ' },
+    { email: 'not-an-email' },
+    { email: '' },
+    { email: null },
+    { email: 'bob@example.com' },
+  ]);
+  assert.equal(deduped.unique.length, 2);
+  assert.equal(deduped.skippedDuplicate, 1);
+  assert.equal(deduped.skippedInvalid, 3);
+
+  // Never retry accepted, sent, delivered, processing, complaint, cancelled, skipped, or uncertain_timeout
+  assert.equal(canSafelyRetryStatus('accepted'), false);
+  assert.equal(canSafelyRetryStatus('sent'), false);
+  assert.equal(canSafelyRetryStatus('delivered'), false);
+  assert.equal(canSafelyRetryStatus('processing'), false);
+  assert.equal(canSafelyRetryStatus('complaint'), false);
+  assert.equal(canSafelyRetryStatus('cancelled'), false);
+  assert.equal(canSafelyRetryStatus('skipped'), false);
+  assert.equal(canSafelyRetryStatus('failed', 'uncertain_timeout'), false);
+  assert.equal(canSafelyRetryStatus('failed', 'accepted'), false);
+  assert.equal(canSafelyRetryStatus('failed', 'definite_rejection'), true);
+  assert.equal(canSafelyRetryStatus('deferred', 'temporary_error'), true);
+
+  // Status precedence prevents stale "sent"/"request" from downgrading delivered/bounced/complaint
+  assert.equal(shouldAdvanceDeliveryStatus('delivered', 'sent'), false);
+  assert.equal(shouldAdvanceDeliveryStatus('bounced', 'sent'), false);
+  assert.equal(shouldAdvanceDeliveryStatus('complaint', 'delivered'), false);
+  assert.equal(shouldAdvanceDeliveryStatus('accepted', 'delivered'), true);
+  assert.equal(shouldAdvanceDeliveryStatus('sent', 'bounced'), true);
+  assert.equal(shouldAdvanceDeliveryStatus('deferred', 'delivered'), true);
+  assert.equal(shouldAdvanceDeliveryStatus('failed', 'accepted'), true);
 });
 
 test('shouldCountAsSentToday counts only real provider-accepted/delivered/bounced sends for matching UTC day', () => {
@@ -156,22 +260,46 @@ test('shouldCountAsSentToday counts only real provider-accepted/delivered/bounce
   );
 });
 
-test('Zero SendGrid or Resend remnants remain in server, Cloud Functions, or .env.example', () => {
+test('Server-side email provider is strictly Brevo-only with zero Resend references or client-bundle secret leaks', () => {
   const server = fs.readFileSync('server.ts', 'utf8');
   const fn = fs.readFileSync('functions/index.ts', 'utf8');
   const envEx = fs.readFileSync('.env.example', 'utf8');
   const rules = fs.readFileSync('firestore.rules', 'utf8');
+  const viteCfg = fs.readFileSync('vite.config.ts', 'utf8');
+  const membersAuto = fs.readFileSync('src/db/membersAndAutomations.ts', 'utf8');
+  const deployMd = fs.readFileSync('DEPLOY.md', 'utf8');
+
+  for (const [label, content] of [
+    ['server.ts', server],
+    ['functions/index.ts', fn],
+    ['.env.example', envEx],
+    ['src/db/membersAndAutomations.ts', membersAuto],
+    ['DEPLOY.md', deployMd],
+  ]) {
+    assert.ok(!/sendgrid/i.test(content), `${label} must not reference SendGrid`);
+    assert.ok(!/svix/i.test(content), `${label} must not reference Svix`);
+    assert.ok(!/RESEND_API_KEY|api\.resend\.com|onboarding@resend\.dev/i.test(content), `${label} must not reference Resend`);
+  }
 
   for (const [label, content] of [
     ['server.ts', server],
     ['functions/index.ts', fn],
     ['.env.example', envEx],
   ]) {
-    assert.ok(!/sendgrid/i.test(content), `${label} must not reference SendGrid`);
-    assert.ok(!/resend/i.test(content), `${label} must not reference Resend`);
-    assert.ok(!/svix/i.test(content), `${label} must not reference Svix`);
-    assert.ok(content.includes('BREVO_API_KEY'), `${label} must use BREVO_API_KEY`);
+    assert.ok(content.includes('BREVO_API_KEY'), `${label} must support BREVO_API_KEY`);
   }
+
+  assert.ok(server.includes('AUTH_SECRET'), 'server.ts must support AUTH_SECRET');
+  assert.ok(envEx.includes('AUTH_SECRET'), '.env.example must document AUTH_SECRET');
+  assert.ok(envEx.includes('EMAIL_FROM='), '.env.example must document EMAIL_FROM');
+  assert.ok(envEx.includes('IMAGEKIT_PRIVATE_KEY='), '.env.example must document IMAGEKIT_PRIVATE_KEY');
+  assert.ok(!viteCfg.includes('RESEND_API_KEY'), 'vite.config.ts must never expose RESEND_API_KEY');
+  assert.ok(!viteCfg.includes('BREVO_API_KEY'), 'vite.config.ts must never expose BREVO_API_KEY');
+  assert.ok(!viteCfg.includes('IMAGEKIT_PRIVATE_KEY'), 'vite.config.ts must never expose IMAGEKIT_PRIVATE_KEY');
+  assert.ok(!viteCfg.includes('AUTH_SECRET'), 'vite.config.ts must never expose AUTH_SECRET');
+  assert.ok(!viteCfg.includes('EMAIL_WEBHOOK_SECRET'), 'vite.config.ts must never expose EMAIL_WEBHOOK_SECRET');
+  assert.ok(!viteCfg.includes('DATABASE_URL'), 'vite.config.ts must never expose DATABASE_URL');
+  assert.ok(!viteCfg.includes('CRON_SECRET'), 'vite.config.ts must never expose CRON_SECRET');
 
   assert.ok(rules.includes('match /emailUsageDaily/{dateKey}'));
   assert.ok(rules.includes('match /emailQueue/{queueId}'));

@@ -23,7 +23,7 @@ import {
   hasDuplicateCampaign,
 } from '../lib/eventAutomationUtils';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { isHQViewer } from '../lib/rbac';
+import { isActiveAccount, isHQViewer } from '../lib/rbac';
 import type {
   CampaignType,
   Church,
@@ -93,10 +93,120 @@ export interface BrevoConnectionCheckResult {
   senderEmail?: string;
   senderFound?: boolean;
   senderActive?: boolean;
+  isConsumerFreemailSender?: boolean;
+  webhookSecretConfigured?: boolean;
+  webhookRegisteredOnBrevo?: boolean;
+  registeredWebhooksCount?: number;
+  webhookMatchingUrl?: string | null;
+  expectedWebhookUrl?: string;
   dailyLimit?: number;
   message?: string;
   error?: string;
   code?: string;
+}
+
+export interface ServerDeliveryRecord {
+  id: number;
+  idempotencyKey: string;
+  providerMessageId: string;
+  campaignId: string;
+  eventId: string;
+  branchId: string;
+  memberId: string;
+  memberName: string;
+  recipientEmail: string;
+  notificationType: string;
+  provider: string;
+  status: EventInvitation['deliveryStatus'];
+  submissionOutcome: string;
+  failureReason: string;
+  attemptCount: number;
+  lastWebhookEvent: string;
+  sentAt: string;
+  deliveredAt: string;
+  bouncedAt: string;
+  openedAt: string;
+  clickedAt: string;
+  updatedAt?: string;
+}
+
+export interface ServerWebhookEvent {
+  id: number;
+  provider: string;
+  eventName: string;
+  providerMessageId: string;
+  recipientEmail: string;
+  reason: string;
+  eventTimestamp: string;
+  matchedRecordId: string;
+  createdAt?: string;
+}
+
+export async function fetchServerEmailDeliveryRecords(filters?: {
+  eventId?: string;
+  campaignId?: string;
+}): Promise<{ records: ServerDeliveryRecord[]; webhookEvents: ServerWebhookEvent[] }> {
+  try {
+    const headers = await getBearerHeader();
+    const params = new URLSearchParams();
+    if (filters?.eventId) params.set('eventId', filters.eventId);
+    if (filters?.campaignId) params.set('campaignId', filters.campaignId);
+    const resp = await fetch(`/api/email/delivery-records?${params.toString()}`, { headers });
+    if (!resp.ok) return { records: [], webhookEvents: [] };
+    const data = (await resp.json()) as {
+      records?: ServerDeliveryRecord[];
+      webhookEvents?: ServerWebhookEvent[];
+    };
+    return {
+      records: Array.isArray(data.records) ? data.records : [],
+      webhookEvents: Array.isArray(data.webhookEvents) ? data.webhookEvents : [],
+    };
+  } catch {
+    return { records: [], webhookEvents: [] };
+  }
+}
+
+export async function retryFailedEmailRecord(args: {
+  recordId: number;
+  event: ChurchEvent;
+  church: Church | null;
+  branchName: string;
+  sentTodayBaseline?: number;
+}): Promise<{ ok: boolean; error?: string | null }> {
+  const headers = await getBearerHeader();
+  const resp = await fetch('/api/email/retry-failed', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(args),
+  });
+  const data = (await resp.json()) as { ok?: boolean; error?: string | null };
+  if (!resp.ok) {
+    return { ok: false, error: data.error || 'Safe retry rejected by server.' };
+  }
+  return { ok: Boolean(data.ok), error: data.error || null };
+}
+
+export async function sendAccountStatusNotificationEmail(args: {
+  toEmail: string;
+  displayName: string;
+  status: string;
+  roleLabel: string;
+  branchNames: string[];
+  reason?: string;
+}): Promise<{ sent: boolean; reason?: string | null }> {
+  try {
+    const headers = await getBearerHeader();
+    const resp = await fetch('/api/email/notify-account-status', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(args),
+    });
+    if (!resp.ok) return { sent: false, reason: 'Notification endpoint unavailable' };
+    const data = (await resp.json()) as { sent?: boolean; reason?: string | null };
+    return { sent: Boolean(data.sent), reason: data.reason || null };
+  } catch {
+    return { sent: false, reason: 'Network error sending notification email' };
+  }
 }
 
 export async function verifyBrevoConnection(): Promise<BrevoConnectionCheckResult> {
@@ -106,6 +216,27 @@ export async function verifyBrevoConnection(): Promise<BrevoConnectionCheckResul
     headers,
   });
   return (await resp.json()) as BrevoConnectionCheckResult;
+}
+
+export async function registerBrevoWebhook(): Promise<{
+  ok: boolean;
+  updated?: boolean;
+  webhookId?: number | null;
+  url?: string;
+  error?: string;
+}> {
+  const headers = await getBearerHeader();
+  const resp = await fetch('/api/email/register-brevo-webhook', {
+    method: 'POST',
+    headers,
+  });
+  return (await resp.json()) as {
+    ok: boolean;
+    updated?: boolean;
+    webhookId?: number | null;
+    url?: string;
+    error?: string;
+  };
 }
 
 export async function sendTestEventEmail(args: {
@@ -208,7 +339,7 @@ function buildScopedCollectionQuery(colName: string, user: UserProfile, max = 25
   if (isHQViewer(user)) {
     return query(collection(db, colName), where('churchId', '==', CHURCH_ID), limit(max));
   }
-  if (user.accountStatus !== 'active' || user.branchIds.length === 0) return null;
+  if (!isActiveAccount(user) || user.branchIds.length === 0) return null;
   const branches =
     colName === 'eventNotificationCampaigns'
       ? Array.from(new Set(['all', ...user.branchIds.slice(0, 29)]))
@@ -525,7 +656,7 @@ export async function executeEventCampaign(args: {
     nextResetAt?: string;
     results?: Array<{
       memberId: string;
-      status: 'accepted' | 'failed' | 'deferred_quota';
+      status: 'accepted' | 'failed' | 'deferred_quota' | 'skipped';
       providerMessageId?: string;
       error?: string;
     }>;
@@ -660,6 +791,8 @@ export async function executeEventCampaign(args: {
         ? 'accepted'
         : r?.status === 'deferred_quota'
         ? 'queued'
+        : r?.status === 'skipped'
+        ? 'skipped'
         : 'failed';
 
     batch.set(doc(db, 'eventInvitations', invId), {

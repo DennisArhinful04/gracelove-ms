@@ -63,20 +63,23 @@ const hqAdmin: UserProfile = {
   updatedAt: null,
 };
 
-const overseer: UserProfile = {
+const finSecretary: UserProfile = {
   ...hqAdmin,
-  uid: 'hq-overseer',
-  role: 'general_overseer',
-  canCreate: false,
-  canEdit: false,
+  uid: 'duase-fin',
+  email: 'duase.fin@example.org',
+  role: 'financial_secretary',
+  branchIds: ['duase'],
+  canCreate: true,
+  canEdit: true,
+  canApprove: false,
   canArchive: false,
 };
 
 const duaseAdmin: UserProfile = {
   ...hqAdmin,
-  uid: 'duase-admin',
-  email: 'duase.admin@example.org',
-  role: 'branch_admin',
+  uid: 'duase-pastor',
+  email: 'duase.pastor@example.org',
+  role: 'branch_pastor',
   branchIds: ['duase'],
   canCreate: true,
   canEdit: true,
@@ -182,10 +185,10 @@ test('Audit 3: Branch-specific isolation keeps Duase admin out of KNUST and test
   assert.equal(canEditBranch(duaseAdmin, branches[1]), false); // knust
   assert.equal(canEditBranch(duaseAdmin, branches[2]), false); // audit-test
 
-  // HQ General Overseer can view consolidated data across all 3 branches without write authority
-  assert.equal(canViewAllBranches(overseer), true);
-  assert.equal(getAccessibleBranches(overseer, branches).length, 3);
-  assert.equal(canCreateBranch(overseer), false);
+  // Duase financial secretary is also isolated to Duase without HQ powers
+  assert.equal(canViewAllBranches(finSecretary), false);
+  assert.equal(getAccessibleBranches(finSecretary, branches).length, 1);
+  assert.equal(canCreateBranch(finSecretary), false);
 });
 
 test('Audit 4: Static verification of server-side firestore.rules (no reliance on frontend filtering)', () => {
@@ -198,8 +201,9 @@ test('Audit 4: Static verification of server-side firestore.rules (no reliance o
   // Zero blanket signed-in reads
   assert.equal(/allow\s+(read|get|list)\s*:\s*if\s+isSignedIn\(\)\s*;/.test(rules), false);
 
-  // Branches and audit logs cannot be hard deleted
-  assert.match(rules, /match \/branches\/\{branchId\}[\s\S]*?allow delete: if false;/);
+  // Default branches (KNUST & Duase) cannot be deleted; only HQ Admin may delete custom branches; audit logs are immutable
+  assert.match(rules, /match \/branches\/\{branchId\}[\s\S]*?allow delete: if isHQAdmin\(\)[\s\S]*?branchId != 'duase'[\s\S]*?branchId != 'knust'[\s\S]*?existing\(\)\.code != 'GLC-DUS'[\s\S]*?existing\(\)\.code != 'GLC-KNS'/);
+  assert.match(rules, /match \/departments\/\{departmentId\}[\s\S]*?allow delete: if isEmailVerified\(\) && isValidId\(departmentId\) && isMemberWriterFor\(existing\(\)\.branchId\);/);
   assert.match(rules, /match \/auditLogs\/\{logId\}[\s\S]*?allow update, delete: if false;/);
 
   // Server-side branch isolation on BOTH get and list for branches & auditLogs
@@ -231,9 +235,9 @@ test('Audit 4: Static verification of server-side firestore.rules (no reliance o
   assert.match(rules, /function isValidOptionalEmail\(/);
   assert.match(rules, /branchId != 'headquarters'/);
 
-  // Branch admin audit logs restricted strictly to allowlisted actions on their own branch (no HQ/void/transfer actions)
-  assert.match(rules, /isBranchAdminFor\(incoming\(\)\.branchId\)[\s\S]*?incoming\(\)\.action in \[[\s\S]*?'branch_updated'[\s\S]*?'transaction_created'/);
-  assert.equal(/isBranchAdminFor\(incoming\(\)\.branchId\)[\s\S]{0,400}'transaction_voided'/.test(rules), false);
+  // Branch Pastor audit logs restricted strictly to allowlisted actions on their own branch (no HQ/void/transfer actions)
+  assert.match(rules, /isBranchPastorFor\(incoming\(\)\.branchId\)[\s\S]*?incoming\(\)\.action in \[[\s\S]*?'branch_updated'[\s\S]*?'transaction_created'/);
+  assert.equal(/isBranchPastorFor\(incoming\(\)\.branchId\)[\s\S]{0,400}'transaction_voided'/.test(rules), false);
 });
 
 test('Audit 5: CSV export neutralizes spreadsheet formula injection', async () => {

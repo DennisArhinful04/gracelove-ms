@@ -12,9 +12,12 @@ import { toast } from 'sonner';
 import {
   BREVO_FREE_DAILY_LIMIT,
   PRIORITY_LABELS,
+  isConsumerFreemailDomain,
 } from '../../lib/emailQuotaQueue';
+import { isHQAdmin } from '../../lib/rbac';
 import { formatTimestamp } from '../../lib/utils';
 import {
+  registerBrevoWebhook,
   sendTestEventEmail,
   verifyBrevoConnection,
   type BrevoConnectionCheckResult,
@@ -68,9 +71,11 @@ export function EmailConfigurationPanel({
   onRefresh,
 }: EmailConfigurationPanelProps) {
   const [checking, setChecking] = useState(false);
+  const [registeringWebhook, setRegisteringWebhook] = useState(false);
   const [checkResult, setCheckResult] = useState<BrevoConnectionCheckResult | null>(null);
   const [testEmail, setTestEmail] = useState(profile.email);
   const [sendingTest, setSendingTest] = useState(false);
+  const isSuperAdmin = isHQAdmin(profile);
 
   const pendingQueue = queueItems.filter(
     (q) => q.status === 'queued' || q.status === 'deferred_quota' || q.status === 'awaiting_provider'
@@ -102,6 +107,27 @@ export function EmailConfigurationPanel({
       toast.error(err instanceof Error ? err.message : 'Unable to test Brevo connection.');
     } finally {
       setChecking(false);
+    }
+  };
+
+  const handleRegisterWebhook = async () => {
+    setRegisteringWebhook(true);
+    try {
+      const res = await registerBrevoWebhook();
+      if (res.ok) {
+        toast.success(
+          res.updated
+            ? `Updated Brevo transactional webhook (${res.url}).`
+            : `Registered Brevo transactional webhook (${res.url}).`
+        );
+        await handleTestConnection();
+      } else {
+        toast.error(res.error || 'Could not register Brevo transactional webhook.');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Webhook registration failed.');
+    } finally {
+      setRegisteringWebhook(false);
     }
   };
 
@@ -166,6 +192,15 @@ export function EmailConfigurationPanel({
         </div>
       )}
 
+      {isConsumerFreemailDomain(providerStatus?.senderEmail) && (
+        <div className="rounded-xl border border-[#FEBF29] bg-[#FFF8E3] px-4 py-3 flex items-start gap-3">
+          <AlertTriangle className="h-4 w-4 text-[#8A6100] shrink-0 mt-0.5" />
+          <p className="text-xs text-[#8A6100] leading-relaxed">
+            <strong>Deliverability warning:</strong> Your sender address (<code>{providerStatus?.senderEmail}</code>) uses a consumer freemail domain. Sending automated campaigns from Gmail/Yahoo via Brevo often triggers DMARC failures or spam filtering—even while consuming Brevo credits. Verify a custom domain (with SPF, DKIM, and DMARC) in Brevo for reliable inbox placement.
+          </p>
+        </div>
+      )}
+
       {/* Daily Quota KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
         {[
@@ -210,10 +245,10 @@ export function EmailConfigurationPanel({
       <div className="glc-card p-5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-semibold text-[#172B18]">
-            Brevo Free Daily Quota Usage ({quotaSummary.dateKey} UTC/GMT)
+            Application-Tracked Daily Quota ({quotaSummary.dateKey} UTC/GMT)
           </span>
           <span className="text-[#64748B] tabular-nums">
-            {quotaSummary.sentToday} / {quotaSummary.dailyLimit} used · Resets at 00:00 GMT
+            {quotaSummary.sentToday} / {quotaSummary.dailyLimit} tracked · Resets 00:00 GMT (not live Brevo balance)
           </span>
         </div>
         <div className="h-2.5 w-full rounded-full bg-[#E2E8E2] overflow-hidden">
@@ -305,6 +340,24 @@ export function EmailConfigurationPanel({
               </span>
             </div>
             <div className="px-3.5 py-2.5 flex justify-between gap-3">
+              <span className="text-[#64748B]">Brevo webhook status</span>
+              <span
+                className={`font-semibold ${
+                  checkResult?.webhookRegisteredOnBrevo
+                    ? 'text-[#06602B]'
+                    : checkResult?.connected
+                    ? 'text-[#8A6100]'
+                    : 'text-[#64748B]'
+                }`}
+              >
+                {checkResult?.webhookRegisteredOnBrevo
+                  ? 'Registered on Brevo'
+                  : checkResult?.connected
+                  ? 'Not registered on Brevo yet'
+                  : 'Click Test Brevo Connection'}
+              </span>
+            </div>
+            <div className="px-3.5 py-2.5 flex justify-between gap-3">
               <span className="text-[#64748B]">Queue scheduler secret</span>
               <span className="font-semibold text-[#172B18]">
                 {providerStatus?.remindersConfigured ? 'Configured' : 'Not configured'}
@@ -318,18 +371,41 @@ export function EmailConfigurationPanel({
 
           {checkResult && (
             <div
-              className={`rounded-lg px-3.5 py-2.5 text-xs border ${
+              className={`rounded-lg px-3.5 py-2.5 text-xs border space-y-1 ${
                 checkResult.connected && checkResult.senderActive
                   ? 'bg-[#ECF4EF] border-[#06602B]/25 text-[#06602B]'
                   : 'bg-[#FFF8E3] border-[#FEBF29] text-[#8A6100]'
               }`}
             >
-              {checkResult.message || checkResult.error}
+              <p>{checkResult.message || checkResult.error}</p>
               {typeof checkResult.brevoReportedCredits === 'number' && (
-                <span className="block mt-1 font-medium">
+                <p className="font-medium">
                   Brevo reported free credits: {checkResult.brevoReportedCredits}
-                </span>
+                </p>
               )}
+              {checkResult.connected && !checkResult.webhookRegisteredOnBrevo && (
+                <p className="text-[#8A6100]">
+                  Brevo transactional webhook is not yet registered for{' '}
+                  <code>{checkResult.expectedWebhookUrl}</code>.
+                </p>
+              )}
+            </div>
+          )}
+
+          {isSuperAdmin && providerStatus?.configured && providerStatus.webhookConfigured && (
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                loading={registeringWebhook}
+                onClick={() => void handleRegisterWebhook()}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {checkResult?.webhookRegisteredOnBrevo
+                  ? 'Sync Brevo Webhook'
+                  : 'Register Brevo Webhook'}
+              </Button>
             </div>
           )}
 
@@ -371,8 +447,9 @@ export function EmailConfigurationPanel({
           </p>
           <pre className="rounded-lg bg-[#172B18] text-[#F5F7F5] p-4 text-[11px] font-mono leading-relaxed overflow-x-auto">
 {`BREVO_API_KEY=<your-brevo-v3-api-key>
-EMAIL_FROM_ADDRESS=events@gracelovechapel.org
+EMAIL_FROM=events@gracelovechapel.org
 EMAIL_FROM_NAME=GraceLove Chapel
+AUTH_SECRET=<strong-random-signing-secret>
 EMAIL_WEBHOOK_SECRET=<strong-random-bearer-token>
 CRON_SECRET=<strong-random-cron-secret>`}
           </pre>
@@ -382,10 +459,10 @@ CRON_SECRET=<strong-random-cron-secret>`}
               Endpoint: <code>/api/webhooks/email</code> (or Cloud Function <code>emailDeliveryWebhook</code>).
             </p>
             <p>
-              Authentication: Bearer token (<code>Authorization: Bearer &lt;EMAIL_WEBHOOK_SECRET&gt;</code>), verified server-side with constant-time comparison.
+              Authentication: Bearer token (<code>Authorization: Bearer &lt;EMAIL_WEBHOOK_SECRET&gt;</code>), <code>x-webhook-secret</code> header, or <code>?token=&lt;EMAIL_WEBHOOK_SECRET&gt;</code> query param — verified server-side with constant-time comparison and persisted idempotently.
             </p>
             <p>
-              Events: <code>delivered</code>, <code>soft_bounce</code>, <code>hard_bounce</code>, <code>invalid_email</code>, <code>blocked</code>, <code>spam</code>, <code>opened</code>, <code>unique_opened</code>, <code>click</code>, <code>deferred</code>.
+              Events: <code>request</code>, <code>sent</code>, <code>delivered</code>, <code>deferred</code>, <code>softBounce</code> / <code>soft_bounce</code>, <code>hardBounce</code> / <code>hard_bounce</code>, <code>invalid</code> / <code>invalid_email</code>, <code>blocked</code>, <code>spam</code>, <code>opened</code>, <code>uniqueOpened</code>, <code>click</code>, <code>error</code>.
             </p>
           </div>
         </div>

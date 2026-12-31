@@ -378,9 +378,9 @@ test('computeConsolidatedReport aggregates branch metrics and enforces finance p
 });
 
 test('announcement RBAC isolates church-wide publishing to HQ admins', () => {
-  const branchAdmin = {
+  const branchPastor = {
     uid: 'b1',
-    role: 'branch_admin',
+    role: 'branch_pastor',
     accountStatus: 'active',
     branchIds: ['duase'],
     canView: true,
@@ -390,10 +390,10 @@ test('announcement RBAC isolates church-wide publishing to HQ admins', () => {
     canExport: true,
     canArchive: false,
   } as UserProfile;
-  assert.equal(canManageAnnouncements(branchAdmin), true);
-  assert.equal(canPublishChurchWideAnnouncement(branchAdmin), false);
+  assert.equal(canManageAnnouncements(branchPastor), true);
+  assert.equal(canPublishChurchWideAnnouncement(branchPastor), false);
 
-  const hqAdmin = { ...branchAdmin, uid: 'hq1', role: 'super_admin' } as UserProfile;
+  const hqAdmin = { ...branchPastor, uid: 'hq1', role: 'super_admin' } as UserProfile;
   assert.equal(canPublishChurchWideAnnouncement(hqAdmin), true);
 });
 

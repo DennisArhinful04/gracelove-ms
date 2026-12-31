@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   BarChart3,
   Building2,
@@ -8,12 +9,15 @@ import {
   Edit3,
   LayoutGrid,
   List,
+  Loader2,
+  Lock,
   Minus,
   Plus,
   Power,
   Printer,
   RotateCcw,
   Search,
+  Trash2,
 } from 'lucide-react';
 import {
   Bar,
@@ -24,7 +28,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { filterBranches } from '../../lib/branchUtils';
+import { canDeleteBranch, filterBranches, isDefaultBranch } from '../../lib/branchUtils';
 import {
   buildBranchCategorySegments,
   buildBranchReadinessSparkline,
@@ -39,6 +43,7 @@ import {
   canExportData,
   isHQAdmin,
 } from '../../lib/rbac';
+import { fetchBranchDeleteSummary, type BranchDeleteSummaryResult } from '../../services/chmsService';
 import { downloadCsv, formatDateOnly } from '../../lib/utils';
 import type {
   Branch,
@@ -71,6 +76,7 @@ interface BranchesViewProps {
   onCreateBranch: (values: BranchFormValues) => Promise<void>;
   onUpdateBranch: (branch: Branch, values: BranchFormValues) => Promise<void>;
   onChangeStatus: (branch: Branch, status: BranchStatus) => Promise<void>;
+  onDeleteBranch?: (branch: Branch) => Promise<void>;
   isFilteredByHeader?: boolean;
   onShowAllBranches?: () => void;
   externalCreateTrigger?: number;
@@ -106,6 +112,7 @@ export function BranchesView({
   onCreateBranch,
   onUpdateBranch,
   onChangeStatus,
+  onDeleteBranch,
   isFilteredByHeader = false,
   onShowAllBranches,
   externalCreateTrigger = 0,
@@ -122,6 +129,12 @@ export function BranchesView({
     targetStatus: BranchStatus;
   } | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Branch | null>(null);
+  const [deleteSummary, setDeleteSummary] = useState<BranchDeleteSummaryResult | null>(null);
+  const [loadingDeleteSummary, setLoadingDeleteSummary] = useState(false);
+  const [deleteConfirmName, setDeleteConfirmName] = useState('');
+  const [deletingBranch, setDeletingBranch] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const allowCreate = canCreateBranch(profile);
   const allowStatus = canChangeBranchStatus(profile);
@@ -193,6 +206,53 @@ export function BranchesView({
       setPendingStatusAction(null);
     } finally {
       setStatusBusy(false);
+    }
+  };
+
+  const openDeleteBranchModal = (branch: Branch) => {
+    if (isDefaultBranch(branch) || !canDeleteBranch(profile, branch)) return;
+    setDeleteTarget(branch);
+    setDeleteSummary(null);
+    setDeleteConfirmName('');
+    setDeleteError('');
+    setLoadingDeleteSummary(true);
+    void fetchBranchDeleteSummary(profile, branch.branchId)
+      .then((summary) => setDeleteSummary(summary))
+      .catch(() => {
+        setDeleteSummary(null);
+      })
+      .finally(() => setLoadingDeleteSummary(false));
+  };
+
+  const closeDeleteBranchModal = () => {
+    if (deletingBranch) return;
+    setDeleteTarget(null);
+    setDeleteSummary(null);
+    setDeleteConfirmName('');
+    setDeleteError('');
+  };
+
+  const handleConfirmDeleteBranch = async () => {
+    if (!deleteTarget || !onDeleteBranch) return;
+    if (isDefaultBranch(deleteTarget)) {
+      setDeleteError('Default branches (KNUST and Duase) cannot be deleted.');
+      return;
+    }
+    if (deleteConfirmName.trim().toLowerCase() !== deleteTarget.name.trim().toLowerCase()) {
+      setDeleteError(`Please type "${deleteTarget.name}" exactly to confirm deletion.`);
+      return;
+    }
+    setDeletingBranch(true);
+    setDeleteError('');
+    try {
+      await onDeleteBranch(deleteTarget);
+      setDeleteTarget(null);
+      setDeleteSummary(null);
+      setDeleteConfirmName('');
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to delete branch.');
+    } finally {
+      setDeletingBranch(false);
     }
   };
 
@@ -475,6 +535,8 @@ export function BranchesView({
                 <tbody className="divide-y divide-[#E2E8E2]">
                   {filtered.map((branch) => {
                     const canEdit = canEditBranch(profile, branch);
+                    const isProtectedDefault = isDefaultBranch(branch);
+                    const allowDelete = Boolean(onDeleteBranch) && canDeleteBranch(profile, branch);
                     return (
                       <tr
                         key={branch.branchId}
@@ -494,9 +556,14 @@ export function BranchesView({
                           </div>
                         </td>
                         <td className="px-4 py-4 whitespace-nowrap">
-                          <SoftStatusLabel tone={branch.isInitialBranch ? 'green' : 'gold'}>
-                            {branch.isInitialBranch ? 'Core Branch' : 'Added Branch'}
-                          </SoftStatusLabel>
+                          {isProtectedDefault ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#ECF4EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#06602B]">
+                              <Lock className="h-3 w-3" />
+                              Default Branch
+                            </span>
+                          ) : (
+                            <SoftStatusLabel tone="gold">Added Branch</SoftStatusLabel>
+                          )}
                         </td>
                         <td className="px-4 py-4 text-[#172B18] whitespace-nowrap">
                           {branch.pastorName || <span className="text-[#64748B]">—</span>}
@@ -556,7 +623,7 @@ export function BranchesView({
                                 <Power className="h-3.5 w-3.5" />
                               </button>
                             )}
-                            {allowStatus && branch.status !== 'archived' && (
+                            {allowStatus && branch.status !== 'archived' && !isProtectedDefault && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -564,10 +631,30 @@ export function BranchesView({
                                 }
                                 aria-label={`Archive ${branch.name}`}
                                 title="Archive location"
-                                className="h-7 w-7 rounded-full flex items-center justify-center text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                                className="h-7 w-7 rounded-full flex items-center justify-center text-[#8A6100] hover:bg-[#FFF8E3] transition-colors cursor-pointer"
                               >
                                 <Archive className="h-3.5 w-3.5" />
                               </button>
+                            )}
+                            {allowDelete && (
+                              <button
+                                type="button"
+                                onClick={() => openDeleteBranchModal(branch)}
+                                aria-label={`Delete ${branch.name}`}
+                                title="Permanently delete branch"
+                                className="h-7 w-7 rounded-full flex items-center justify-center text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {isProtectedDefault && (
+                              <span
+                                title="Default branch cannot be deleted"
+                                className="h-7 w-7 rounded-full flex items-center justify-center text-[#64748B]/70"
+                                aria-label={`${branch.name} is locked`}
+                              >
+                                <Lock className="h-3.5 w-3.5" />
+                              </span>
                             )}
                           </div>
                         </td>
@@ -582,6 +669,8 @@ export function BranchesView({
             <div className="md:hidden divide-y divide-[#E2E8E2]">
               {filtered.map((branch) => {
                 const canEdit = canEditBranch(profile, branch);
+                const isProtectedDefault = isDefaultBranch(branch);
+                const allowDelete = Boolean(onDeleteBranch) && canDeleteBranch(profile, branch);
                 const stats = getConfigStats(branch);
                 return (
                   <article key={branch.branchId} className="p-4 space-y-3">
@@ -601,8 +690,15 @@ export function BranchesView({
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <div>
                         <span className="text-[#64748B]">Category</span>
-                        <p className="font-medium text-[#172B18]">
-                          {branch.isInitialBranch ? 'Core Branch' : 'Added Branch'}
+                        <p className="font-medium text-[#172B18] flex items-center gap-1">
+                          {isProtectedDefault ? (
+                            <>
+                              <Lock className="h-3 w-3 text-[#06602B]" />
+                              Default Branch
+                            </>
+                          ) : (
+                            'Added Branch'
+                          )}
                         </p>
                       </div>
                       <div>
@@ -633,6 +729,17 @@ export function BranchesView({
                             Edit
                           </button>
                         )}
+                        {allowDelete && (
+                          <button
+                            type="button"
+                            onClick={() => openDeleteBranchModal(branch)}
+                            aria-label={`Delete ${branch.name}`}
+                            className="h-8 px-3 rounded-full bg-[#FEF2F2] text-xs font-semibold text-[#B91C1C] inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
                   </article>
@@ -644,6 +751,8 @@ export function BranchesView({
           <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {filtered.map((branch) => {
               const canEdit = canEditBranch(profile, branch);
+              const isProtectedDefault = isDefaultBranch(branch);
+              const allowDelete = Boolean(onDeleteBranch) && canDeleteBranch(profile, branch);
               const stats = getConfigStats(branch);
               return (
                 <article
@@ -699,17 +808,37 @@ export function BranchesView({
                     </dl>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-3 border-t border-[#E2E8E2]">
-                    {canEdit && (
-                      <Button variant="outline" size="sm" onClick={() => handleOpenEdit(branch)}>
-                        <Edit3 className="h-3.5 w-3.5" />
-                        Edit
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2E8E2]">
+                    <div className="flex items-center gap-2">
+                      {canEdit && (
+                        <Button variant="outline" size="sm" onClick={() => handleOpenEdit(branch)}>
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </Button>
+                      )}
+                      <Button variant="ghost" size="sm" onClick={() => setPrintingBranch(branch)}>
+                        <Printer className="h-3.5 w-3.5" />
+                        Print
                       </Button>
+                    </div>
+                    {isProtectedDefault ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#ECF4EF] px-2.5 py-1 text-[11px] font-semibold text-[#06602B]">
+                        <Lock className="h-3 w-3" />
+                        Default Branch
+                      </span>
+                    ) : (
+                      allowDelete && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openDeleteBranchModal(branch)}
+                          className="text-[#B91C1C] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </Button>
+                      )
                     )}
-                    <Button variant="ghost" size="sm" onClick={() => setPrintingBranch(branch)}>
-                      <Printer className="h-3.5 w-3.5" />
-                      Print
-                    </Button>
                   </div>
                 </article>
               );
@@ -803,7 +932,9 @@ export function BranchesView({
           <span className="tabular-nums">
             Showing {filtered.length} of {branches.length} locations
           </span>
-          <span>Historical records safeguarded (deactivate or archive instead of delete)</span>
+          <span>
+            Default branches (KNUST &amp; Duase) are permanently locked; custom branches can be deleted by the Head Pastor
+          </span>
         </div>
       </section>
 
@@ -864,6 +995,133 @@ export function BranchesView({
             ? 'Deactivating marks this branch as inactive. Administrators may reactivate it at any time.'
             : 'Activating restores this branch as an active location across all modules and selectors.'}
         </p>
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={closeDeleteBranchModal}
+        title={deleteTarget ? `Permanently Delete ${deleteTarget.name}?` : 'Delete Branch'}
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={closeDeleteBranchModal}
+              disabled={deletingBranch}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void handleConfirmDeleteBranch()}
+              disabled={
+                deletingBranch ||
+                !deleteTarget ||
+                deleteConfirmName.trim().toLowerCase() !== deleteTarget.name.trim().toLowerCase()
+              }
+            >
+              {deletingBranch ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Deleting…
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-4 w-4" />
+                  Delete Branch Permanently
+                </>
+              )}
+            </Button>
+          </>
+        }
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-sm text-[#991B1B]">
+              <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">This action cannot be undone.</p>
+                <p className="text-xs leading-relaxed text-[#7F1D1D]">
+                  Deleting <strong>{deleteTarget.name}</strong> ({deleteTarget.code}) permanently removes this branch and all linked SQL &amp; Firestore records. Core default branches (KNUST and Duase) remain locked.
+                </p>
+              </div>
+            </div>
+
+            {loadingDeleteSummary ? (
+              <div className="flex items-center gap-2 text-xs text-[#64748B] py-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Counting linked records…
+              </div>
+            ) : deleteSummary && !deleteSummary.notInSql ? (
+              <div className="rounded-xl border border-[#E2E8E2] bg-[#F8FAF8] p-3.5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] mb-2">
+                  Linked SQL Records to Cascade Delete
+                </p>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Members</dt>
+                    <dd className="font-semibold text-[#172B18] tabular-nums">{deleteSummary.counts.members}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Departments</dt>
+                    <dd className="font-semibold text-[#172B18] tabular-nums">{deleteSummary.counts.departments}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Attendance</dt>
+                    <dd className="font-semibold text-[#172B18] tabular-nums">{deleteSummary.counts.attendanceRecords}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Financial Records</dt>
+                    <dd className="font-semibold text-[#172B18] tabular-nums">{deleteSummary.counts.financialRecords}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Follow-Up Logs</dt>
+                    <dd className="font-semibold text-[#172B18] tabular-nums">{deleteSummary.counts.followUpLogs ?? 0}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Dept Reports</dt>
+                    <dd className="font-semibold text-[#172B18] tabular-nums">{deleteSummary.counts.departmentReports ?? 0}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Scheduled Emails</dt>
+                    <dd className="font-semibold text-[#172B18] tabular-nums">{deleteSummary.counts.scheduledEmails}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">QR Batches / Subs</dt>
+                    <dd className="font-semibold text-[#172B18] tabular-nums">
+                      {deleteSummary.counts.registrationBatches + deleteSummary.counts.qrSubmissions}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="confirm-delete-branch-name"
+                className="block text-xs font-semibold text-[#172B18]"
+              >
+                Type <span className="font-bold text-[#B91C1C]">{deleteTarget.name}</span> to confirm:
+              </label>
+              <input
+                id="confirm-delete-branch-name"
+                type="text"
+                value={deleteConfirmName}
+                onChange={(e) => {
+                  setDeleteConfirmName(e.target.value);
+                  if (deleteError) setDeleteError('');
+                }}
+                placeholder={deleteTarget.name}
+                disabled={deletingBranch}
+                className="w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/25 focus:border-[#B91C1C]"
+              />
+            </div>
+
+            {deleteError && (
+              <p className="text-xs font-medium text-[#B91C1C]">{deleteError}</p>
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );

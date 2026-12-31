@@ -1,22 +1,54 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Archive,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
   Edit3,
   ExternalLink,
+  HeartHandshake,
+  Mail,
   Megaphone,
+  Pause,
   Pin,
+  Play,
   Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
   Search,
+  Send,
+  Shield,
+  Sparkles,
+  Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  DEFAULT_FOLLOWUP_TEMPLATE_BODY,
+  DEFAULT_FOLLOWUP_TEMPLATE_SUBJECT,
+  DEFAULT_INACTIVE_CARE_BODY,
+  DEFAULT_INACTIVE_CARE_SUBJECT,
+  FOLLOWUP_TEMPLATE_VARIABLES,
+  filterCommunicationRecipients,
+  renderFollowUpTemplate,
+} from '../../lib/attendanceAutomations';
 import { ALL_BRANCHES_ID } from '../../lib/constants';
+import { computeNextScheduledRunIso, isScheduledJobDue } from '../../lib/memberRegistration';
 import {
   ANNOUNCEMENT_CATEGORIES,
   ANNOUNCEMENT_PRIORITY_LABELS,
   filterVisibleAnnouncements,
 } from '../../lib/phase56Utils';
 import { validateAnnouncementForm } from '../../lib/phase56Validation';
-import { canManageAnnouncements, canPublishChurchWideAnnouncement } from '../../lib/rbac';
+import {
+  canAccessDepartment,
+  canManageAnnouncements,
+  canManageCommunications,
+  canManageFollowUpTemplates,
+  canPublishChurchWideAnnouncement,
+  isDepartmentLeader,
+  isFinancialSecretary,
+} from '../../lib/rbac';
 import { formatDateOnly } from '../../lib/utils';
 import type { FieldErrors } from '../../lib/validation';
 import {
@@ -24,46 +56,89 @@ import {
   setAnnouncementStatus,
   updateAnnouncement,
 } from '../../services/phase5Service';
+import {
+  dispatchCommunicationCampaign,
+  dispatchDepartmentEmailNow,
+  fetchCloudSqlCommunicationJobs,
+  fetchFollowUpTemplate,
+  fetchScheduledEmails,
+  resetFollowUpTemplate,
+  saveFollowUpTemplate,
+  triggerDueDepartmentEmailsCron,
+  updateScheduledEmailStatus,
+} from '../../services/registrationService';
 import type {
   Announcement,
   AnnouncementFormValues,
   AnnouncementPriority,
   AnnouncementStatus,
   Branch,
+  Church,
   Department,
+  DepartmentMembership,
+  EmailRecurrence,
+  Member,
+  ScheduledDepartmentEmail,
   UserProfile,
 } from '../../types/chms';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
-import { SaasPageHeader } from '../ui/SaasPrimitives';
+import { SaasPageHeader, SoftStatusLabel } from '../ui/SaasPrimitives';
 
 interface AnnouncementsViewProps {
+  church?: Church | null;
   profile: UserProfile;
   branches: Branch[];
   allBranches: Branch[];
   departments: Department[];
   selectedBranchId: string;
   announcements: Announcement[];
+  members?: Member[];
+  memberships?: DepartmentMembership[];
+  users?: UserProfile[];
   loading: boolean;
   onRefresh: () => Promise<void>;
+  onRefreshAll?: () => Promise<void>;
 }
 
 const inputClass =
   'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5] disabled:text-[#64748B]';
 
+function formatDateTimeInputDefault(): string {
+  const d = new Date(Date.now() + 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
 export function AnnouncementsView({
+  church = null,
   profile,
   branches,
   allBranches,
   departments,
   selectedBranchId,
   announcements,
+  members = [],
+  memberships = [],
+  users = [],
   loading,
   onRefresh,
+  onRefreshAll,
 }: AnnouncementsViewProps) {
-  const canWrite = canManageAnnouncements(profile);
+  const blockedFinSec = isFinancialSecretary(profile);
+  const deptLeaderOnly = isDepartmentLeader(profile);
+  const canCompose = canManageCommunications(profile);
+  const canManageTemplates = canManageFollowUpTemplates(profile);
+  const canWriteNotice = canManageAnnouncements(profile);
   const canPublishGlobal = canPublishChurchWideAnnouncement(profile);
 
+  const [sectionTab, setSectionTab] = useState<'scheduler' | 'followups' | 'noticeboard'>(
+    canCompose ? 'scheduler' : 'noticeboard'
+  );
+
+  // Noticeboard state
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'active' | 'draft' | 'archived'>('active');
   const [formOpen, setFormOpen] = useState(false);
@@ -75,6 +150,13 @@ export function AnnouncementsView({
     selectedBranchId !== ALL_BRANCHES_ID
       ? selectedBranchId
       : canPublishGlobal
+      ? 'all'
+      : branches[0]?.branchId || '';
+
+  const defaultComposeBranchId =
+    selectedBranchId !== ALL_BRANCHES_ID
+      ? selectedBranchId
+      : canPublishGlobal && !deptLeaderOnly
       ? 'all'
       : branches[0]?.branchId || '';
 
@@ -92,12 +174,238 @@ export function AnnouncementsView({
     pinned: false,
   });
 
-  const branchName = (branchId: string) => {
-    if (branchId === 'all') return 'All Branches (Church-Wide)';
-    return allBranches.find((b) => b.branchId === branchId)?.name || branchId;
-  };
+  // Email Scheduler & History state
+  const [commBranchId, setCommBranchId] = useState<string>(defaultComposeBranchId);
+  const [audienceType, setAudienceType] = useState<'all_active' | 'department' | 'leadership'>(
+    deptLeaderOnly ? 'department' : 'all_active'
+  );
+  const [commDeptId, setCommDeptId] = useState<string>('');
+  const [includeInactive, setIncludeInactive] = useState(false);
+  const [commSubject, setCommSubject] = useState('');
+  const [commMessage, setCommMessage] = useState('');
+  const [meetingDate, setMeetingDate] = useState('');
+  const [meetingTime, setMeetingTime] = useState('');
+  const [venue, setVenue] = useState('');
+  const [deliveryMode, setDeliveryMode] = useState<'now' | 'later'>('now');
+  const [recurrence, setRecurrence] = useState<EmailRecurrence>('once');
+  const [scheduledAtInput, setScheduledAtInput] = useState<string>(formatDateTimeInputDefault);
+  const [alsoNoticeboard, setAlsoNoticeboard] = useState(false);
+  const [dispatching, setDispatching] = useState(false);
 
-  const filtered = useMemo(() => {
+  const [jobs, setJobs] = useState<ScheduledDepartmentEmail[]>([]);
+  const [loadingJobs, setLoadingJobs] = useState(true);
+  const [jobFilter, setJobFilter] = useState<'all' | 'scheduled' | 'sent' | 'queued_failed'>('all');
+  const [sendingJobId, setSendingJobId] = useState<string | null>(null);
+  const [runningCron, setRunningCron] = useState(false);
+
+  // Automated Follow-Up Email Template state
+  const [tplSubject, setTplSubject] = useState<string>(DEFAULT_FOLLOWUP_TEMPLATE_SUBJECT);
+  const [tplBody, setTplBody] = useState<string>(DEFAULT_FOLLOWUP_TEMPLATE_BODY);
+  const [sendInactiveCareEmail, setSendInactiveCareEmail] = useState<boolean>(false);
+  const [inactiveCareSubject, setInactiveCareSubject] = useState<string>(DEFAULT_INACTIVE_CARE_SUBJECT);
+  const [inactiveCareBody, setInactiveCareBody] = useState<string>(DEFAULT_INACTIVE_CARE_BODY);
+  const [loadingTemplate, setLoadingTemplate] = useState<boolean>(false);
+  const [savingTemplate, setSavingTemplate] = useState<boolean>(false);
+  const [resettingTemplate, setResettingTemplate] = useState<boolean>(false);
+  const [templateUpdatedLabel, setTemplateUpdatedLabel] = useState<string | null>(null);
+  const [activeTokenTarget, setActiveTokenTarget] = useState<'subject' | 'body'>('body');
+  const tplSubjectRef = useRef<HTMLInputElement | null>(null);
+  const tplBodyRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const branchName = useCallback(
+    (branchId: string) => {
+      if (branchId === 'all') return 'All Branches (Church-Wide)';
+      return allBranches.find((b) => b.branchId === branchId)?.name || branchId;
+    },
+    [allBranches]
+  );
+
+  // Keep selected composer branch valid when branch switcher changes
+  useEffect(() => {
+    if (selectedBranchId !== ALL_BRANCHES_ID) {
+      setCommBranchId(selectedBranchId);
+    } else if (!canPublishGlobal || deptLeaderOnly) {
+      setCommBranchId((prev) =>
+        prev && prev !== 'all' ? prev : branches[0]?.branchId || ''
+      );
+    }
+  }, [selectedBranchId, canPublishGlobal, deptLeaderOnly, branches]);
+
+  const accessibleDepartments = useMemo(
+    () =>
+      departments.filter(
+        (d) =>
+          (commBranchId === 'all' || d.branchId === commBranchId) &&
+          canAccessDepartment(profile, d.id)
+      ),
+    [departments, commBranchId, profile]
+  );
+
+  useEffect(() => {
+    if (audienceType !== 'department') return;
+    if (accessibleDepartments.length === 0) {
+      setCommDeptId('');
+      return;
+    }
+    if (!accessibleDepartments.some((d) => d.id === commDeptId)) {
+      setCommDeptId(accessibleDepartments[0].id);
+    }
+  }, [audienceType, accessibleDepartments, commDeptId]);
+
+  const resolvedRecipients = useMemo(
+    () =>
+      filterCommunicationRecipients({
+        audienceType,
+        branchId: commBranchId || branches[0]?.branchId || '',
+        departmentId: audienceType === 'department' ? commDeptId : undefined,
+        includeInactive,
+        members,
+        memberships,
+        users,
+      }),
+    [audienceType, commBranchId, branches, commDeptId, includeInactive, members, memberships, users]
+  );
+
+  const loadJobs = useCallback(async () => {
+    if (blockedFinSec) {
+      setJobs([]);
+      setLoadingJobs(false);
+      return;
+    }
+    setLoadingJobs(true);
+    try {
+      const [firestoreJobs, sqlJobs] = await Promise.all([
+        fetchScheduledEmails(profile),
+        fetchCloudSqlCommunicationJobs(selectedBranchId),
+      ]);
+      const merged = new Map<string, ScheduledDepartmentEmail>();
+      for (const j of sqlJobs) merged.set(j.id, j);
+      for (const j of firestoreJobs) {
+        const existing = merged.get(j.id);
+        merged.set(j.id, existing ? { ...existing, ...j } : j);
+      }
+      const list = Array.from(merged.values()).sort((a, b) =>
+        (b.lastSentAt || b.nextRunAt || '').localeCompare(a.lastSentAt || a.nextRunAt || '')
+      );
+      setJobs(list);
+    } catch {
+      toast.error('Could not load communication jobs.');
+    } finally {
+      setLoadingJobs(false);
+    }
+  }, [blockedFinSec, profile, selectedBranchId]);
+
+  useEffect(() => {
+    void loadJobs();
+  }, [loadJobs]);
+
+  const loadFollowUpTemplate = useCallback(async () => {
+    if (!canManageTemplates) return;
+    setLoadingTemplate(true);
+    try {
+      const res = await fetchFollowUpTemplate();
+      if (res.ok && res.template) {
+        setTplSubject(res.template.subject || DEFAULT_FOLLOWUP_TEMPLATE_SUBJECT);
+        setTplBody(res.template.body || DEFAULT_FOLLOWUP_TEMPLATE_BODY);
+        setSendInactiveCareEmail(Boolean(res.template.sendInactiveCareEmail));
+        setInactiveCareSubject(
+          res.template.inactiveCareSubject || DEFAULT_INACTIVE_CARE_SUBJECT
+        );
+        setInactiveCareBody(res.template.inactiveCareBody || DEFAULT_INACTIVE_CARE_BODY);
+        setTemplateUpdatedLabel(res.template.updatedByName || null);
+      }
+    } finally {
+      setLoadingTemplate(false);
+    }
+  }, [canManageTemplates]);
+
+  useEffect(() => {
+    void loadFollowUpTemplate();
+  }, [loadFollowUpTemplate]);
+
+  const previewSampleMember = useMemo(() => {
+    const scoped =
+      selectedBranchId !== ALL_BRANCHES_ID
+        ? members.filter((m) => m.branchId === selectedBranchId)
+        : members;
+    const picked = scoped.find((m) => m.firstName?.trim()) || scoped[0];
+    if (!picked) {
+      const fallbackBranch =
+        selectedBranchId !== ALL_BRANCHES_ID
+          ? branchName(selectedBranchId)
+          : branches[0]?.name || 'Duase Branch';
+      return {
+        firstName: 'Abena',
+        fullName: 'Abena Mensah',
+        branchName: fallbackBranch,
+        churchName: church?.name || 'GraceLove Chapel',
+        daysAbsent: 34,
+      };
+    }
+    return {
+      firstName: picked.firstName,
+      fullName: `${picked.firstName} ${picked.lastName}`.trim(),
+      branchName: branchName(picked.branchId),
+      churchName: church?.name || 'GraceLove Chapel',
+      daysAbsent: 34,
+    };
+  }, [selectedBranchId, members, branches, branchName, church?.name]);
+
+  const liveRenderedPreview = useMemo(
+    () =>
+      renderFollowUpTemplate(
+        { subject: tplSubject, body: tplBody },
+        previewSampleMember
+      ),
+    [tplSubject, tplBody, previewSampleMember]
+  );
+
+  const liveInactiveCarePreview = useMemo(
+    () =>
+      renderFollowUpTemplate(
+        {
+          subject: inactiveCareSubject || DEFAULT_INACTIVE_CARE_SUBJECT,
+          body: inactiveCareBody || DEFAULT_INACTIVE_CARE_BODY,
+        },
+        { ...previewSampleMember, daysAbsent: 92 }
+      ),
+    [inactiveCareSubject, inactiveCareBody, previewSampleMember]
+  );
+
+  const visibleJobs = useMemo(() => {
+    return jobs.filter((job) => {
+      if (selectedBranchId !== ALL_BRANCHES_ID) {
+        if (job.branchId !== 'all' && job.branchId !== selectedBranchId) return false;
+      }
+      if (deptLeaderOnly) {
+        if (job.audienceType !== 'department' || !job.departmentId) return false;
+        if (!canAccessDepartment(profile, job.departmentId)) return false;
+      }
+      if (jobFilter === 'scheduled') {
+        return job.status === 'active' || job.status === 'SCHEDULED' || job.status === 'paused';
+      }
+      if (jobFilter === 'sent') {
+        return job.status === 'SENT' || job.status === 'completed';
+      }
+      if (jobFilter === 'queued_failed') {
+        return job.status === 'QUEUED' || job.status === 'FAILED';
+      }
+      return true;
+    });
+  }, [jobs, selectedBranchId, deptLeaderOnly, profile, jobFilter]);
+
+  const dueJobs = useMemo(
+    () =>
+      visibleJobs.filter(
+        (j) =>
+          (j.status === 'active' || j.status === 'SCHEDULED') &&
+          isScheduledJobDue(j)
+      ),
+    [visibleJobs]
+  );
+
+  // Noticeboard filter
+  const filteredAnnouncements = useMemo(() => {
     const base = filterVisibleAnnouncements(
       announcements,
       selectedBranchId,
@@ -116,6 +424,322 @@ export function AnnouncementsView({
     });
   }, [announcements, selectedBranchId, statusFilter, search]);
 
+  const deptSuggestions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          departments
+            .filter((d) => values.branchId === 'all' || d.branchId === values.branchId)
+            .map((d) => d.name)
+        )
+      ),
+    [departments, values.branchId]
+  );
+
+  if (blockedFinSec) {
+    return (
+      <div className="space-y-5">
+        <SaasPageHeader
+          breadcrumbs={[{ label: 'Dashboard' }, { label: 'Communication' }]}
+          title="Communication"
+          description="Announcements and automated member email scheduling."
+        />
+        <div className="glc-card p-10 text-center max-w-2xl">
+          <Shield className="h-8 w-8 text-[#06602B] mx-auto mb-3" />
+          <h2 className="text-base font-semibold text-[#172B18]">
+            Restricted for Financial Secretary
+          </h2>
+          <p className="mt-1.5 text-sm text-[#64748B]">
+            Financial Secretaries are scoped strictly to Financial Records and do not have access
+            to member communications, announcements, or department email scheduling.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const handleDispatchCommunication = async (e: FormEvent) => {
+    e.preventDefault();
+    if (commSubject.trim().length < 2) {
+      toast.error('Enter an email subject (at least 2 characters).');
+      return;
+    }
+    if (commMessage.trim().length < 4) {
+      toast.error('Enter a message body (at least 4 characters).');
+      return;
+    }
+    if (audienceType === 'department' && !commDeptId) {
+      toast.error('Select a target department.');
+      return;
+    }
+    if (deliveryMode === 'now' && resolvedRecipients.length === 0) {
+      toast.error('No eligible recipients with valid email addresses match your audience filter.');
+      return;
+    }
+
+    const selectedBranchObj = allBranches.find((b) => b.branchId === commBranchId);
+    const selectedDeptObj = departments.find((d) => d.id === commDeptId);
+    const nextRunIso =
+      deliveryMode === 'now'
+        ? new Date().toISOString()
+        : scheduledAtInput
+        ? new Date(scheduledAtInput).toISOString()
+        : new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+    setDispatching(true);
+    try {
+      const res = await dispatchCommunicationCampaign({
+        actor: profile,
+        branchId: commBranchId || branches[0]?.branchId || '',
+        branchName:
+          commBranchId === 'all'
+            ? 'GraceLove Chapel (All Branches)'
+            : selectedBranchObj?.name || 'GraceLove Chapel',
+        branchCode: selectedBranchObj?.code,
+        audienceType,
+        departmentId: audienceType === 'department' ? commDeptId : undefined,
+        departmentName:
+          audienceType === 'department' ? selectedDeptObj?.name : undefined,
+        includeInactive,
+        subject: commSubject,
+        message: commMessage,
+        meetingDate,
+        meetingTime,
+        venue,
+        recurrence: deliveryMode === 'now' ? 'once' : recurrence,
+        nextRunAt: nextRunIso,
+        sendNow: deliveryMode === 'now',
+        alsoPostNoticeboard: alsoNoticeboard && (commBranchId !== 'all' || canPublishGlobal),
+        members,
+        memberships,
+        users,
+      });
+
+      if (!res.ok) {
+        toast.error(res.error || 'Could not dispatch or schedule communication.');
+        return;
+      }
+
+      if (deliveryMode === 'now') {
+        toast.success(
+          `Dispatched "${commSubject.trim()}" · ${res.sentCount} sent${
+            res.queuedCount > 0 ? `, ${res.queuedCount} queued` : ''
+          }${res.failedCount > 0 ? `, ${res.failedCount} failed` : ''}.`
+        );
+      } else {
+        toast.success(
+          `Scheduled "${commSubject.trim()}" (${recurrence}) for ${res.recipientCount} recipient(s).`
+        );
+      }
+
+      setCommSubject('');
+      setCommMessage('');
+      setMeetingDate('');
+      setMeetingTime('');
+      setVenue('');
+      setAlsoNoticeboard(false);
+      await Promise.all([loadJobs(), onRefresh(), onRefreshAll ? onRefreshAll() : Promise.resolve()]);
+    } catch {
+      toast.error('Failed to process communication request. Confirm branch permissions.');
+    } finally {
+      setDispatching(false);
+    }
+  };
+
+  const handleSendJobNow = async (job: ScheduledDepartmentEmail) => {
+    const audience = job.audienceType || (job.departmentId ? 'department' : 'all_active');
+    if (audience === 'attendance_followup') {
+      toast.info('Attendance follow-ups are automatically triggered from Attendance Automation.');
+      return;
+    }
+    const recipients = filterCommunicationRecipients({
+      audienceType: audience,
+      branchId: job.branchId,
+      departmentId: job.departmentId || undefined,
+      includeInactive: Boolean(job.includeInactive),
+      members,
+      memberships,
+      users,
+    });
+    if (recipients.length === 0) {
+      toast.info('No eligible recipients with email addresses match this job audience.');
+      return;
+    }
+
+    setSendingJobId(job.id);
+    try {
+      const res = await dispatchDepartmentEmailNow({
+        actor: profile,
+        job,
+        branchName: branchName(job.branchId),
+        recipients,
+      });
+      if (res.error) {
+        await updateScheduledEmailStatus(profile, job, 'FAILED', {
+          lastError: res.error,
+        });
+        toast.error(res.error);
+        await loadJobs();
+        return;
+      }
+
+      const nextStatus =
+        job.recurrence === 'once'
+          ? res.queuedCount > 0 && res.sentCount === 0
+            ? 'QUEUED'
+            : 'SENT'
+          : 'active';
+      const nextRun =
+        job.recurrence === 'once'
+          ? undefined
+          : computeNextScheduledRunIso(job.nextRunAt, job.recurrence) || undefined;
+
+      await updateScheduledEmailStatus(profile, job, nextStatus, {
+        lastSentAt: new Date().toISOString(),
+        lastSentCount: res.sentCount,
+        nextRunAt: nextRun,
+        lastError: '',
+      });
+      toast.success(
+        `Sent ${res.sentCount} email(s)${
+          res.queuedCount > 0 ? ` · ${res.queuedCount} queued` : ''
+        }.`
+      );
+      await loadJobs();
+    } finally {
+      setSendingJobId(null);
+    }
+  };
+
+  const handleRunDueCron = async () => {
+    if (dueJobs.length === 0) {
+      toast.info('No scheduled communications are currently due.');
+      return;
+    }
+    setRunningCron(true);
+    try {
+      const res = await triggerDueDepartmentEmailsCron({
+        dueJobs,
+        branches: allBranches,
+        memberships,
+        members,
+      });
+      if (!res.ok) {
+        toast.error(res.error || 'Could not run due communications.');
+        return;
+      }
+      for (const jr of res.jobResults) {
+        const job = dueJobs.find((j) => j.id === jr.id);
+        if (!job) continue;
+        await updateScheduledEmailStatus(
+          profile,
+          job,
+          jr.completed ? 'SENT' : 'active',
+          {
+            lastSentAt: new Date().toISOString(),
+            lastSentCount: jr.sentCount,
+            nextRunAt: jr.nextRunAt || undefined,
+            lastError: '',
+          }
+        );
+      }
+      toast.success(
+        `Processed ${res.jobResults.length} due job(s): ${res.sentCount} sent${
+          res.deferredCount > 0 ? `, ${res.deferredCount} deferred` : ''
+        }.`
+      );
+      await loadJobs();
+    } finally {
+      setRunningCron(false);
+    }
+  };
+
+  const handleInsertVariable = (token: string) => {
+    if (activeTokenTarget === 'subject') {
+      const input = tplSubjectRef.current;
+      if (input && typeof input.selectionStart === 'number') {
+        const start = input.selectionStart;
+        const end = input.selectionEnd ?? start;
+        const next = `${tplSubject.slice(0, start)}${token}${tplSubject.slice(end)}`;
+        setTplSubject(next);
+        requestAnimationFrame(() => {
+          input.focus();
+          input.setSelectionRange(start + token.length, start + token.length);
+        });
+      } else {
+        setTplSubject((prev) => `${prev}${prev.endsWith(' ') || !prev ? '' : ' '}${token}`);
+      }
+      return;
+    }
+
+    const area = tplBodyRef.current;
+    if (area && typeof area.selectionStart === 'number') {
+      const start = area.selectionStart;
+      const end = area.selectionEnd ?? start;
+      const next = `${tplBody.slice(0, start)}${token}${tplBody.slice(end)}`;
+      setTplBody(next);
+      requestAnimationFrame(() => {
+        area.focus();
+        area.setSelectionRange(start + token.length, start + token.length);
+      });
+    } else {
+      setTplBody((prev) => `${prev}${prev.endsWith(' ') || prev.endsWith('\n') || !prev ? '' : ' '}${token}`);
+    }
+  };
+
+  const handleSaveFollowUpTemplate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!tplSubject.trim() || !tplBody.trim()) {
+      toast.error('Enter both a subject line and email body for automated follow-ups.');
+      return;
+    }
+    setSavingTemplate(true);
+    try {
+      const res = await saveFollowUpTemplate({
+        subject: tplSubject,
+        body: tplBody,
+        sendInactiveCareEmail,
+        inactiveCareSubject,
+        inactiveCareBody,
+      });
+      if (!res.ok || !res.template) {
+        toast.error(res.error || 'Could not save follow-up template.');
+        return;
+      }
+      setTplSubject(res.template.subject);
+      setTplBody(res.template.body);
+      setSendInactiveCareEmail(Boolean(res.template.sendInactiveCareEmail));
+      setTemplateUpdatedLabel(res.template.updatedByName || profile.displayName);
+      toast.success('Saved personalized 1-month absence follow-up template.');
+      await (onRefreshAll ? onRefreshAll() : onRefresh());
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleResetFollowUpTemplate = async () => {
+    setResettingTemplate(true);
+    try {
+      const res = await resetFollowUpTemplate();
+      if (!res.ok || !res.template) {
+        toast.error(res.error || 'Could not reset template.');
+        return;
+      }
+      setTplSubject(res.template.subject);
+      setTplBody(res.template.body);
+      setSendInactiveCareEmail(Boolean(res.template.sendInactiveCareEmail));
+      setInactiveCareSubject(
+        res.template.inactiveCareSubject || DEFAULT_INACTIVE_CARE_SUBJECT
+      );
+      setInactiveCareBody(res.template.inactiveCareBody || DEFAULT_INACTIVE_CARE_BODY);
+      setTemplateUpdatedLabel(res.template.updatedByName || profile.displayName);
+      toast.success('Restored the default GraceLove pastoral follow-up template.');
+    } finally {
+      setResettingTemplate(false);
+    }
+  };
+
+  // Noticeboard modal handlers
   const openCreate = () => {
     setEditing(null);
     setValues({
@@ -154,7 +778,7 @@ export function AnnouncementsView({
     setFormOpen(true);
   };
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmitNotice = async (e: FormEvent) => {
     e.preventDefault();
     const errs = validateAnnouncementForm(values);
     if (Object.keys(errs).length > 0) {
@@ -199,22 +823,36 @@ export function AnnouncementsView({
   };
 
   const canEditItem = (item: Announcement) => {
-    if (!canWrite) return false;
+    if (!canWriteNotice) return false;
     if (item.branchId === 'all') return canPublishGlobal;
     return true;
   };
 
-  const deptSuggestions = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          departments
-            .filter((d) => values.branchId === 'all' || d.branchId === values.branchId)
-            .map((d) => d.name)
-        )
-      ),
-    [departments, values.branchId]
-  );
+  const sourceLabel = (job: ScheduledDepartmentEmail) => {
+    if (job.sourceType === 'attendance_followup' || job.audienceType === 'attendance_followup') {
+      return '1-Month Follow-Up';
+    }
+    if (job.sourceType === 'department_reminder' || job.audienceType === 'department') {
+      return 'Department Reminder';
+    }
+    if (job.audienceType === 'leadership') return 'Leadership Team';
+    return 'Church Broadcast';
+  };
+
+  const statusTone = (job: ScheduledDepartmentEmail): 'green' | 'gold' | 'red' | 'slate' => {
+    if (job.status === 'SENT' || job.status === 'completed') return 'green';
+    if (job.status === 'FAILED') return 'red';
+    if (job.status === 'QUEUED' || job.status === 'SCHEDULED') return 'gold';
+    if (job.status === 'active') return isScheduledJobDue(job) ? 'gold' : 'green';
+    return 'slate';
+  };
+
+  const statusLabel = (job: ScheduledDepartmentEmail) => {
+    if (job.status === 'active') {
+      return isScheduledJobDue(job) ? 'Due Now' : `Active · ${job.recurrence}`;
+    }
+    return job.status;
+  };
 
   return (
     <div className="space-y-6">
@@ -224,180 +862,832 @@ export function AnnouncementsView({
           { label: 'Communication' },
         ]}
         title="Communication"
-        description="Publish church-wide, branch, and department notices synced directly to member notifications."
+        description="Send or schedule member emails through the built-in email scheduler, personalize automated follow-ups, and publish branch notices."
         actions={
-          canWrite ? (
-            <Button onClick={openCreate} className="shrink-0">
-              <Plus className="h-4 w-4" />
-              New Announcement
-            </Button>
-          ) : null
+          <div className="flex items-center gap-2 flex-wrap">
+            {canCompose && sectionTab === 'scheduler' && (
+              <Button variant="outline" onClick={() => void handleRunDueCron()} disabled={runningCron}>
+                <Clock className="h-4 w-4" />
+                {runningCron ? 'Processing…' : `Run Due Now (${dueJobs.length})`}
+              </Button>
+            )}
+            {canWriteNotice && (
+              <Button onClick={openCreate} className="shrink-0">
+                <Plus className="h-4 w-4" />
+                New Portal Notice
+              </Button>
+            )}
+          </div>
         }
       />
 
-      {/* Filter Toolbar */}
-      <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search notices, category, or department…"
-            className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#E2E8E2] bg-[#F5F7F5] focus:bg-white text-sm text-[#172B18] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
-          />
-        </div>
-
-        <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] self-start md:self-auto">
-          {([
-            { id: 'active', label: 'Published' },
-            { id: 'draft', label: 'Drafts' },
-            { id: 'archived', label: 'Archived' },
-          ] as const).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
-                statusFilter === tab.id
-                  ? 'bg-white text-[#06602B] shadow-xs'
-                  : 'text-[#64748B] hover:text-[#172B18]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+      {/* Primary Section Switcher */}
+      <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-white border border-[#E2E8E2] gap-1">
+        {canCompose && (
+          <button
+            type="button"
+            onClick={() => setSectionTab('scheduler')}
+            className={`inline-flex items-center gap-2 px-4 h-9 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+              sectionTab === 'scheduler'
+                ? 'bg-[#06602B] text-white'
+                : 'text-[#64748B] hover:text-[#172B18]'
+            }`}
+          >
+            <Mail className="h-3.5 w-3.5" />
+            Email Scheduler &amp; Queue ({visibleJobs.length})
+          </button>
+        )}
+        {canManageTemplates && (
+          <button
+            type="button"
+            onClick={() => setSectionTab('followups')}
+            className={`inline-flex items-center gap-2 px-4 h-9 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+              sectionTab === 'followups'
+                ? 'bg-[#06602B] text-white'
+                : 'text-[#64748B] hover:text-[#172B18]'
+            }`}
+          >
+            <HeartHandshake className="h-3.5 w-3.5" />
+            Automated Follow-Ups
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setSectionTab('noticeboard')}
+          className={`inline-flex items-center gap-2 px-4 h-9 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+            sectionTab === 'noticeboard'
+              ? 'bg-[#06602B] text-white'
+              : 'text-[#64748B] hover:text-[#172B18]'
+          }`}
+        >
+          <Megaphone className="h-3.5 w-3.5" />
+          Portal Noticeboard ({announcements.length})
+        </button>
       </div>
 
-      {/* Channel Readiness Note */}
-      <div className="rounded-xl border border-[#E2E8E2] bg-[#FAFBFA] px-4 py-3 text-xs text-[#64748B]">
-        Published announcements trigger live portal notifications immediately for authorized accounts in the targeted branch scope. External SMS, email, and WhatsApp dispatch channels remain unconfigured until a verified provider is connected.
-      </div>
-
-      {/* Announcements List */}
-      {loading ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map((n) => (
-            <div key={n} className="glc-card h-28 animate-pulse bg-white" />
-          ))}
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="glc-card p-12 text-center">
-          <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
-            <Megaphone className="h-5 w-5" />
-          </div>
-          <h2 className="text-base font-semibold text-[#172B18]">
-            No {statusFilter === 'active' ? 'published' : statusFilter} announcements
-          </h2>
-          <p className="mt-1 text-sm text-[#64748B] max-w-md mx-auto">
-            Publish verified notices for Duase Branch, KNUST Branch, or the entire church to keep leaders aligned.
-          </p>
-          {canWrite && statusFilter === 'active' && (
-            <div className="mt-5">
-              <Button onClick={openCreate}>
-                <Plus className="h-4 w-4" />
-                Publish First Notice
-              </Button>
+      {sectionTab === 'scheduler' && canCompose ? (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          {/* Compose & Schedule Card */}
+          <section className="glc-card p-5 xl:col-span-5 space-y-4">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#E2E8E2]">
+              <div>
+                <h2 className="text-base font-semibold text-[#172B18]">
+                  Compose &amp; Schedule Email
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Dispatched through <span className="font-mono text-[#172B18]">scheduled_emails</span> + Brevo (300/day) / free-tier mail queue.
+                </p>
+              </div>
             </div>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {filtered.map((item) => (
-            <article
-              key={item.id}
-              className={`glc-card p-5 transition-colors ${
-                item.pinned ? 'border-l-4 border-l-[#FEBF29]' : ''
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                <div className="space-y-1.5 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                    {item.pinned && (
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#8A6100]">
-                        <Pin className="h-3.5 w-3.5" />
-                        Pinned
-                      </span>
-                    )}
-                    <span
-                      className={`font-semibold ${
-                        item.priority === 'urgent'
-                          ? 'text-[#B91C1C]'
-                          : item.priority === 'important'
-                          ? 'text-[#8A6100]'
-                          : 'text-[#06602B]'
-                      }`}
-                    >
-                      {ANNOUNCEMENT_PRIORITY_LABELS[item.priority]}
-                    </span>
-                    <span className="text-[#64748B]">{item.category}</span>
-                    <span className="text-[#64748B]">·</span>
-                    <span className="font-medium text-[#172B18]">{branchName(item.branchId)}</span>
-                    {item.departmentName && (
-                      <>
-                        <span className="text-[#64748B]">·</span>
-                        <span className="text-[#64748B]">{item.departmentName}</span>
-                      </>
-                    )}
-                  </div>
 
-                  <h2 className="text-base font-semibold text-[#172B18]">{item.title}</h2>
-                  <p className="text-sm text-[#64748B] whitespace-pre-line leading-relaxed max-w-4xl">
-                    {item.body}
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 text-xs text-[#64748B]">
-                    <span className="tabular-nums">
-                      Published {formatDateOnly(item.publishDate)}
-                      {item.expiresAt ? ` · Expires ${formatDateOnly(item.expiresAt)}` : ''}
-                    </span>
-                    <span>By {item.createdByName}</span>
-                    {item.attachmentUrl && (
-                      <a
-                        href={item.attachmentUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-semibold text-[#06602B] hover:underline"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        View Attachment
-                      </a>
+            <form onSubmit={(e) => void handleDispatchCommunication(e)} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#172B18] mb-1">Branch Scope *</label>
+                  <select
+                    value={commBranchId}
+                    onChange={(e) => {
+                      setCommBranchId(e.target.value);
+                      setCommDeptId('');
+                    }}
+                    className={inputClass}
+                  >
+                    {canPublishGlobal && !deptLeaderOnly && (
+                      <option value="all">All Branches (Church-Wide)</option>
                     )}
-                  </div>
+                    {branches.map((b) => (
+                      <option key={b.branchId} value={b.branchId}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {canEditItem(item) && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(item)}
-                      title="Edit announcement"
-                      className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleArchiveToggle(item)}
-                      title={item.status === 'archived' ? 'Restore notice' : 'Archive notice'}
-                      className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#F5F7F5] hover:text-[#172B18] cursor-pointer"
-                    >
-                      <Archive className="h-4 w-4" />
-                    </button>
+                <div>
+                  <label className="block text-xs font-medium text-[#172B18] mb-1">Audience *</label>
+                  <select
+                    value={audienceType}
+                    disabled={deptLeaderOnly}
+                    onChange={(e) =>
+                      setAudienceType(e.target.value as 'all_active' | 'department' | 'leadership')
+                    }
+                    className={inputClass}
+                  >
+                    {!deptLeaderOnly && <option value="all_active">All Active Members</option>}
+                    <option value="department">Specific Department</option>
+                    {!deptLeaderOnly && <option value="leadership">Leadership Team</option>}
+                  </select>
+                </div>
+              </div>
+
+              {audienceType === 'department' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#172B18] mb-1">
+                    Target Department *
+                  </label>
+                  <select
+                    value={commDeptId}
+                    onChange={(e) => setCommDeptId(e.target.value)}
+                    className={inputClass}
+                    required
+                  >
+                    <option value="">Select department…</option>
+                    {accessibleDepartments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({branchName(d.branchId)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {audienceType !== 'leadership' && (
+                <label className="flex items-start gap-2.5 text-xs text-[#172B18] cursor-pointer rounded-lg border border-[#E2E8E2] bg-[#FAFBFA] px-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    checked={includeInactive}
+                    onChange={(e) => setIncludeInactive(e.target.checked)}
+                    className="h-4 w-4 accent-[#06602B] mt-0.5"
+                  />
+                  <span>
+                    <strong className="font-semibold">Include Inactive Members</strong>
+                    <span className="block text-[#64748B] mt-0.5">
+                      Off by default: 90-day auto-inactivated members are excluded from standard church broadcasts unless explicitly included.
+                    </span>
+                  </span>
+                </label>
+              )}
+
+              {/* Live Recipient Count Strip */}
+              <div className="rounded-xl bg-[#ECF4EF] border border-[#06602B]/20 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-2 font-medium text-[#172B18]">
+                  <Users className="h-4 w-4 text-[#06602B]" />
+                  Eligible email recipients
+                </span>
+                <span className="font-bold text-[#06602B] tabular-nums">
+                  {resolvedRecipients.length} ready
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#172B18] mb-1">Subject *</label>
+                <input
+                  type="text"
+                  required
+                  value={commSubject}
+                  onChange={(e) => setCommSubject(e.target.value)}
+                  placeholder="e.g. Monthly Fasting & Prayer Week Notice"
+                  className={inputClass}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#172B18] mb-1">Message *</label>
+                <textarea
+                  rows={4}
+                  required
+                  value={commMessage}
+                  onChange={(e) => setCommMessage(e.target.value)}
+                  placeholder="Write your announcement, reminder, or pastoral notice…"
+                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#64748B] mb-1">
+                    Event Date (opt)
+                  </label>
+                  <input
+                    type="date"
+                    value={meetingDate}
+                    onChange={(e) => setMeetingDate(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#64748B] mb-1">
+                    Time GMT (opt)
+                  </label>
+                  <input
+                    type="time"
+                    value={meetingTime}
+                    onChange={(e) => setMeetingTime(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#64748B] mb-1">
+                    Venue (opt)
+                  </label>
+                  <input
+                    type="text"
+                    value={venue}
+                    onChange={(e) => setVenue(e.target.value)}
+                    placeholder="Main Auditorium"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
+              {/* Delivery Timing Toggle */}
+              <div className="space-y-3 pt-1">
+                <span className="block text-xs font-medium text-[#172B18]">Delivery Timing</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryMode('now')}
+                    className={`h-9 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      deliveryMode === 'now'
+                        ? 'border-[#06602B] bg-[#ECF4EF] text-[#06602B]'
+                        : 'border-[#E2E8E2] bg-white text-[#64748B] hover:text-[#172B18]'
+                    }`}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Send Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryMode('later')}
+                    className={`h-9 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      deliveryMode === 'later'
+                        ? 'border-[#06602B] bg-[#ECF4EF] text-[#06602B]'
+                        : 'border-[#E2E8E2] bg-white text-[#64748B] hover:text-[#172B18]'
+                    }`}
+                  >
+                    <CalendarClock className="h-3.5 w-3.5" />
+                    Schedule for Later
+                  </button>
+                </div>
+
+                {deliveryMode === 'later' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-[#FAFBFA] border border-[#E2E8E2]">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#172B18] mb-1">
+                        Send Date &amp; Time *
+                      </label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={scheduledAtInput}
+                        onChange={(e) => setScheduledAtInput(e.target.value)}
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#172B18] mb-1">
+                        Recurrence
+                      </label>
+                      <select
+                        value={recurrence}
+                        onChange={(e) => setRecurrence(e.target.value as EmailRecurrence)}
+                        className={inputClass}
+                      >
+                        <option value="once">One-off</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                      </select>
+                    </div>
                   </div>
                 )}
               </div>
-            </article>
-          ))}
+
+              {(commBranchId !== 'all' || canPublishGlobal) && (
+                <label className="flex items-center gap-2 text-xs text-[#172B18] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={alsoNoticeboard}
+                    onChange={(e) => setAlsoNoticeboard(e.target.checked)}
+                    className="h-4 w-4 accent-[#06602B]"
+                  />
+                  <span>Also post to Portal Noticeboard &amp; In-App Notifications</span>
+                </label>
+              )}
+
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={dispatching || (deliveryMode === 'now' && resolvedRecipients.length === 0)}
+              >
+                {deliveryMode === 'now' ? (
+                  <>
+                    <Send className="h-4 w-4" />
+                    {dispatching ? 'Dispatching…' : `Send Now (${resolvedRecipients.length})`}
+                  </>
+                ) : (
+                  <>
+                    <CalendarClock className="h-4 w-4" />
+                    {dispatching ? 'Scheduling…' : 'Schedule Email Job'}
+                  </>
+                )}
+              </Button>
+            </form>
+          </section>
+
+          {/* Email Queue & Communications History */}
+          <section className="glc-card overflow-hidden xl:col-span-7">
+            <div className="p-4 border-b border-[#E2E8E2] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-[#172B18]">
+                  Email Queue &amp; Communications History
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  Live status of scheduled, queued, sent, and 1-month attendance follow-up emails.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => void loadJobs()} disabled={loadingJobs}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingJobs ? 'animate-spin' : ''}`} />
+                  Refresh
+                </Button>
+              </div>
+            </div>
+
+            <div className="px-4 py-2.5 border-b border-[#E2E8E2] bg-[#FAFBFA] flex items-center gap-1.5 overflow-x-auto">
+              {([
+                { id: 'all', label: 'All Jobs' },
+                { id: 'scheduled', label: 'Scheduled / Active' },
+                { id: 'sent', label: 'Sent' },
+                { id: 'queued_failed', label: 'Queued / Failed' },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setJobFilter(tab.id)}
+                  className={`px-3 h-7 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    jobFilter === tab.id
+                      ? 'bg-white text-[#06602B] border border-[#E2E8E2] shadow-xs'
+                      : 'text-[#64748B] hover:text-[#172B18]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {loadingJobs ? (
+              <div className="p-6 space-y-3">
+                {[1, 2, 3].map((n) => (
+                  <div key={n} className="h-16 rounded-xl bg-[#F5F7F5] animate-pulse" />
+                ))}
+              </div>
+            ) : visibleJobs.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <CheckCircle2 className="h-7 w-7 text-[#06602B] mx-auto opacity-80" />
+                <p className="text-sm font-semibold text-[#172B18]">No email jobs in this view</p>
+                <p className="text-xs text-[#64748B] max-w-sm mx-auto">
+                  Compose an email on the left or schedule a recurring department reminder to see live delivery tracking here.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#E2E8E2]">
+                {visibleJobs.map((job) => {
+                  const canAct =
+                    job.audienceType !== 'attendance_followup' &&
+                    (job.audienceType !== 'department' ||
+                      canAccessDepartment(profile, job.departmentId));
+                  return (
+                    <div
+                      key={job.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F5F7F5]/60 transition-colors"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-sm font-semibold text-[#172B18] truncate">
+                            {job.subject}
+                          </p>
+                          <SoftStatusLabel tone={statusTone(job)}>
+                            {statusLabel(job)}
+                          </SoftStatusLabel>
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#F5F7F5] border border-[#E2E8E2] text-[#64748B]">
+                            {sourceLabel(job)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#64748B]">
+                          {branchName(job.branchId)}
+                          {job.departmentName ? ` · ${job.departmentName}` : ''}
+                          {typeof job.recipientCount === 'number'
+                            ? ` · ${job.recipientCount} recipient(s)`
+                            : ''}
+                          {typeof job.lastSentCount === 'number' && job.lastSentAt
+                            ? ` · ${job.lastSentCount} delivered`
+                            : ''}
+                        </p>
+                        <p className="text-[11px] text-[#64748B] tabular-nums">
+                          {job.lastSentAt
+                            ? `Last sent ${formatDateOnly(job.lastSentAt)}`
+                            : `Scheduled ${formatDateOnly(job.nextRunAt)}`}
+                          {job.recurrence !== 'once' ? ` · Recurs ${job.recurrence}` : ''}
+                          {job.createdByName ? ` · By ${job.createdByName}` : ''}
+                        </p>
+                        {job.lastError && (
+                          <p className="text-[11px] text-[#B91C1C]">{job.lastError}</p>
+                        )}
+                      </div>
+
+                      {canAct && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {job.status !== 'SENT' && job.status !== 'completed' && (
+                            <Button
+                              size="sm"
+                              disabled={sendingJobId === job.id}
+                              onClick={() => void handleSendJobNow(job)}
+                            >
+                              <Send className="h-3.5 w-3.5" />
+                              {sendingJobId === job.id ? 'Sending…' : 'Send Now'}
+                            </Button>
+                          )}
+                          {(job.status === 'active' || job.status === 'paused') && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                void updateScheduledEmailStatus(
+                                  profile,
+                                  job,
+                                  job.status === 'active' ? 'paused' : 'active'
+                                ).then(loadJobs)
+                              }
+                            >
+                              {job.status === 'active' ? (
+                                <>
+                                  <Pause className="h-3.5 w-3.5" /> Pause
+                                </>
+                              ) : (
+                                <>
+                                  <Play className="h-3.5 w-3.5" /> Resume
+                                </>
+                              )}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </div>
+      ) : sectionTab === 'followups' && canManageTemplates ? (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          {/* Automated Follow-Up Template Editor */}
+          <section className="glc-card p-5 xl:col-span-7 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#E2E8E2]">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-[#172B18]">
+                    1-Month Absence Follow-Up Template
+                  </h2>
+                  <SoftStatusLabel tone="green">30-Day Check-In</SoftStatusLabel>
+                </div>
+                <p className="text-xs text-[#64748B] mt-1">
+                  Automatically personalized and sent once when an active member misses church for 30+ days.
+                  {templateUpdatedLabel ? ` Last saved by ${templateUpdatedLabel}.` : ''}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={resettingTemplate || loadingTemplate}
+                onClick={() => void handleResetFollowUpTemplate()}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {resettingTemplate ? 'Resetting…' : 'Reset to Default Template'}
+              </Button>
+            </div>
+
+            {loadingTemplate ? (
+              <div className="space-y-3 py-4">
+                <div className="h-10 rounded-lg bg-[#F5F7F5] animate-pulse" />
+                <div className="h-44 rounded-lg bg-[#F5F7F5] animate-pulse" />
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleSaveFollowUpTemplate(e)} className="space-y-4">
+                <div className="rounded-xl bg-[#FAFBFA] border border-[#E2E8E2] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#172B18] inline-flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 text-[#06602B]" />
+                      Click to insert dynamic variable into {activeTokenTarget === 'subject' ? 'Subject' : 'Body'}
+                    </span>
+                    <span className="text-[11px] text-[#64748B]">Blank names default to “Friend”</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {FOLLOWUP_TEMPLATE_VARIABLES.map((token) => (
+                      <button
+                        key={token}
+                        type="button"
+                        onClick={() => handleInsertVariable(token)}
+                        className="px-2.5 h-7 rounded-md bg-white border border-[#DCE6DE] hover:border-[#06602B] hover:bg-[#ECF4EF] text-[11px] font-mono font-medium text-[#06602B] cursor-pointer transition-colors"
+                      >
+                        {token}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="glc-followup-subject" className="block text-xs font-medium text-[#172B18] mb-1">
+                    Subject Line *
+                  </label>
+                  <input
+                    id="glc-followup-subject"
+                    ref={tplSubjectRef}
+                    type="text"
+                    required
+                    value={tplSubject}
+                    onFocus={() => setActiveTokenTarget('subject')}
+                    onChange={(e) => setTplSubject(e.target.value)}
+                    placeholder={DEFAULT_FOLLOWUP_TEMPLATE_SUBJECT}
+                    className={inputClass}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="glc-followup-body" className="block text-xs font-medium text-[#172B18] mb-1">
+                    Pastoral Message Body *
+                  </label>
+                  <textarea
+                    id="glc-followup-body"
+                    ref={tplBodyRef}
+                    rows={11}
+                    required
+                    value={tplBody}
+                    onFocus={() => setActiveTokenTarget('body')}
+                    onChange={(e) => setTplBody(e.target.value)}
+                    placeholder={DEFAULT_FOLLOWUP_TEMPLATE_BODY}
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                  />
+                </div>
+
+                {/* Optional 90-Day Auto-Inactivation Care Note Toggle */}
+                <div className="rounded-xl border border-[#E2E8E2] bg-[#FAFBFA] p-4 space-y-3">
+                  <label className="flex items-start gap-2.5 text-xs text-[#172B18] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sendInactiveCareEmail}
+                      onChange={(e) => setSendInactiveCareEmail(e.target.checked)}
+                      className="h-4 w-4 accent-[#06602B] mt-0.5"
+                    />
+                    <span>
+                      <strong className="font-semibold text-sm block">
+                        Send gentle care / reactivation note at 90 days
+                      </strong>
+                      <span className="block text-[#64748B] mt-0.5">
+                        When disabled (default), members absent for 90+ days are quietly marked Inactive with an in-app pastoral alert instead of an extra email.
+                      </span>
+                    </span>
+                  </label>
+
+                  {sendInactiveCareEmail && (
+                    <div className="space-y-3 pt-2 border-t border-[#E2E8E2]">
+                      <div>
+                        <label className="block text-xs font-medium text-[#172B18] mb-1">
+                          90-Day Care Email Subject
+                        </label>
+                        <input
+                          type="text"
+                          value={inactiveCareSubject}
+                          onChange={(e) => setInactiveCareSubject(e.target.value)}
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-[#172B18] mb-1">
+                          90-Day Care Email Body
+                        </label>
+                        <textarea
+                          rows={5}
+                          value={inactiveCareBody}
+                          onChange={(e) => setInactiveCareBody(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <Button type="submit" disabled={savingTemplate}>
+                    <Save className="h-4 w-4" />
+                    {savingTemplate ? 'Saving Template…' : 'Save Template'}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </section>
+
+          {/* Live Rendered Member Email Preview */}
+          <section className="glc-card overflow-hidden xl:col-span-5">
+            <div className="p-4 border-b border-[#E2E8E2] flex items-center justify-between gap-2 bg-[#FAFBFA]">
+              <div>
+                <h2 className="text-sm font-semibold text-[#172B18]">
+                  Live Personalized Preview
+                </h2>
+                <p className="text-[11px] text-[#64748B]">
+                  Sample: {previewSampleMember.fullName} · {previewSampleMember.branchName} · {previewSampleMember.daysAbsent} days absent
+                </p>
+              </div>
+              <SoftStatusLabel tone="gold">Auto-Rendered</SoftStatusLabel>
+            </div>
+
+            <div className="p-4 bg-[#F5F7F5]">
+              <div className="rounded-2xl border border-[#E2E8E2] bg-white overflow-hidden shadow-xs">
+                <div className="px-5 py-4 bg-[#06602B] border-b-4 border-[#FEBF29]">
+                  <p className="text-xs font-bold tracking-wider uppercase text-[#FEBF29]">
+                    Pastoral Care · {liveRenderedPreview.resolvedVars.branch_name}
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-white">
+                    {liveRenderedPreview.subject}
+                  </p>
+                </div>
+                <div className="p-5 space-y-3 text-sm text-[#172B18] leading-relaxed whitespace-pre-line">
+                  {liveRenderedPreview.body}
+                </div>
+                <div className="px-5 py-3 bg-[#FAFBFA] border-t border-[#E2E8E2] text-[11px] text-[#64748B]">
+                  {liveRenderedPreview.resolvedVars.church_name} · Reaping Souls for Christ
+                </div>
+              </div>
+
+              {sendInactiveCareEmail && (
+                <div className="mt-4 rounded-xl border border-[#E2E8E2] bg-white p-4 space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#8A6100]">
+                    90-Day Reactivation Preview
+                  </p>
+                  <p className="text-xs font-semibold text-[#172B18]">
+                    {liveInactiveCarePreview.subject}
+                  </p>
+                  <p className="text-xs text-[#64748B] whitespace-pre-line leading-relaxed">
+                    {liveInactiveCarePreview.body}
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      ) : (
+        <>
+          {/* Filter Toolbar */}
+          <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search notices, category, or department…"
+                className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#E2E8E2] bg-[#F5F7F5] focus:bg-white text-sm text-[#172B18] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+              />
+            </div>
+
+            <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] self-start md:self-auto">
+              {([
+                { id: 'active', label: 'Published' },
+                { id: 'draft', label: 'Drafts' },
+                { id: 'archived', label: 'Archived' },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-3 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                    statusFilter === tab.id
+                      ? 'bg-white text-[#06602B] shadow-xs'
+                      : 'text-[#64748B] hover:text-[#172B18]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Announcements List */}
+          {loading ? (
+            <div className="space-y-3">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="glc-card h-28 animate-pulse bg-white" />
+              ))}
+            </div>
+          ) : filteredAnnouncements.length === 0 ? (
+            <div className="glc-card p-12 text-center">
+              <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+                <Megaphone className="h-5 w-5" />
+              </div>
+              <h2 className="text-base font-semibold text-[#172B18]">
+                No {statusFilter === 'active' ? 'published' : statusFilter} announcements
+              </h2>
+              <p className="mt-1 text-sm text-[#64748B] max-w-md mx-auto">
+                Publish verified notices for your branch or church-wide to keep leaders aligned.
+              </p>
+              {canWriteNotice && statusFilter === 'active' && (
+                <div className="mt-5">
+                  <Button onClick={openCreate}>
+                    <Plus className="h-4 w-4" />
+                    Publish First Notice
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredAnnouncements.map((item) => (
+                <article
+                  key={item.id}
+                  className={`glc-card p-5 transition-colors ${
+                    item.pinned ? 'border-l-4 border-l-[#FEBF29]' : ''
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                        {item.pinned && (
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#8A6100]">
+                            <Pin className="h-3.5 w-3.5" />
+                            Pinned
+                          </span>
+                        )}
+                        <span
+                          className={`font-semibold ${
+                            item.priority === 'urgent'
+                              ? 'text-[#B91C1C]'
+                              : item.priority === 'important'
+                              ? 'text-[#8A6100]'
+                              : 'text-[#06602B]'
+                          }`}
+                        >
+                          {ANNOUNCEMENT_PRIORITY_LABELS[item.priority]}
+                        </span>
+                        <span className="text-[#64748B]">{item.category}</span>
+                        <span className="text-[#64748B]">·</span>
+                        <span className="font-medium text-[#172B18]">{branchName(item.branchId)}</span>
+                        {item.departmentName && (
+                          <>
+                            <span className="text-[#64748B]">·</span>
+                            <span className="text-[#64748B]">{item.departmentName}</span>
+                          </>
+                        )}
+                      </div>
+
+                      <h2 className="text-base font-semibold text-[#172B18]">{item.title}</h2>
+                      <p className="text-sm text-[#64748B] whitespace-pre-line leading-relaxed max-w-4xl">
+                        {item.body}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 text-xs text-[#64748B]">
+                        <span className="tabular-nums">
+                          Published {formatDateOnly(item.publishDate)}
+                          {item.expiresAt ? ` · Expires ${formatDateOnly(item.expiresAt)}` : ''}
+                        </span>
+                        <span>By {item.createdByName}</span>
+                        {item.attachmentUrl && (
+                          <a
+                            href={item.attachmentUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-[#06602B] hover:underline"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            View Attachment
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    {canEditItem(item) && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(item)}
+                          title="Edit announcement"
+                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleArchiveToggle(item)}
+                          title={item.status === 'archived' ? 'Restore notice' : 'Archive notice'}
+                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#F5F7F5] hover:text-[#172B18] cursor-pointer"
+                        >
+                          <Archive className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
       )}
 
       {/* Create / Edit Announcement Modal */}
       <Modal
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title={editing ? 'Edit Announcement' : 'Publish Announcement'}
+        title={editing ? 'Edit Announcement' : 'Publish Portal Notice'}
         description="Published notices automatically appear in the notification centre for matching branch scopes."
         size="lg"
         footer={
@@ -413,7 +1703,7 @@ export function AnnouncementsView({
       >
         <form
           id="glc-announcement-form"
-          onSubmit={(e) => void handleSubmit(e)}
+          onSubmit={(e) => void handleSubmitNotice(e)}
           className="grid grid-cols-1 sm:grid-cols-2 gap-4"
           noValidate
         >

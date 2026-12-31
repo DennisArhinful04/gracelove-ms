@@ -59,6 +59,10 @@ test('computeFinanceSummary isolates approved vs pending and ignores rejected/vo
   assert.equal(summary.approvedIncome, 750.25);
   assert.equal(summary.approvedExpenditure, 150.25);
   assert.equal(summary.netBalance, 600);
+  assert.equal(summary.approvedTithes, 500);
+  assert.equal(summary.approvedOfferings, 250.25);
+  assert.equal(summary.titheCount, 1);
+  assert.equal(summary.offeringCount, 1);
   assert.equal(summary.tithesAndOfferings, 750.25);
   assert.equal(summary.pendingIncome, 300);
   assert.equal(summary.pendingCount, 1);
@@ -105,9 +109,9 @@ test('computeBudgetVariance and computePledgeSummary compute accurate GH₵ metr
 });
 
 test('RBAC enforces segregation of duties for non-HQ finance approvers', () => {
-  const treasurer = {
+  const finSec = {
     uid: 'u-treas',
-    role: 'treasurer',
+    role: 'financial_secretary',
     accountStatus: 'active',
     branchIds: ['duase'],
     canView: true,
@@ -118,12 +122,12 @@ test('RBAC enforces segregation of duties for non-HQ finance approvers', () => {
     canArchive: false,
   } as UserProfile;
 
-  assert.equal(canViewFinance(treasurer), true);
-  assert.equal(canApproveFinanceEntry(treasurer, 'u-treas'), false);
-  assert.equal(canApproveFinanceEntry(treasurer, 'u-other'), true);
+  assert.equal(canViewFinance(finSec), true);
+  assert.equal(canApproveFinanceEntry(finSec, 'u-treas'), false);
+  assert.equal(canApproveFinanceEntry(finSec, 'u-other'), true);
 
   const member: UserProfile = {
-    ...treasurer,
+    ...finSec,
     uid: 'u-mem',
     role: 'general_member',
     canView: false,

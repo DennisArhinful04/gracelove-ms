@@ -34,6 +34,12 @@ service cloud.firestore {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
     }
 
+    function isValidOptionalNullableString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
     function isSafeOptionalUrl(data, field, maxLen) {
       return !(field in data)
         || (data[field] is string
@@ -79,17 +85,16 @@ service cloud.firestore {
     function isActiveUser() {
       return isEmailVerified()
         && hasUserProfile()
-        && currentUserData().accountStatus == 'active';
+        && currentUserData().accountStatus in ['active', 'approved'];
     }
 
     function isHQAdmin() {
       return isBootstrappedSuperAdmin()
-        || (isActiveUser() && currentUserData().role in ['super_admin', 'head_office_admin']);
+        || (isActiveUser() && currentUserData().role == 'super_admin');
     }
 
     function isHQViewer() {
-      return isHQAdmin()
-        || (isActiveUser() && currentUserData().role == 'general_overseer');
+      return isHQAdmin();
     }
 
     function isAssignedToBranch(branchId) {
@@ -102,13 +107,6 @@ service cloud.firestore {
       return isHQViewer() || isAssignedToBranch(branchId);
     }
 
-    function isBranchAdminFor(branchId) {
-      return isActiveUser()
-        && currentUserData().role in ['branch_admin', 'branch_pastor']
-        && currentUserData().canEdit == true
-        && isAssignedToBranch(branchId);
-    }
-
     function isBranchPastorFor(branchId) {
       return isActiveUser()
         && currentUserData().role == 'branch_pastor'
@@ -116,13 +114,13 @@ service cloud.firestore {
     }
 
     function isFinancialSecretaryRole(role) {
-      return role in ['financial_secretary', 'treasurer'];
+      return role == 'financial_secretary';
     }
 
     function isMemberWriterFor(branchId) {
       return isHQAdmin()
         || (isActiveUser()
-          && currentUserData().role in ['branch_admin', 'branch_pastor', 'general_secretary']
+          && currentUserData().role in ['branch_pastor', 'general_secretary']
           && (currentUserData().canCreate == true || currentUserData().canEdit == true)
           && isAssignedToBranch(branchId));
     }
@@ -138,7 +136,7 @@ service cloud.firestore {
     function isAttendanceWriterFor(branchId) {
       return isHQAdmin()
         || (isActiveUser()
-          && currentUserData().role in ['branch_admin', 'branch_pastor', 'general_secretary', 'attendance_officer', 'department_head']
+          && currentUserData().role in ['branch_pastor', 'general_secretary', 'department_head']
           && currentUserData().canCreate == true
           && isAssignedToBranch(branchId));
     }
@@ -147,7 +145,7 @@ service cloud.firestore {
       return isHQAdmin()
         || (isActiveUser()
           && !isFinancialSecretaryRole(currentUserData().role)
-          && currentUserData().role in ['branch_admin', 'branch_pastor', 'general_secretary', 'department_head']
+          && currentUserData().role in ['branch_pastor', 'general_secretary', 'department_head']
           && (currentUserData().canCreate == true || currentUserData().canEdit == true)
           && isAssignedToBranch(branchId));
     }
@@ -155,7 +153,7 @@ service cloud.firestore {
     function isFinanceViewerFor(branchId) {
       return isHQViewer()
         || (isActiveUser()
-          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'branch_pastor']
           && currentUserData().canView == true
           && isAssignedToBranch(branchId));
     }
@@ -163,7 +161,7 @@ service cloud.firestore {
     function isFinanceWriterFor(branchId) {
       return isHQAdmin()
         || (isActiveUser()
-          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'branch_pastor']
           && currentUserData().canCreate == true
           && isAssignedToBranch(branchId));
     }
@@ -171,7 +169,7 @@ service cloud.firestore {
     function isFinanceApproverFor(branchId) {
       return isHQAdmin()
         || (isActiveUser()
-          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'branch_pastor']
           && currentUserData().canApprove == true
           && isAssignedToBranch(branchId));
     }
@@ -259,22 +257,41 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'churchId', 'displayName', 'email', 'photoURL', 'role',
+          'uid', 'churchId', 'displayName', 'email', 'photoURL', 'photoStoragePath', 'phone',
+          'requestedRole', 'requestedBranchId', 'role',
           'accountStatus', 'branchIds', 'departmentIds', 'canView', 'canCreate',
-          'canEdit', 'canApprove', 'canExport', 'canArchive',
+          'canEdit', 'canApprove', 'canExport', 'canArchive', 'notificationPreferences',
+          'approvedAt', 'approvedByUid', 'approvedByName',
+          'rejectionReason', 'suspendedReason', 'suspendedByUid', 'suspendedByName',
           'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.churchId is string && data.churchId.size() >= 2 && data.churchId.size() <= 64 && data.churchId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
-        && isSafeOptionalUrl(data, 'photoURL', 500)
+        && isSafeOptionalUrl(data, 'photoURL', 1000)
+        && isValidOptionalString(data, 'photoStoragePath', 300)
+        && isValidOptionalString(data, 'phone', 40)
+        && isValidOptionalString(data, 'requestedRole', 64)
+        && isValidOptionalString(data, 'requestedBranchId', 64)
+        && (!('notificationPreferences' in data) || (
+          data.notificationPreferences is map
+          && data.notificationPreferences.keys().hasOnly([
+            'birthdayRemindersEnabled', 'pushNotificationsEnabled', 'inAppRemindersEnabled', 'updatedAt'
+          ])
+        ))
+        && isValidOptionalString(data, 'approvedAt', 64)
+        && isValidOptionalString(data, 'approvedByUid', 128)
+        && isValidOptionalString(data, 'approvedByName', 120)
+        && isValidOptionalString(data, 'rejectionReason', 300)
+        && isValidOptionalString(data, 'suspendedReason', 300)
+        && isValidOptionalString(data, 'suspendedByUid', 128)
+        && isValidOptionalString(data, 'suspendedByName', 120)
         && data.role in [
-          'super_admin', 'head_office_admin', 'general_overseer',
-          'branch_pastor', 'branch_admin', 'financial_secretary', 'treasurer',
-          'general_secretary', 'department_head', 'attendance_officer', 'general_member'
+          'super_admin', 'branch_pastor', 'financial_secretary',
+          'general_secretary', 'department_head', 'general_member'
         ]
-        && data.accountStatus in ['active', 'pending', 'suspended']
+        && data.accountStatus in ['active', 'approved', 'pending', 'rejected', 'suspended']
         && isValidBranchIdsList(data.branchIds)
         && (!('departmentIds' in data) || isValidBranchIdsList(data.departmentIds))
         && data.canView is bool
@@ -305,9 +322,11 @@ service cloud.firestore {
           'organization_initialized', 'organization_updated',
           'branch_created', 'branch_updated',
           'branch_activated', 'branch_deactivated',
-          'branch_archived', 'user_access_updated',
+          'branch_archived', 'branch_deleted', 'user_access_updated',
+          'user_approved', 'user_rejected', 'user_suspended', 'user_role_changed',
           'member_created', 'member_updated', 'member_transferred', 'member_archived',
-          'department_created', 'department_updated',
+          'member_auto_inactivated', 'attendance_followup_sent', 'attendance_automation_run',
+          'department_created', 'department_updated', 'department_deleted',
           'visitor_created', 'visitor_converted',
           'attendance_recorded',
           'event_created', 'event_updated',
@@ -316,9 +335,12 @@ service cloud.firestore {
           'event_rsvp_recorded', 'event_preferences_updated',
           'transaction_created', 'transaction_approved', 'transaction_rejected', 'transaction_voided',
           'pledge_created', 'pledge_payment_recorded', 'budget_saved',
-          'announcement_created', 'announcement_updated', 'announcement_archived', 'report_exported',
+          'announcement_created', 'announcement_updated', 'announcement_archived',
+          'communication_scheduled', 'communication_sent', 'report_exported',
           'registration_batch_started', 'registration_batch_closed', 'qr_member_imported',
           'scheduled_email_created', 'scheduled_email_updated', 'department_email_sent',
+          'profile_photo_updated', 'profile_photo_removed',
+          'birthday_reminder_sent', 'birthday_settings_updated', 'notification_preferences_updated',
           'sample_data_seeded'
         ]
         && data.targetType in [
@@ -327,7 +349,8 @@ service cloud.firestore {
           'event_campaign', 'event_rsvp', 'event_preferences',
           'transaction', 'pledge', 'budget',
           'announcement', 'notification', 'report',
-          'registration_batch', 'qr_registration', 'scheduled_email'
+          'registration_batch', 'qr_registration', 'scheduled_email',
+          'birthday_settings', 'birthday_notification'
         ]
         && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
         && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 300
@@ -341,8 +364,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'memberCode', 'churchId', 'branchId', 'firstName', 'lastName',
-          'gender', 'phone', 'email', 'dateOfBirth', 'address', 'occupation',
-          'familyGroup', 'emergencyContact', 'joinDate', 'status', 'notes',
+          'gender', 'phone', 'email', 'dateOfBirth', 'photoURL', 'photoStoragePath', 'address', 'occupation',
+          'familyGroup', 'emergencyContact', 'joinDate', 'lastAttendedAt',
+          'oneMonthFollowupSentAt', 'status', 'notes',
           'registrationSource', 'registrationBatchId', 'departmentOfInterest', 'createdByName',
           'createdBy', 'createdAt', 'updatedAt'
         ])
@@ -356,11 +380,15 @@ service cloud.firestore {
         && isValidOptionalString(data, 'phone', 40)
         && isValidOptionalEmail(data, 'email', 160)
         && isValidOptionalString(data, 'dateOfBirth', 20)
+        && isSafeOptionalUrl(data, 'photoURL', 1000)
+        && isValidOptionalString(data, 'photoStoragePath', 300)
         && isValidOptionalString(data, 'address', 240)
         && isValidOptionalString(data, 'occupation', 100)
         && isValidOptionalString(data, 'familyGroup', 100)
         && isValidOptionalString(data, 'emergencyContact', 120)
         && isValidOptionalString(data, 'joinDate', 20)
+        && isValidOptionalNullableString(data, 'lastAttendedAt', 40)
+        && isValidOptionalNullableString(data, 'oneMonthFollowupSentAt', 40)
         && isValidOptionalString(data, 'notes', 500)
         && (!('registrationSource' in data) || data.registrationSource in ['MANUAL', 'BATCH_QR', 'SINGLE_QR'])
         && isValidOptionalString(data, 'registrationBatchId', 128)
@@ -478,14 +506,21 @@ service cloud.firestore {
             'status', 'logoUrl', 'notes', 'updatedAt'
           ]))
           ||
-          (isBranchAdminFor(branchId)
+          (isBranchPastorFor(branchId)
+            && currentUserData().canEdit == true
             && existing().status != 'archived'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'location', 'address', 'contactNumber', 'email',
               'pastorName', 'adminName', 'notes', 'updatedAt'
             ]))
         );
-      allow delete: if false;
+      allow delete: if isHQAdmin()
+        && branchId != 'duase'
+        && branchId != 'knust'
+        && (!('isDefault' in existing()) || existing().isDefault != true)
+        && (!('isInitialBranch' in existing()) || existing().isInitialBranch != true)
+        && existing().code != 'GLC-DUS'
+        && existing().code != 'GLC-KNS';
     }
 
     match /users/{userId} {
@@ -537,26 +572,34 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isHQAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'photoURL', 'role', 'accountStatus',
+          (isHQAdmin() && request.auth.uid != userId && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'photoURL', 'photoStoragePath', 'role', 'accountStatus',
             'branchIds', 'departmentIds', 'canView', 'canCreate', 'canEdit',
-            'canApprove', 'canExport', 'canArchive', 'updatedAt'
+            'canApprove', 'canExport', 'canArchive',
+            'approvedAt', 'approvedByUid', 'approvedByName',
+            'rejectionReason', 'suspendedReason', 'suspendedByUid', 'suspendedByName',
+            'updatedAt'
           ]))
           ||
-          // Branch Pastor may strictly assign/revoke local roles within their own branch only
+          // Branch Pastor may strictly assign/revoke local roles within their own branch only (never self-approval)
           (isActiveUser()
+            && request.auth.uid != userId
             && currentUserData().role == 'branch_pastor'
-            && !(existing().role in ['super_admin', 'head_office_admin', 'general_overseer', 'branch_pastor'])
-            && incoming().role in ['financial_secretary', 'treasurer', 'general_secretary', 'department_head', 'attendance_officer', 'general_member']
+            && !(existing().role in ['super_admin', 'branch_pastor'])
+            && incoming().role in ['financial_secretary', 'general_secretary', 'department_head', 'general_member']
             && incoming().branchIds.size() <= 1
             && (incoming().branchIds.size() == 0 || incoming().branchIds[0] in currentUserData().branchIds)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'role', 'accountStatus', 'branchIds', 'departmentIds',
-              'canView', 'canCreate', 'canEdit', 'canApprove', 'canExport', 'updatedAt'
+              'canView', 'canCreate', 'canEdit', 'canApprove', 'canExport',
+              'approvedAt', 'approvedByUid', 'approvedByName',
+              'rejectionReason', 'suspendedReason', 'suspendedByUid', 'suspendedByName',
+              'updatedAt'
             ]))
           ||
+          // Users may only update safe profile display fields & own notification preferences — NEVER role, accountStatus, branchIds, or permissions
           (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'photoURL', 'updatedAt'
+            'displayName', 'photoURL', 'photoStoragePath', 'phone', 'notificationPreferences', 'updatedAt'
           ]))
         );
       allow delete: if false;
@@ -582,11 +625,13 @@ service cloud.firestore {
         && (
           isHQAdmin()
           || (
-            isBranchAdminFor(incoming().branchId)
+            isBranchPastorFor(incoming().branchId)
             && incoming().action in [
               'branch_updated',
+              'user_access_updated', 'user_approved', 'user_rejected', 'user_suspended', 'user_role_changed',
               'member_created', 'member_updated', 'member_archived',
-              'department_created', 'department_updated',
+              'member_auto_inactivated', 'attendance_followup_sent', 'attendance_automation_run',
+              'department_created', 'department_updated', 'department_deleted',
               'visitor_created', 'visitor_converted',
               'attendance_recorded',
               'event_created', 'event_updated',
@@ -595,30 +640,45 @@ service cloud.firestore {
               'event_rsvp_recorded', 'event_preferences_updated',
               'transaction_created', 'transaction_approved', 'transaction_rejected',
               'pledge_created', 'pledge_payment_recorded', 'budget_saved',
-              'announcement_created', 'announcement_updated', 'announcement_archived', 'report_exported'
+              'announcement_created', 'announcement_updated', 'announcement_archived',
+              'communication_scheduled', 'communication_sent',
+              'scheduled_email_created', 'scheduled_email_updated', 'department_email_sent',
+              'profile_photo_updated', 'profile_photo_removed',
+              'birthday_reminder_sent', 'birthday_settings_updated', 'notification_preferences_updated',
+              'registration_batch_started', 'registration_batch_closed', 'qr_member_imported',
+              'report_exported'
             ]
           )
           || (
             isMemberWriterFor(incoming().branchId)
             && incoming().action in [
               'member_created', 'member_updated', 'member_archived',
-              'department_created', 'department_updated',
+              'member_auto_inactivated', 'attendance_followup_sent', 'attendance_automation_run',
+              'department_created', 'department_updated', 'department_deleted',
               'registration_batch_started', 'registration_batch_closed', 'qr_member_imported',
               'scheduled_email_created', 'scheduled_email_updated', 'department_email_sent',
+              'profile_photo_updated', 'profile_photo_removed',
+              'birthday_reminder_sent', 'birthday_settings_updated', 'notification_preferences_updated',
+              'communication_scheduled', 'communication_sent',
               'announcement_created', 'announcement_updated', 'announcement_archived'
             ]
           )
           || (
-            isBranchPastorFor(incoming().branchId)
-            && incoming().action == 'user_access_updated'
-          )
-          || (
             isDepartmentEmailWriterFor(incoming().branchId)
-            && incoming().action in ['scheduled_email_created', 'scheduled_email_updated', 'department_email_sent']
+            && incoming().action in [
+              'scheduled_email_created', 'scheduled_email_updated', 'department_email_sent',
+              'profile_photo_updated', 'profile_photo_removed',
+              'notification_preferences_updated',
+              'communication_scheduled', 'communication_sent',
+              'announcement_created', 'announcement_updated'
+            ]
           )
           || (
             isAttendanceWriterFor(incoming().branchId)
-            && incoming().action == 'attendance_recorded'
+            && incoming().action in [
+              'attendance_recorded', 'attendance_automation_run',
+              'attendance_followup_sent', 'member_auto_inactivated'
+            ]
           )
           || (
             isFinanceWriterFor(incoming().branchId)
@@ -633,6 +693,18 @@ service cloud.firestore {
             && currentUserData().canExport == true
             && incoming().action == 'report_exported'
             && isAssignedToBranch(incoming().branchId)
+          )
+          || (
+            hasUserProfile()
+            && incoming().targetType == 'user'
+            && incoming().targetId == request.auth.uid
+            && incoming().action in [
+              'profile_photo_updated', 'profile_photo_removed', 'notification_preferences_updated'
+            ]
+            && (
+              incoming().branchId == 'headquarters'
+              || (isAssignedToBranch(incoming().branchId) && branchExists(incoming().branchId))
+            )
           )
         );
       allow update, delete: if false;
@@ -671,6 +743,13 @@ service cloud.firestore {
           || (
             isMemberWriterFor(existing().branchId)
             && incoming().branchId == existing().branchId
+          )
+          || (
+            isAttendanceWriterFor(existing().branchId)
+            && incoming().branchId == existing().branchId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastAttendedAt', 'oneMonthFollowupSentAt', 'status', 'updatedAt'
+            ])
           )
         );
       allow delete: if false;
@@ -729,7 +808,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().status in ['active', 'inactive']
         && isMemberWriterFor(existing().branchId);
-      allow delete: if false;
+      allow delete: if isEmailVerified() && isValidId(departmentId) && isMemberWriterFor(existing().branchId);
     }
 
     match /departmentMemberships/{membershipId} {
@@ -915,7 +994,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         isHQViewer()
         || (isActiveUser()
-          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'branch_pastor']
           && currentUserData().canView == true
           && resource.data.branchId in currentUserData().branchIds)
       );
@@ -971,7 +1050,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         isHQViewer()
         || (isActiveUser()
-          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'branch_pastor']
           && currentUserData().canView == true
           && resource.data.branchId in currentUserData().branchIds)
       );
@@ -1007,7 +1086,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         isHQViewer()
         || (isActiveUser()
-          && currentUserData().role in ['financial_secretary', 'treasurer', 'branch_admin', 'branch_pastor']
+          && currentUserData().role in ['financial_secretary', 'branch_pastor']
           && currentUserData().canView == true
           && resource.data.branchId in currentUserData().branchIds)
       );
@@ -1055,8 +1134,8 @@ service cloud.firestore {
         && data.churchId == 'gracelove-chapel'
         && data.branchId is string && data.branchId.size() >= 2 && data.branchId.size() <= 64 && data.branchId.matches('^[a-zA-Z0-9_\\-]+$')
         && isValidOptionalString(data, 'departmentName', 100)
-        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
-        && data.body is string && data.body.size() >= 10 && data.body.size() <= 2000
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 4 && data.body.size() <= 2000
         && data.category is string && data.category.size() >= 2 && data.category.size() <= 80
         && data.priority in ['normal', 'important', 'urgent']
         && data.status in ['draft', 'published', 'archived']
@@ -1077,15 +1156,19 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'churchId', 'branchId', 'title', 'message',
-          'category', 'targetModule', 'targetId', 'createdBy', 'createdAt'
+          'category', 'targetModule', 'targetId', 'memberId', 'recipientUid', 'imageUrl',
+          'createdBy', 'createdAt'
         ])
         && data.churchId == 'gracelove-chapel'
         && data.branchId is string && data.branchId.size() >= 2 && data.branchId.size() <= 64 && data.branchId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
         && data.message is string && data.message.size() >= 2 && data.message.size() <= 240
-        && data.category in ['announcement', 'finance', 'branch', 'event', 'system']
+        && data.category in ['announcement', 'finance', 'branch', 'event', 'birthday', 'system']
         && data.targetModule is string && data.targetModule.size() >= 2 && data.targetModule.size() <= 40
         && isValidOptionalString(data, 'targetId', 128)
+        && isValidOptionalString(data, 'memberId', 128)
+        && isValidOptionalString(data, 'recipientUid', 128)
+        && isSafeOptionalUrl(data, 'imageUrl', 1000)
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && data.createdAt is timestamp;
     }
@@ -1113,7 +1196,7 @@ service cloud.firestore {
           || (
             incoming().branchId != 'all'
             && branchExists(incoming().branchId)
-            && isMemberWriterFor(incoming().branchId)
+            && isDepartmentEmailWriterFor(incoming().branchId)
           )
         );
       allow update: if isEmailVerified()
@@ -1127,7 +1210,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (existing().branchId == 'all' && isHQAdmin())
-          || (existing().branchId != 'all' && isMemberWriterFor(existing().branchId))
+          || (existing().branchId != 'all' && isDepartmentEmailWriterFor(existing().branchId))
         );
       allow delete: if false;
     }
@@ -1154,7 +1237,7 @@ service cloud.firestore {
           || (
             incoming().branchId != 'all'
             && branchExists(incoming().branchId)
-            && isMemberWriterFor(incoming().branchId)
+            && isDepartmentEmailWriterFor(incoming().branchId)
           )
         );
       allow update, delete: if false;
@@ -1217,7 +1300,7 @@ service cloud.firestore {
         && incoming().campaignId is string && isValidId(incoming().campaignId)
         && incoming().memberId is string && incoming().memberId.size() >= 1 && incoming().memberId.size() <= 128
         && incoming().recipientEmail is string && incoming().recipientEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
-        && incoming().deliveryStatus in ['queued', 'awaiting_provider', 'accepted', 'delivered', 'bounced', 'failed', 'skipped']
+        && incoming().deliveryStatus in ['queued', 'processing', 'awaiting_provider', 'accepted', 'sent', 'delivered', 'deferred', 'bounced', 'blocked', 'failed', 'complaint', 'cancelled', 'skipped']
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && (isHQAdmin() || isMemberWriterFor(incoming().branchId));
@@ -1229,7 +1312,7 @@ service cloud.firestore {
         && incoming().branchId == existing().branchId
         && incoming().memberId == existing().memberId
         && incoming().recipientEmail == existing().recipientEmail
-        && incoming().deliveryStatus in ['queued', 'awaiting_provider', 'accepted', 'delivered', 'bounced', 'failed', 'skipped']
+        && incoming().deliveryStatus in ['queued', 'processing', 'awaiting_provider', 'accepted', 'sent', 'delivered', 'deferred', 'bounced', 'blocked', 'failed', 'complaint', 'cancelled', 'skipped']
         && (isHQAdmin() || isMemberWriterFor(existing().branchId));
       allow delete: if false;
     }
@@ -1321,7 +1404,7 @@ service cloud.firestore {
 
     match /emailUsageDaily/{dateKey} {
       allow get, list: if isSignedIn() && isActiveUser() && (
-        isHQViewer() || currentUserData().role in ['branch_admin', 'branch_pastor']
+        isHQViewer() || currentUserData().role == 'branch_pastor'
       );
       allow create: if isEmailVerified()
         && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -1333,7 +1416,7 @@ service cloud.firestore {
         && isNonNegativeInt(incoming().failedCount)
         && isNonNegativeInt(incoming().queuedCount)
         && incoming().updatedAt == request.time
-        && (isHQAdmin() || (isActiveUser() && currentUserData().role in ['branch_admin', 'branch_pastor'] && currentUserData().canCreate == true));
+        && (isHQAdmin() || (isActiveUser() && currentUserData().role == 'branch_pastor' && currentUserData().canCreate == true));
       allow update: if isEmailVerified()
         && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && incoming().dateKey == existing().dateKey
@@ -1344,7 +1427,7 @@ service cloud.firestore {
         && isNonNegativeInt(incoming().failedCount)
         && isNonNegativeInt(incoming().queuedCount)
         && incoming().updatedAt == request.time
-        && (isHQAdmin() || (isActiveUser() && currentUserData().role in ['branch_admin', 'branch_pastor'] && currentUserData().canEdit == true));
+        && (isHQAdmin() || (isActiveUser() && currentUserData().role == 'branch_pastor' && currentUserData().canEdit == true));
       allow delete: if false;
     }
 
@@ -1455,31 +1538,37 @@ service cloud.firestore {
 
     function isValidScheduledEmail(data) {
       return data.keys().hasAll([
-          'id', 'churchId', 'branchId', 'departmentId', 'departmentName',
-          'subject', 'message', 'meetingDate', 'meetingTime', 'recurrence',
-          'nextRunAt', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+          'id', 'churchId', 'branchId', 'subject', 'message',
+          'recurrence', 'nextRunAt', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'churchId', 'branchId', 'departmentId', 'departmentName',
+          'id', 'churchId', 'branchId', 'branchName', 'departmentId', 'departmentName',
+          'audienceType', 'includeInactive', 'sourceType', 'recipientCount',
           'subject', 'message', 'meetingDate', 'meetingTime', 'venue',
-          'recurrence', 'nextRunAt', 'lastSentAt', 'lastSentCount', 'status',
+          'recurrence', 'nextRunAt', 'lastSentAt', 'lastSentCount', 'lastError', 'status',
           'createdBy', 'createdByName', 'createdAt', 'updatedAt'
         ])
         && data.churchId == 'gracelove-chapel'
         && isValidId(data.id)
-        && isValidId(data.branchId)
-        && isValidId(data.departmentId)
-        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 120
+        && (data.branchId == 'all' || isValidId(data.branchId))
+        && isValidOptionalString(data, 'branchName', 120)
+        && isValidOptionalString(data, 'departmentId', 128)
+        && isValidOptionalString(data, 'departmentName', 120)
+        && (!('audienceType' in data) || data.audienceType in ['all_active', 'department', 'leadership', 'attendance_followup'])
+        && (!('includeInactive' in data) || data.includeInactive is bool)
+        && (!('sourceType' in data) || data.sourceType in ['communication', 'department_reminder', 'attendance_followup'])
+        && (!('recipientCount' in data) || isNonNegativeInt(data.recipientCount))
         && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 140
         && data.message is string && data.message.size() >= 4 && data.message.size() <= 2000
-        && data.meetingDate is string && data.meetingDate.size() >= 8 && data.meetingDate.size() <= 20
-        && data.meetingTime is string && data.meetingTime.size() >= 2 && data.meetingTime.size() <= 20
+        && isValidOptionalString(data, 'meetingDate', 20)
+        && isValidOptionalString(data, 'meetingTime', 20)
         && isValidOptionalString(data, 'venue', 160)
         && data.recurrence in ['once', 'weekly', 'monthly']
         && data.nextRunAt is string && data.nextRunAt.size() >= 10 && data.nextRunAt.size() <= 40
         && isValidOptionalString(data, 'lastSentAt', 40)
         && (!('lastSentCount' in data) || isNonNegativeInt(data.lastSentCount))
-        && data.status in ['active', 'paused', 'completed']
+        && isValidOptionalString(data, 'lastError', 300)
+        && data.status in ['active', 'paused', 'completed', 'SCHEDULED', 'QUEUED', 'SENT', 'FAILED']
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
         && data.createdAt is timestamp
@@ -1546,7 +1635,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         isHQViewer()
         || (isActiveUser()
-          && currentUserData().role in ['branch_admin', 'branch_pastor', 'general_secretary']
+          && currentUserData().role in ['branch_pastor', 'general_secretary']
           && resource.data.branchId in currentUserData().branchIds)
       );
       allow create: if isValidId(regId)
@@ -1581,37 +1670,122 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Scheduled Department Meeting Email Jobs (blocked for Financial Secretary)
+    // Unified Communications, Scheduled Department Reminders & Attendance Follow-Up Jobs
     match /scheduledEmails/{scheduleId} {
-      allow get: if isSignedIn() && isValidId(scheduleId) && isDepartmentViewerFor(existing().branchId);
+      allow get: if isSignedIn() && isValidId(scheduleId) && (
+        existing().branchId == 'all'
+          ? (isActiveUser() && !isFinancialSecretaryRole(currentUserData().role) && currentUserData().role != 'general_member')
+          : isDepartmentViewerFor(existing().branchId)
+      );
       allow list: if isSignedIn() && (
         isHQViewer()
         || (isActiveUser()
           && !isFinancialSecretaryRole(currentUserData().role)
           && currentUserData().role != 'general_member'
-          && resource.data.branchId in currentUserData().branchIds)
+          && (resource.data.branchId == 'all' || resource.data.branchId in currentUserData().branchIds))
       );
       allow create: if isEmailVerified()
         && isValidId(scheduleId)
         && isValidScheduledEmail(incoming())
         && incoming().id == scheduleId
-        && branchExists(incoming().branchId)
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isDepartmentEmailWriterFor(incoming().branchId);
+        && (
+          (incoming().branchId == 'all' && isHQAdmin())
+          || (
+            incoming().branchId != 'all'
+            && branchExists(incoming().branchId)
+            && isDepartmentEmailWriterFor(incoming().branchId)
+            && (
+              isHQAdmin()
+              || currentUserData().role != 'department_head'
+              || (
+                ('audienceType' in incoming() && incoming().audienceType == 'department')
+                && (!('departmentIds' in currentUserData())
+                  || currentUserData().departmentIds.size() == 0
+                  || (('departmentId' in incoming()) && incoming().departmentId in currentUserData().departmentIds))
+              )
+              || (
+                !('audienceType' in incoming())
+                && (!('departmentIds' in currentUserData())
+                  || currentUserData().departmentIds.size() == 0
+                  || (('departmentId' in incoming()) && incoming().departmentId in currentUserData().departmentIds))
+              )
+            )
+          )
+        );
       allow update: if isEmailVerified()
         && isValidId(scheduleId)
         && isValidScheduledEmail(incoming())
         && incoming().id == existing().id
         && incoming().churchId == existing().churchId
         && incoming().branchId == existing().branchId
-        && incoming().departmentId == existing().departmentId
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isDepartmentEmailWriterFor(existing().branchId);
+        && (
+          (existing().branchId == 'all' && isHQAdmin())
+          || (existing().branchId != 'all' && isDepartmentEmailWriterFor(existing().branchId))
+        );
       allow delete: if false;
+    }
+
+    // Birthday reminder settings (HQ Admin & General Secretary configure; approved leaders read)
+    match /birthdaySettings/{docId} {
+      allow get: if isActiveUser() && docId == 'gracelove-chapel';
+      allow create, update: if isEmailVerified()
+        && docId == 'gracelove-chapel'
+        && (isHQAdmin() || (isActiveUser() && currentUserData().role == 'general_secretary'))
+        && incoming().churchId == 'gracelove-chapel'
+        && incoming().enabled is bool
+        && incoming().reminderDaysBefore is list
+        && incoming().reminderDaysBefore.size() >= 1
+        && incoming().reminderDaysBefore.size() <= 6
+        && incoming().sendHourAccra is int
+        && incoming().sendHourAccra >= 0
+        && incoming().sendHourAccra <= 23
+        && incoming().includeAge is bool;
+      allow delete: if false;
+    }
+
+    // FCM device notification tokens — strictly private to each signed-in user
+    match /userDeviceTokens/{tokenId} {
+      allow get, list: if isActiveUser() && (
+        resource.data.uid == request.auth.uid || isHQAdmin()
+      );
+      allow create, update: if isEmailVerified()
+        && isValidId(tokenId)
+        && incoming().uid == request.auth.uid
+        && incoming().token is string
+        && incoming().token.size() >= 16
+        && incoming().token.size() <= 512
+        && incoming().active is bool;
+      allow delete: if isSignedIn() && (
+        existing().uid == request.auth.uid || isHQAdmin()
+      );
+    }
+
+    // Birthday notification ledger (idempotent tracking per member, year, type, recipient)
+    match /birthdayNotifications/{logId} {
+      allow get: if isActiveUser() && isValidId(logId) && (
+        isHQAdmin()
+        || existing().recipientUid == request.auth.uid
+        || (currentUserData().role == 'general_secretary' && canReadBranch(existing().branchId))
+      );
+      allow list: if isActiveUser() && (
+        isHQAdmin()
+        || currentUserData().role == 'general_secretary'
+        || resource.data.recipientUid == request.auth.uid
+      );
+      allow create: if isEmailVerified()
+        && isValidId(logId)
+        && (isHQAdmin() || (isActiveUser() && currentUserData().role == 'general_secretary'))
+        && incoming().memberId is string
+        && incoming().recipientUid is string
+        && incoming().birthdayYear is int
+        && incoming().deliveryStatus in ['pending', 'submitted', 'accepted', 'in_app_only', 'failed', 'skipped'];
+      allow update, delete: if false;
     }
   }
 }

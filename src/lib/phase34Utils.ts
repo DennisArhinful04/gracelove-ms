@@ -143,6 +143,12 @@ export function computeFinanceSummary(transactions: FinanceTransaction[]) {
   let approvedExpenditure = 0;
   let pendingIncome = 0;
   let pendingExpenditure = 0;
+  let approvedTithes = 0;
+  let approvedOfferings = 0;
+  let pendingTithes = 0;
+  let pendingOfferings = 0;
+  let titheCount = 0;
+  let offeringCount = 0;
   let tithesAndOfferings = 0;
   let pendingCount = 0;
 
@@ -150,10 +156,17 @@ export function computeFinanceSummary(transactions: FinanceTransaction[]) {
     if (t.status === 'voided' || t.status === 'rejected') continue;
     const amt = Number.isFinite(t.amountGHS) ? t.amountGHS : 0;
 
+    if (t.category === 'tithe') titheCount += 1;
+    if (t.category === 'offering') offeringCount += 1;
+
     if (t.status === 'approved') {
       if (t.type === 'income') {
         approvedIncome += amt;
-        if (t.category === 'tithe' || t.category === 'offering') {
+        if (t.category === 'tithe') {
+          approvedTithes += amt;
+          tithesAndOfferings += amt;
+        } else if (t.category === 'offering') {
+          approvedOfferings += amt;
           tithesAndOfferings += amt;
         }
       } else {
@@ -161,8 +174,13 @@ export function computeFinanceSummary(transactions: FinanceTransaction[]) {
       }
     } else if (t.status === 'pending') {
       pendingCount += 1;
-      if (t.type === 'income') pendingIncome += amt;
-      else pendingExpenditure += amt;
+      if (t.type === 'income') {
+        pendingIncome += amt;
+        if (t.category === 'tithe') pendingTithes += amt;
+        else if (t.category === 'offering') pendingOfferings += amt;
+      } else {
+        pendingExpenditure += amt;
+      }
     }
   }
 
@@ -172,6 +190,12 @@ export function computeFinanceSummary(transactions: FinanceTransaction[]) {
     netBalance: roundGHS(approvedIncome - approvedExpenditure),
     pendingIncome: roundGHS(pendingIncome),
     pendingExpenditure: roundGHS(pendingExpenditure),
+    approvedTithes: roundGHS(approvedTithes),
+    approvedOfferings: roundGHS(approvedOfferings),
+    pendingTithes: roundGHS(pendingTithes),
+    pendingOfferings: roundGHS(pendingOfferings),
+    titheCount,
+    offeringCount,
     tithesAndOfferings: roundGHS(tithesAndOfferings),
     pendingCount,
   };

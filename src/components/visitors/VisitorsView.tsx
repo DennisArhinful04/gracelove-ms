@@ -15,6 +15,7 @@ import type {
   Branch,
   FollowUp,
   FollowUpChannel,
+  Member,
   ServiceType,
   UserProfile,
   Visitor,
@@ -23,6 +24,7 @@ import type {
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { SaasPageHeader } from '../ui/SaasPrimitives';
+import { UserAvatar } from '../ui/UserAvatar';
 
 interface VisitorsViewProps {
   profile: UserProfile;
@@ -30,6 +32,7 @@ interface VisitorsViewProps {
   selectedBranchId: string;
   visitors: Visitor[];
   followUps: FollowUp[];
+  members?: Member[];
   loading: boolean;
   onRefresh: () => Promise<void>;
 }
@@ -43,6 +46,7 @@ export function VisitorsView({
   selectedBranchId,
   visitors,
   followUps,
+  members = [],
   loading,
   onRefresh,
 }: VisitorsViewProps) {
@@ -192,11 +196,24 @@ export function VisitorsView({
               <tbody className="divide-y divide-[#E2E8E2]">
                 {filtered.map((v) => {
                   const fCount = followUps.filter((f) => f.visitorId === v.id).length;
+                  const linkedMember = v.convertedMemberId
+                    ? members.find((m) => m.id === v.convertedMemberId)
+                    : undefined;
                   return (
                     <tr key={v.id} className="hover:bg-[#F5F7F5]/75">
                       <td className="px-5 py-3.5">
-                        <p className="font-semibold text-[#172B18] whitespace-nowrap">{v.fullName}</p>
-                        <p className="text-xs text-[#64748B]">{v.phone || v.email || 'No contact provided'}</p>
+                        <div className="flex items-center gap-3 min-w-[180px]">
+                          <UserAvatar
+                            src={linkedMember?.photoURL}
+                            name={v.fullName}
+                            seed={v.convertedMemberId || v.id}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#172B18] whitespace-nowrap truncate">{v.fullName}</p>
+                            <p className="text-xs text-[#64748B] truncate">{v.phone || v.email || 'No contact provided'}</p>
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-[#64748B] tabular-nums whitespace-nowrap">
                         {formatDateOnly(v.visitDate)}

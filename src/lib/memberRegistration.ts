@@ -242,6 +242,13 @@ export const DEFAULT_DEPARTMENT_INTERESTS = [
  * Resolve the public application origin for QR code generation without hardcoding localhost.
  */
 export function getPublicAppOrigin(): string {
+  const nextPublicOrigin =
+    typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_APP_URL
+      ? String(process.env.NEXT_PUBLIC_APP_URL).trim()
+      : '';
+  if (/^https?:\/\//i.test(nextPublicOrigin)) {
+    return nextPublicOrigin.replace(/\/+$/, '');
+  }
   const envOrigin = (
     typeof import.meta !== 'undefined' &&
     (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PUBLIC_APP_URL

@@ -1,5 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, Lock, ShieldCheck, SlidersHorizontal, Vibrate } from 'lucide-react';
+import {
+  BellRing,
+  CheckCircle2,
+  HardDrive,
+  Image as ImageIcon,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Smartphone,
+  Vibrate,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
   BRAND_COLORS,
@@ -9,12 +20,32 @@ import {
 } from '../../lib/constants';
 import { useInteractionPreferences } from '../../contexts/InteractionPreferencesContext';
 import type { MotionMode } from '../../lib/haptics';
-import { canEditChurchSettings } from '../../lib/rbac';
+import { canEditChurchSettings, isHQAdmin } from '../../lib/rbac';
 import { validateChurchForm, type FieldErrors } from '../../lib/validation';
-import type { Church, ChurchFormValues, UserProfile } from '../../types/chms';
+import {
+  fetchMyDeviceTokens,
+  fetchMyNotificationPreferences,
+  getPushConfigurationStatus,
+  registerCurrentDevicePushToken,
+  saveMyNotificationPreferences,
+  type PushRegistrationStatus,
+} from '../../services/birthdayNotificationService';
+import {
+  fetchImageKitUsageReport,
+  removeUserProfilePhoto,
+  saveUserProfilePhoto,
+  type ImageKitUsageReport,
+} from '../../services/profilePhotoService';
+import type {
+  Church,
+  ChurchFormValues,
+  UserNotificationPreferences,
+  UserProfile,
+} from '../../types/chms';
 import { BrandLogo } from '../ui/BrandLogo';
 import { Button } from '../ui/Button';
-import { SaasPageHeader } from '../ui/SaasPrimitives';
+import { ProfilePhotoUploader } from '../ui/ProfilePhotoUploader';
+import { SaasPageHeader, SoftStatusLabel } from '../ui/SaasPrimitives';
 
 interface SettingsViewProps {
   church: Church | null;
@@ -22,6 +53,7 @@ interface SettingsViewProps {
   branchCount?: number;
   auditCount?: number;
   onSaveChurch: (values: ChurchFormValues) => Promise<void>;
+  onProfileUpdated?: (patch: Partial<UserProfile>) => void;
 }
 
 const inputClass =
@@ -33,6 +65,7 @@ export function SettingsView({
   branchCount = 0,
   auditCount = 0,
   onSaveChurch,
+  onProfileUpdated,
 }: SettingsViewProps) {
   const {
     prefs,
@@ -55,6 +88,95 @@ export function SettingsView({
   });
   const [errors, setErrors] = useState<FieldErrors<keyof ChurchFormValues>>({});
   const [saving, setSaving] = useState(false);
+
+  // Personal Notification Preferences & Web Push state
+  const [ntfPrefs, setNtfPrefs] = useState<UserNotificationPreferences>({
+    birthdayRemindersEnabled: profile.notificationPreferences?.birthdayRemindersEnabled ?? true,
+    pushNotificationsEnabled: profile.notificationPreferences?.pushNotificationsEnabled ?? true,
+    inAppRemindersEnabled: profile.notificationPreferences?.inAppRemindersEnabled ?? true,
+  });
+  const [savingNtfPrefs, setSavingNtfPrefs] = useState(false);
+  const [pushStatus, setPushStatus] = useState<PushRegistrationStatus>(() =>
+    getPushConfigurationStatus()
+  );
+  const [enablingPush, setEnablingPush] = useState(false);
+  const [deviceTokens, setDeviceTokens] = useState<
+    Array<{ id: number; deviceLabel: string; platform: string; active: boolean; lastSeenAt: string; tokenPreview: string }>
+  >([]);
+
+  const isImageAdmin =
+    isHQAdmin(profile) || profile.role === 'branch_pastor';
+  const [imagekitUsage, setImagekitUsage] = useState<ImageKitUsageReport | null>(null);
+  const [loadingImagekit, setLoadingImagekit] = useState(false);
+
+  const loadImagekitUsage = async () => {
+    if (!isImageAdmin) return;
+    setLoadingImagekit(true);
+    try {
+      const report = await fetchImageKitUsageReport();
+      setImagekitUsage(report);
+    } catch {
+      // Non-fatal if user lacks admin permissions or server unavailable
+    } finally {
+      setLoadingImagekit(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const [loadedPrefs, tokens] = await Promise.all([
+        fetchMyNotificationPreferences(),
+        fetchMyDeviceTokens(),
+      ]);
+      if (!active) return;
+      setNtfPrefs(loadedPrefs);
+      setDeviceTokens(tokens);
+      setPushStatus((prev) => ({
+        ...prev,
+        tokenRegistered: tokens.some((t) => t.active),
+      }));
+    })();
+    if (isImageAdmin) {
+      void loadImagekitUsage();
+    }
+    return () => {
+      active = false;
+    };
+  }, [profile.uid, isImageAdmin]);
+
+  const handleSaveNtfPrefs = async (next: UserNotificationPreferences) => {
+    setNtfPrefs(next);
+    setSavingNtfPrefs(true);
+    try {
+      const saved = await saveMyNotificationPreferences(profile, next);
+      onProfileUpdated?.({ notificationPreferences: saved });
+      toast.success('Notification preferences updated.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save notification preferences.');
+    } finally {
+      setSavingNtfPrefs(false);
+    }
+  };
+
+  const handleEnablePush = async () => {
+    setEnablingPush(true);
+    try {
+      const status = await registerCurrentDevicePushToken(profile);
+      setPushStatus(status);
+      if (status.tokenRegistered) {
+        toast.success(status.message);
+        const tokens = await fetchMyDeviceTokens();
+        setDeviceTokens(tokens);
+      } else {
+        toast.info(status.message);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not enable push notifications.');
+    } finally {
+      setEnablingPush(false);
+    }
+  };
 
   useEffect(() => {
     if (!church) return;
@@ -93,8 +215,144 @@ export function SettingsView({
           { label: 'Settings' },
         ]}
         title="Settings"
-        description="Manage GraceLove Chapel organization details and interaction preferences. Official brand colours and typography are preserved."
+        description="Manage your profile photograph, notification preferences, GraceLove Chapel organization details, and interaction preferences."
       />
+
+      {/* Personal Profile Photo & Notification Preferences Row */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        <section className="xl:col-span-6 glc-card p-6 space-y-4">
+          <div>
+            <h2 className="text-base font-semibold text-[#172B18]">
+              My Profile &amp; Photograph
+            </h2>
+            <p className="mt-0.5 text-xs text-[#64748B]">
+              Signed in as <span className="font-medium text-[#172B18]">{profile.displayName}</span> ({profile.email}).
+            </p>
+          </div>
+          <ProfilePhotoUploader
+            name={profile.displayName}
+            currentPhotoURL={profile.photoURL}
+            currentStoragePath={profile.photoStoragePath}
+            size="xl"
+            ownerType="user"
+            ownerId={profile.uid}
+            onUploaded={async ({ photoURL, photoStoragePath }) => {
+              await saveUserProfilePhoto({
+                actor: profile,
+                targetUser: profile,
+                photoURL,
+                photoStoragePath,
+              });
+              onProfileUpdated?.({ photoURL, photoStoragePath });
+              toast.success('Profile photograph updated.');
+            }}
+            onRemoved={async () => {
+              await removeUserProfilePhoto({
+                actor: profile,
+                targetUser: profile,
+              });
+              onProfileUpdated?.({ photoURL: '', photoStoragePath: '' });
+              toast.success('Profile photograph removed.');
+            }}
+          />
+        </section>
+
+        <section className="xl:col-span-6 glc-card p-6 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <BellRing className="h-5 w-5 text-[#06602B] shrink-0 mt-0.5" />
+              <div>
+                <h2 className="text-base font-semibold text-[#172B18]">
+                  Birthday &amp; Push Notifications
+                </h2>
+                <p className="mt-0.5 text-xs text-[#64748B]">
+                  Personalize your own reminders without affecting other leaders or critical admin alerts.
+                </p>
+              </div>
+            </div>
+            <SoftStatusLabel
+              tone={pushStatus.tokenRegistered ? 'green' : pushStatus.configured ? 'gold' : 'slate'}
+            >
+              {pushStatus.tokenRegistered
+                ? 'Push active'
+                : pushStatus.configured
+                ? 'Ready'
+                : 'In-app only'}
+            </SoftStatusLabel>
+          </div>
+
+          <div className="space-y-3 pt-1 border-t border-[#E2E8E2]">
+            {(
+              [
+                {
+                  key: 'birthdayRemindersEnabled' as const,
+                  title: 'Birthday reminders',
+                  desc: 'Receive upcoming and day-of birthday alerts for members in your scope.',
+                },
+                {
+                  key: 'inAppRemindersEnabled' as const,
+                  title: 'In-app notification bell alerts',
+                  desc: 'Show reminders inside the top navigation bell panel.',
+                },
+                {
+                  key: 'pushNotificationsEnabled' as const,
+                  title: 'Browser / mobile push alerts',
+                  desc: 'Allow Firebase Cloud Messaging push alerts on your registered devices.',
+                },
+              ]
+            ).map((item) => (
+              <label
+                key={item.key}
+                className="flex items-start justify-between gap-3 py-1 cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#172B18]">{item.title}</p>
+                  <p className="text-[11px] text-[#64748B]">{item.desc}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={savingNtfPrefs}
+                  checked={ntfPrefs[item.key]}
+                  onChange={(e) =>
+                    void handleSaveNtfPrefs({ ...ntfPrefs, [item.key]: e.target.checked })
+                  }
+                  className="mt-0.5 h-4 w-4 accent-[#06602B] shrink-0 cursor-pointer"
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#172B18]">
+                <Smartphone className="h-4 w-4 text-[#06602B]" />
+                <span>Device Push Alerts</span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                loading={enablingPush}
+                disabled={!pushStatus.supported || !pushStatus.configured}
+                onClick={() => void handleEnablePush()}
+              >
+                {pushStatus.tokenRegistered ? 'Refresh Device Token' : 'Enable Push Notifications'}
+              </Button>
+            </div>
+            <p className="text-[11px] text-[#64748B] leading-relaxed">{pushStatus.message}</p>
+            {deviceTokens.length > 0 && (
+              <ul className="pt-1.5 border-t border-[#E2E8E2] space-y-1 text-[11px] text-[#475569]">
+                {deviceTokens.map((t) => (
+                  <li key={t.id} className="flex items-center justify-between gap-2">
+                    <span className="truncate font-medium text-[#172B18]">{t.deviceLabel}</span>
+                    <span className="text-[#64748B] tabular-nums shrink-0">{t.tokenPreview}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Church Profile Form */}
@@ -411,6 +669,131 @@ export function SettingsView({
           </section>
         </div>
       </div>
+
+      {isImageAdmin && (
+        <section className="glc-card p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <ImageIcon className="h-5 w-5 text-[#06602B] shrink-0 mt-0.5" />
+              <div>
+                <h2 className="text-base font-semibold text-[#172B18]">
+                  ImageKit Profile Image Hosting &amp; Usage
+                </h2>
+                <p className="mt-0.5 text-xs text-[#64748B]">
+                  Profile photos use ImageKit Free tier (up to 5 MB JPG/PNG/WebP per upload) instead of Firebase Storage.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <SoftStatusLabel
+                tone={
+                  imagekitUsage?.configured
+                    ? imagekitUsage.apiReachable
+                      ? 'green'
+                      : 'gold'
+                    : 'slate'
+                }
+              >
+                {imagekitUsage?.configured
+                  ? imagekitUsage.apiReachable
+                    ? 'Connected'
+                    : 'Configured'
+                  : 'Not Configured'}
+              </SoftStatusLabel>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                loading={loadingImagekit}
+                onClick={() => void loadImagekitUsage()}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh Usage
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-3.5">
+              <p className="text-[11px] font-medium text-[#64748B]">Active Photos (ImageKit)</p>
+              <p className="mt-1 text-xl font-bold text-[#172B18] tabular-nums">
+                {imagekitUsage ? imagekitUsage.activeFilesCount : '—'}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-3.5">
+              <p className="text-[11px] font-medium text-[#64748B]">Total Image Size</p>
+              <p className="mt-1 text-xl font-bold text-[#06602B] tabular-nums">
+                {imagekitUsage
+                  ? imagekitUsage.totalSizeBytes >= 1024 * 1024
+                    ? `${(imagekitUsage.totalSizeBytes / (1024 * 1024)).toFixed(2)} MB`
+                    : `${Math.round(imagekitUsage.totalSizeBytes / 1024)} KB`
+                  : '—'}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-3.5">
+              <p className="text-[11px] font-medium text-[#64748B]">Member / User Refs</p>
+              <p className="mt-1 text-xl font-bold text-[#172B18] tabular-nums">
+                {imagekitUsage
+                  ? `${imagekitUsage.memberPhotoCount} / ${imagekitUsage.userPhotoCount}`
+                  : '—'}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-3.5">
+              <p className="text-[11px] font-medium text-[#64748B]">Logged Uploads</p>
+              <p className="mt-1 text-xl font-bold text-[#172B18] tabular-nums">
+                {imagekitUsage?.sqlSummary.available
+                  ? imagekitUsage.sqlSummary.uploadedCount
+                  : '—'}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-3.5">
+              <p className="text-[11px] font-medium text-[#64748B]">Failed Uploads</p>
+              <p
+                className={`mt-1 text-xl font-bold tabular-nums ${
+                  (imagekitUsage?.sqlSummary.failedCount || 0) > 0
+                    ? 'text-[#B91C1C]'
+                    : 'text-[#172B18]'
+                }`}
+              >
+                {imagekitUsage?.sqlSummary.available
+                  ? imagekitUsage.sqlSummary.failedCount
+                  : '—'}
+              </p>
+            </div>
+          </div>
+
+          {imagekitUsage && !imagekitUsage.configured && (
+            <div className="rounded-xl border border-[#FEBF29] bg-[#FFF8E3] px-4 py-3 text-xs text-[#8A6100]">
+              Set <code>IMAGEKIT_PUBLIC_KEY</code>, <code>IMAGEKIT_PRIVATE_KEY</code>, and{' '}
+              <code>IMAGEKIT_URL_ENDPOINT</code> on the server to enable profile photo uploads.
+            </div>
+          )}
+
+          {imagekitUsage?.apiError && (
+            <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs text-[#B91C1C]">
+              ImageKit Media API reported: {imagekitUsage.apiError}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-[#E2E8E2] bg-[#F5F7F5] px-4 py-3 flex items-start gap-2.5 text-[11px] text-[#475569]">
+            <HardDrive className="h-4 w-4 text-[#06602B] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p>
+                <strong className="text-[#172B18]">Access &amp; Privacy Notice:</strong>{' '}
+                {imagekitUsage?.privacyNote ||
+                  'ImageKit Free CDN delivery URLs are publicly accessible if someone holds the exact URL. All upload auth signatures, replacements, deletions, and member directory reads are strictly authenticated and role-restricted.'}
+              </p>
+              {imagekitUsage?.urlEndpoint && (
+                <p className="text-[#64748B]">
+                  Endpoint: <code>{imagekitUsage.urlEndpoint}</code> · Folder:{' '}
+                  <code>{imagekitUsage.folderPrefix}</code>
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -9,14 +9,22 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Download, MailCheck, Send, Users } from 'lucide-react';
+import { AlertTriangle, Download, MailCheck, RefreshCw, RotateCcw, Send, Users } from 'lucide-react';
 import { toast } from 'sonner';
+import { canSafelyRetryStatus } from '../../lib/emailQuotaQueue';
 import {
   computeEventAnalytics,
   getDueReminderTypes,
 } from '../../lib/eventAutomationUtils';
+import { isHQAdmin } from '../../lib/rbac';
 import { downloadCsv, formatTimestamp } from '../../lib/utils';
-import { upsertEventRSVP } from '../../services/eventAutomationService';
+import {
+  fetchServerEmailDeliveryRecords,
+  retryFailedEmailRecord,
+  upsertEventRSVP,
+  type ServerDeliveryRecord,
+  type ServerWebhookEvent,
+} from '../../services/eventAutomationService';
 import type {
   Branch,
   ChurchEvent,
@@ -43,12 +51,34 @@ interface EventAnalyticsPanelProps {
 
 const DELIVERY_STATUS_STYLE: Record<string, string> = {
   queued: 'text-[#64748B]',
+  processing: 'text-[#06602B]',
   awaiting_provider: 'text-[#8A6100]',
-  accepted: 'text-[#06602B]',
+  accepted: 'text-[#0369A1] font-medium',
+  sent: 'text-[#0369A1] font-semibold',
   delivered: 'text-[#06602B] font-bold',
-  bounced: 'text-[#B91C1C]',
+  deferred: 'text-[#8A6100] font-semibold',
+  bounced: 'text-[#B91C1C] font-semibold',
+  blocked: 'text-[#B91C1C] font-semibold',
+  complaint: 'text-[#B91C1C] font-bold',
   failed: 'text-[#B91C1C] font-semibold',
+  cancelled: 'text-[#64748B]',
   skipped: 'text-[#64748B]',
+};
+
+const DELIVERY_STATUS_LABELS: Record<string, string> = {
+  queued: 'Queued',
+  processing: 'Processing',
+  awaiting_provider: 'Awaiting Provider',
+  accepted: 'Accepted (unconfirmed)',
+  sent: 'Submitted / Sent',
+  delivered: 'Delivered',
+  deferred: 'Deferred',
+  bounced: 'Bounced',
+  blocked: 'Blocked',
+  complaint: 'Spam / Complaint',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  skipped: 'Skipped (duplicate)',
 };
 
 export function EventAnalyticsPanel({
@@ -66,6 +96,67 @@ export function EventAnalyticsPanel({
   const [rsvpMemberId, setRsvpMemberId] = useState<string>('');
   const [rsvpResponse, setRsvpResponse] = useState<RSVPResponse>('attending');
   const [savingRsvp, setSavingRsvp] = useState(false);
+  const [serverRecords, setServerRecords] = useState<ServerDeliveryRecord[]>([]);
+  const [webhookEvents, setWebhookEvents] = useState<ServerWebhookEvent[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [retryingId, setRetryingId] = useState<number | null>(null);
+
+  const hq = isHQAdmin(profile);
+
+  const loadServerLogs = useCallback(async () => {
+    setLoadingLogs(true);
+    try {
+      const data = await fetchServerEmailDeliveryRecords(
+        selectedEventId === 'all' ? undefined : { eventId: selectedEventId }
+      );
+      setServerRecords(data.records);
+      setWebhookEvents(data.webhookEvents);
+    } finally {
+      setLoadingLogs(false);
+    }
+  }, [selectedEventId]);
+
+  useEffect(() => {
+    void loadServerLogs();
+  }, [loadServerLogs]);
+
+  // Reconcile server-persisted Brevo webhook statuses on top of Firestore invitations
+  const reconciledInvitations = useMemo(() => {
+    const byMsgId = new Map<string, ServerDeliveryRecord>();
+    const byComposite = new Map<string, ServerDeliveryRecord>();
+    for (const rec of serverRecords) {
+      if (rec.providerMessageId) byMsgId.set(rec.providerMessageId, rec);
+      if (rec.campaignId && rec.memberId) {
+        byComposite.set(`${rec.campaignId}:${rec.memberId}`, rec);
+      }
+    }
+    return invitations.map((inv) => {
+      const match =
+        (inv.providerMessageId ? byMsgId.get(inv.providerMessageId) : undefined) ||
+        byComposite.get(`${inv.campaignId}:${inv.memberId}`);
+      if (!match) return inv;
+      return {
+        ...inv,
+        deliveryStatus: match.status,
+        providerMessageId: match.providerMessageId || inv.providerMessageId,
+        sentAt: match.sentAt || inv.sentAt,
+        deliveredAt: match.deliveredAt || inv.deliveredAt,
+        bouncedAt: match.bouncedAt || inv.bouncedAt,
+        openedAt: match.openedAt || inv.openedAt,
+        clickedAt: match.clickedAt || inv.clickedAt,
+        errorMessage: match.failureReason || inv.errorMessage,
+      };
+    });
+  }, [invitations, serverRecords]);
+
+  const serverRecordByInvite = useMemo(() => {
+    const map = new Map<string, ServerDeliveryRecord>();
+    for (const rec of serverRecords) {
+      if (rec.providerMessageId) map.set(`msg:${rec.providerMessageId}`, rec);
+      if (rec.campaignId && rec.memberId) map.set(`cmp:${rec.campaignId}:${rec.memberId}`, rec);
+    }
+    return map;
+  }, [serverRecords]);
 
   const scopedCampaigns = useMemo(
     () =>
@@ -78,9 +169,9 @@ export function EventAnalyticsPanel({
   const scopedInvitations = useMemo(
     () =>
       selectedEventId === 'all'
-        ? invitations
-        : invitations.filter((i) => i.eventId === selectedEventId),
-    [invitations, selectedEventId]
+        ? reconciledInvitations
+        : reconciledInvitations.filter((i) => i.eventId === selectedEventId),
+    [reconciledInvitations, selectedEventId]
   );
 
   const scopedRsvps = useMemo(
@@ -132,9 +223,36 @@ export function EventAnalyticsPanel({
       'Sent At',
       'Delivered At',
       'Bounced At',
-      'Error',
+      'Failure Reason',
     ], rows);
     toast.success('Exported delivery log CSV.');
+  };
+
+  const handleSafeRetry = async (record: ServerDeliveryRecord) => {
+    const ev = events.find((e) => e.id === record.eventId);
+    if (!ev) {
+      toast.error('Associated event was not found.');
+      return;
+    }
+    setRetryingId(record.id);
+    try {
+      const outcome = await retryFailedEmailRecord({
+        recordId: record.id,
+        event: ev,
+        church: null,
+        branchName: branchName(ev.branchId),
+      });
+      if (outcome.ok) {
+        toast.success(`Email to ${record.recipientEmail} re-submitted to Brevo.`);
+      } else {
+        toast.error(outcome.error || 'Safe retry failed.');
+      }
+      await loadServerLogs();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to retry email.');
+    } finally {
+      setRetryingId(null);
+    }
   };
 
   const handleRecordRsvp = async () => {
@@ -167,6 +285,9 @@ export function EventAnalyticsPanel({
     }
   };
 
+  const awaitingConfirmation = analytics.accepted + analytics.sent;
+  const issueCount = analytics.bounced + analytics.blocked + analytics.complaint;
+
   return (
     <div className="space-y-6">
       {/* Event Filter Bar */}
@@ -178,7 +299,7 @@ export function EventAnalyticsPanel({
               Event Communication Analytics
             </h2>
             <p className="text-xs text-[#64748B]">
-              Provider acceptance is tracked separately from webhook-confirmed inbox delivery.
+              API acceptance is tracked separately from Brevo webhook-confirmed inbox delivery.
             </p>
           </div>
         </div>
@@ -198,6 +319,19 @@ export function EventAnalyticsPanel({
             ))}
           </select>
 
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void loadServerLogs();
+              void onRefresh();
+            }}
+            disabled={loadingLogs}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingLogs ? 'animate-spin' : ''}`} />
+            Sync Webhooks
+          </Button>
+
           {dueReminders.length > 0 && selectedEvent && (
             <Button
               size="sm"
@@ -211,15 +345,25 @@ export function EventAnalyticsPanel({
         </div>
       </div>
 
+      {/* Honest Delivery Status Notice */}
+      {awaitingConfirmation > 0 && analytics.delivered === 0 && (
+        <div className="rounded-xl border border-[#FEBF29] bg-[#FFF8E3] px-4 py-3 flex items-start gap-2.5 text-xs text-[#8A6100]">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <strong>{awaitingConfirmation}</strong> email(s) were accepted by Brevo but have <strong>not yet received webhook delivery confirmation</strong>. Accepted means Brevo received the request—not that it reached the recipient’s inbox. Verify your Brevo webhook URL points to <code>/api/webhooks/email</code>.
+          </p>
+        </div>
+      )}
+
       {/* Delivery Status KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         {[
-          { label: 'Eligible / Invited', value: analytics.totalEligible, accent: 'text-[#172B18]' },
-          { label: 'Queued / Awaiting', value: analytics.queued + analytics.awaitingProvider, accent: 'text-[#8A6100]' },
-          { label: 'Accepted by Provider', value: analytics.accepted, accent: 'text-[#06602B]' },
+          { label: 'Total Intended', value: analytics.totalEligible, accent: 'text-[#172B18]' },
+          { label: 'Queued / Deferred', value: analytics.queued + analytics.deferred + analytics.awaitingProvider, accent: 'text-[#8A6100]' },
+          { label: 'Accepted (Awaiting Webhook)', value: awaitingConfirmation, accent: 'text-[#0369A1]' },
           { label: 'Confirmed Delivered', value: analytics.delivered, accent: 'text-[#06602B]' },
-          { label: 'Bounced', value: analytics.bounced, accent: 'text-[#B91C1C]' },
-          { label: 'Failed', value: analytics.failed, accent: 'text-[#B91C1C]' },
+          { label: 'Bounced / Blocked / Spam', value: issueCount, accent: issueCount > 0 ? 'text-[#B91C1C]' : 'text-[#172B18]' },
+          { label: 'Failed', value: analytics.failed, accent: analytics.failed > 0 ? 'text-[#B91C1C]' : 'text-[#172B18]' },
         ].map((kpi) => (
           <div key={kpi.label} className="glc-card p-4">
             <p className="text-[11px] font-medium text-[#64748B]">{kpi.label}</p>
@@ -267,23 +411,33 @@ export function EventAnalyticsPanel({
 
         <div className="glc-card p-5 lg:col-span-2 flex flex-col justify-between gap-4">
           <div className="space-y-3">
-            <h3 className="text-sm font-semibold text-[#172B18]">Engagement Tracking</h3>
-            <div className="rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] p-3.5 space-y-2">
-              <div className="flex items-center justify-between text-xs">
+            <h3 className="text-sm font-semibold text-[#172B18]">Engagement & Status Detail</h3>
+            <div className="rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] p-3.5 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
                 <span className="text-[#64748B]">Open rate</span>
                 <span className="font-semibold text-[#172B18] tabular-nums">
                   {analytics.openRatePct !== null ? `${analytics.openRatePct}%` : 'Awaiting webhook'}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between">
                 <span className="text-[#64748B]">Click-through rate</span>
                 <span className="font-semibold text-[#172B18] tabular-nums">
                   {analytics.clickRatePct !== null ? `${analytics.clickRatePct}%` : 'Awaiting webhook'}
                 </span>
               </div>
+              <div className="flex items-center justify-between pt-1.5 border-t border-[#E2E8E2]">
+                <span className="text-[#64748B]">Skipped (duplicates/invalid)</span>
+                <span className="font-semibold text-[#172B18] tabular-nums">{analytics.skipped}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#64748B]">Deferred / Blocked / Spam</span>
+                <span className="font-semibold text-[#172B18] tabular-nums">
+                  {analytics.deferred} / {analytics.blocked} / {analytics.complaint}
+                </span>
+              </div>
             </div>
             <p className="text-[11px] text-[#64748B] leading-relaxed">
-              Open and click metrics remain unmarked until verified Brevo delivery webhooks populate engagement events.
+              Open, click, bounce, and delivery metrics are updated strictly by verified Brevo webhooks stored in PostgreSQL.
             </p>
           </div>
 
@@ -346,7 +500,7 @@ export function EventAnalyticsPanel({
                   <th className="px-4 py-2.5 font-semibold">Type</th>
                   <th className="px-4 py-2.5 font-semibold">Audience</th>
                   <th className="px-4 py-2.5 font-semibold">Status</th>
-                  <th className="px-4 py-2.5 font-semibold text-right">Recipients</th>
+                  <th className="px-4 py-2.5 font-semibold text-right">Intended</th>
                   <th className="px-4 py-2.5 font-semibold text-right">Accepted</th>
                   <th className="px-4 py-2.5 font-semibold text-right">Failed</th>
                 </tr>
@@ -361,7 +515,7 @@ export function EventAnalyticsPanel({
                       {c.status.replace(/_/g, ' ')}
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{c.recipientCount}</td>
-                    <td className="px-4 py-2.5 text-right tabular-nums text-[#06602B] font-semibold">{c.successCount}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-[#0369A1] font-semibold">{c.successCount}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-[#B91C1C]">{c.failureCount}</td>
                   </tr>
                 ))}
@@ -371,12 +525,14 @@ export function EventAnalyticsPanel({
         )}
       </div>
 
-      {/* Recipient Delivery Log (Admin-only) */}
+      {/* Recipient Delivery Log (Admin-only with Safe Retry) */}
       <div className="glc-card overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#E2E8E2] flex items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold text-[#172B18]">Recipient Delivery Log</h3>
-            <p className="text-[11px] text-[#64748B]">Authorized administrator view only.</p>
+            <p className="text-[11px] text-[#64748B]">
+              Webhook-reconciled status per recipient. Retries are blocked for accepted, delivered, or uncertain-timeout records.
+            </p>
           </div>
           <Button
             variant="outline"
@@ -392,40 +548,101 @@ export function EventAnalyticsPanel({
         {scopedInvitations.length === 0 ? (
           <p className="p-6 text-xs text-[#64748B]">No recipient delivery records yet.</p>
         ) : (
-          <div className="overflow-x-auto max-h-80">
+          <div className="overflow-x-auto max-h-96">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F5F7F5] text-[#64748B] border-b border-[#E2E8E2] sticky top-0">
                 <tr>
                   <th className="px-4 py-2.5 font-semibold">Member</th>
                   <th className="px-4 py-2.5 font-semibold">Email</th>
-                  <th className="px-4 py-2.5 font-semibold">Branch</th>
                   <th className="px-4 py-2.5 font-semibold">Status</th>
                   <th className="px-4 py-2.5 font-semibold">Updated</th>
-                  <th className="px-4 py-2.5 font-semibold">Notes</th>
+                  <th className="px-4 py-2.5 font-semibold">Failure Reason / Message ID</th>
+                  <th className="px-4 py-2.5 font-semibold text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8E2]">
-                {scopedInvitations.slice(0, 100).map((inv) => (
-                  <tr key={inv.invitationId} className="hover:bg-[#F5F7F5]/50">
-                    <td className="px-4 py-2.5 font-medium text-[#172B18]">{inv.memberName}</td>
-                    <td className="px-4 py-2.5 text-[#64748B]">{inv.recipientEmail}</td>
-                    <td className="px-4 py-2.5 text-[#64748B]">{branchName(inv.branchId)}</td>
-                    <td className={`px-4 py-2.5 capitalize ${DELIVERY_STATUS_STYLE[inv.deliveryStatus] || ''}`}>
-                      {inv.deliveryStatus.replace(/_/g, ' ')}
-                    </td>
-                    <td className="px-4 py-2.5 text-[#64748B] tabular-nums">
-                      {inv.deliveredAt || inv.sentAt || formatTimestamp(inv.createdAt)}
-                    </td>
-                    <td className="px-4 py-2.5 text-[#64748B] max-w-[220px] truncate">
-                      {inv.errorMessage || inv.providerMessageId || '—'}
-                    </td>
-                  </tr>
-                ))}
+                {scopedInvitations.slice(0, 120).map((inv) => {
+                  const serverRec =
+                    (inv.providerMessageId
+                      ? serverRecordByInvite.get(`msg:${inv.providerMessageId}`)
+                      : undefined) ||
+                    serverRecordByInvite.get(`cmp:${inv.campaignId}:${inv.memberId}`);
+                  const eligibleForRetry =
+                    serverRec && canSafelyRetryStatus(serverRec.status, serverRec.submissionOutcome);
+                  return (
+                    <tr key={inv.invitationId} className="hover:bg-[#F5F7F5]/50">
+                      <td className="px-4 py-2.5 font-medium text-[#172B18]">{inv.memberName}</td>
+                      <td className="px-4 py-2.5 text-[#64748B]">{inv.recipientEmail}</td>
+                      <td className={`px-4 py-2.5 whitespace-nowrap ${DELIVERY_STATUS_STYLE[inv.deliveryStatus] || ''}`}>
+                        {DELIVERY_STATUS_LABELS[inv.deliveryStatus] || inv.deliveryStatus.replace(/_/g, ' ')}
+                      </td>
+                      <td className="px-4 py-2.5 text-[#64748B] tabular-nums whitespace-nowrap">
+                        {inv.deliveredAt || inv.bouncedAt || inv.sentAt || formatTimestamp(inv.createdAt)}
+                      </td>
+                      <td className="px-4 py-2.5 text-[#64748B] max-w-[260px] truncate" title={inv.errorMessage || inv.providerMessageId || ''}>
+                        {inv.errorMessage || inv.providerMessageId || '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        {eligibleForRetry ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleSafeRetry(serverRec)}
+                            loading={retryingId === serverRec.id}
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Retry
+                          </Button>
+                        ) : serverRec?.submissionOutcome === 'uncertain_timeout' ? (
+                          <span className="text-[10px] text-[#8A6100] font-medium">Verify in Brevo</span>
+                        ) : (
+                          <span className="text-[11px] text-[#94A3B8]">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {/* Recent Brevo Webhook Events (HQ Admin verification log) */}
+      {hq && webhookEvents.length > 0 && (
+        <div className="glc-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#E2E8E2]">
+            <h3 className="text-sm font-semibold text-[#172B18]">Recent Verified Webhook Events</h3>
+            <p className="text-[11px] text-[#64748B]">
+              Persisted idempotently from Brevo to prevent duplicate status processing.
+            </p>
+          </div>
+          <div className="overflow-x-auto max-h-60">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#F5F7F5] text-[#64748B] border-b border-[#E2E8E2]">
+                <tr>
+                  <th className="px-4 py-2 font-semibold">Event</th>
+                  <th className="px-4 py-2 font-semibold">Recipient</th>
+                  <th className="px-4 py-2 font-semibold">Reason</th>
+                  <th className="px-4 py-2 font-semibold">Matched</th>
+                  <th className="px-4 py-2 font-semibold">Timestamp</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8E2]">
+                {webhookEvents.slice(0, 30).map((evt) => (
+                  <tr key={evt.id}>
+                    <td className="px-4 py-2 font-medium text-[#172B18]">{evt.eventName}</td>
+                    <td className="px-4 py-2 text-[#64748B]">{evt.recipientEmail || '—'}</td>
+                    <td className="px-4 py-2 text-[#64748B] max-w-[240px] truncate">{evt.reason || '—'}</td>
+                    <td className="px-4 py-2 text-[#64748B]">{evt.matchedRecordId ? 'Yes' : 'No'}</td>
+                    <td className="px-4 py-2 text-[#64748B] tabular-nums">{evt.eventTimestamp || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

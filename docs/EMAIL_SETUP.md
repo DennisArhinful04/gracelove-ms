@@ -17,20 +17,20 @@ Add these secrets strictly in your server hosting environment (**AI Studio Secre
 
 ```env
 BREVO_API_KEY=xkeysib-xxxxxxxxxxxxx
-EMAIL_FROM_ADDRESS=events@gracelovechapel.org
+EMAIL_FROM=events@gracelovechapel.org
 EMAIL_FROM_NAME="GraceLove Chapel"
 EMAIL_WEBHOOK_SECRET=<strong-random-bearer-token>
 CRON_SECRET=<strong-random-cron-secret>
-APP_URL=https://your-production-domain.org
+NEXT_PUBLIC_APP_URL=https://your-production-domain.org
 ```
 
 ## 3. Configure Brevo Transactional Webhook
 
-In Brevo → **Transactional → Settings → Webhook → Add a new webhook**:
+You can register the transactional webhook automatically from **Events → Email Configuration → Register Brevo Webhook** (HQ Admin, calling `POST /api/email/register-brevo-webhook`) or manually in Brevo → **Transactional → Settings → Webhook → Add a new webhook**:
 
 - **URL**: `https://<your-domain>/api/webhooks/email` (Express backend) or your deployed Cloud Function `emailDeliveryWebhook` URL.
 - **Authentication**: Choose **Bearer token** and paste the exact value of `EMAIL_WEBHOOK_SECRET`. (The backend verifies `Authorization: Bearer <EMAIL_WEBHOOK_SECRET>` using constant-time comparison.)
-- **Events**: Select `delivered`, `soft_bounce`, `hard_bounce`, `invalid_email`, `blocked`, `spam`, `opened`, `unique_opened`, `click`, `deferred`, `error`.
+- **Events**: Select `request`, `sent`, `delivered`, `deferred`, `softBounce` / `soft_bounce`, `hardBounce` / `hard_bounce`, `invalid` / `invalid_email`, `blocked`, `spam`, `opened`, `uniqueOpened` / `unique_opened`, `first_opening`, `click`, `error`.
 
 ## 4. Free-Plan Quota & Priority Queue Behavior
 
@@ -40,7 +40,7 @@ In Brevo → **Transactional → Settings → Webhook → Add a new webhook**:
   2. **High** — Event invitations & admin test emails
   3. **Normal** — 24-hour reminders
   4. **Low** — 48-hour reminders & non-urgent notices
-- Once the quota resets at `00:00 GMT`, queued emails resume automatically via the Cloud Function `processEmailQueue` or the admin **Process Queue Now** button (also callable via `POST /api/email/process-queue` with header `x-cron-secret: <CRON_SECRET>`).
+- Once the quota resets at `00:00 GMT`, queued emails resume automatically via Vercel Cron / `processEmailQueue` or the admin **Process Queue Now** button (also callable via `POST /api/email/process-queue` with header `Authorization: Bearer <CRON_SECRET>` or `x-cron-secret: <CRON_SECRET>`).
 
 ## 5. Production Firebase Cloud Functions (Blaze Plan)
 

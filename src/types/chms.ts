@@ -2,18 +2,13 @@ export type BranchStatus = 'active' | 'inactive' | 'archived';
 
 export type UserRole =
   | 'super_admin'
-  | 'head_office_admin'
-  | 'general_overseer'
   | 'branch_pastor'
-  | 'branch_admin'
   | 'financial_secretary'
-  | 'treasurer'
   | 'general_secretary'
   | 'department_head'
-  | 'attendance_officer'
   | 'general_member';
 
-export type AccountStatus = 'active' | 'pending' | 'suspended';
+export type AccountStatus = 'active' | 'approved' | 'pending' | 'rejected' | 'suspended';
 
 export type PermissionKey =
   | 'canView'
@@ -31,13 +26,22 @@ export type AuditAction =
   | 'branch_activated'
   | 'branch_deactivated'
   | 'branch_archived'
+  | 'branch_deleted'
   | 'user_access_updated'
+  | 'user_approved'
+  | 'user_rejected'
+  | 'user_suspended'
+  | 'user_role_changed'
   | 'member_created'
   | 'member_updated'
   | 'member_transferred'
   | 'member_archived'
+  | 'member_auto_inactivated'
+  | 'attendance_followup_sent'
+  | 'attendance_automation_run'
   | 'department_created'
   | 'department_updated'
+  | 'department_deleted'
   | 'visitor_created'
   | 'visitor_converted'
   | 'attendance_recorded'
@@ -53,6 +57,8 @@ export type AuditAction =
   | 'announcement_created'
   | 'announcement_updated'
   | 'announcement_archived'
+  | 'communication_scheduled'
+  | 'communication_sent'
   | 'report_exported'
   | 'event_published'
   | 'event_cancelled'
@@ -66,6 +72,11 @@ export type AuditAction =
   | 'scheduled_email_created'
   | 'scheduled_email_updated'
   | 'department_email_sent'
+  | 'profile_photo_updated'
+  | 'profile_photo_removed'
+  | 'birthday_reminder_sent'
+  | 'birthday_settings_updated'
+  | 'notification_preferences_updated'
   | 'sample_data_seeded';
 
 export type ActiveModuleId =
@@ -80,6 +91,7 @@ export type ActiveModuleId =
   | 'departments'
   | 'attendance'
   | 'visitors'
+  | 'birthdays'
   | 'events'
   | 'finance'
   | 'finance-income'
@@ -128,6 +140,7 @@ export interface Branch {
   logoUrl?: string;
   notes?: string;
   isInitialBranch?: boolean;
+  isDefault?: boolean;
   createdBy: string;
   createdAt: unknown;
   updatedAt: unknown;
@@ -139,6 +152,10 @@ export interface UserProfile {
   displayName: string;
   email: string;
   photoURL?: string;
+  photoStoragePath?: string;
+  phone?: string;
+  requestedRole?: UserRole;
+  requestedBranchId?: string;
   role: UserRole;
   accountStatus: AccountStatus;
   branchIds: string[];
@@ -149,6 +166,14 @@ export interface UserProfile {
   canApprove: boolean;
   canExport: boolean;
   canArchive: boolean;
+  notificationPreferences?: UserNotificationPreferences;
+  approvedAt?: string;
+  approvedByUid?: string;
+  approvedByName?: string;
+  rejectionReason?: string;
+  suspendedReason?: string;
+  suspendedByUid?: string;
+  suspendedByName?: string;
   createdAt: unknown;
   updatedAt: unknown;
 }
@@ -173,7 +198,9 @@ export type AuditTargetType =
   | 'event_preferences'
   | 'registration_batch'
   | 'qr_registration'
-  | 'scheduled_email';
+  | 'scheduled_email'
+  | 'birthday_settings'
+  | 'birthday_notification';
 
 export interface AuditLog {
   id: string;
@@ -240,21 +267,105 @@ export interface Member {
   phone?: string;
   email?: string;
   dateOfBirth?: string;
+  photoURL?: string;
+  photoStoragePath?: string;
   address?: string;
   occupation?: string;
   familyGroup?: string;
   emergencyContact?: string;
   joinDate?: string;
+  lastAttendedAt?: string | null;
+  oneMonthFollowupSentAt?: string | null;
   status: MemberStatus;
   notes?: string;
   registrationSource?: RegistrationSource;
   registrationBatchId?: string;
   departmentOfInterest?: string;
+  // Module A: Soul-Winning & Retention
+  entryCategory?: 'VISITOR' | 'NEW_CONVERT' | 'REGULAR_MEMBER';
+  conversionDate?: string;
+  invitedByMemberId?: string;
+  invitedByName?: string;
+  assignedOfficerId?: string;
+  discipleshipCount?: number;
+  // Module B: Workers Commitment & Financial Commitment Indicator
+  membershipStage?: 'VISITOR' | 'NEW_CONVERT' | 'REGULAR_MEMBER' | 'WORKER' | 'LEADER';
+  titheCommitmentStatus?: 'CONSISTENT' | 'IRREGULAR' | 'NO_RECORD';
+  workerEvaluationScore?: number;
+  workerEvaluationNotes?: string;
+  trainingSessionsCount?: number;
+  // Module D: 7-Stage Spiritual Growth Pipeline
+  spiritualPipeline?: Record<
+    string,
+    {
+      status: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED';
+      completedDate?: string;
+      notes?: string;
+    }
+  >;
   createdByName?: string;
   createdBy: string;
   createdAt: unknown;
   updatedAt: unknown;
 }
+
+
+export type FollowUpOutcome =
+  | 'REACHED_POSITIVE'
+  | 'NEEDS_PRAYER'
+  | 'PROMISED_TO_COME'
+  | 'NO_ANSWER'
+  | 'RELOCATED';
+
+export interface FollowUpLog {
+  id: string;
+  logId: string;
+  branchId: string;
+  memberId: string;
+  officerId: string;
+  officerName: string;
+  contactDate: string;
+  channel: FollowUpChannel;
+  outcome: FollowUpOutcome;
+  notes: string;
+  nextActionDate: string;
+  createdByUid: string;
+  createdAt: unknown;
+}
+
+export type DepartmentReportStatus = 'DRAFT' | 'SUBMITTED' | 'REVIEWED';
+
+export interface DepartmentReport {
+  id: string;
+  reportId: string;
+  branchId: string;
+  departmentId: string;
+  monthYear: string; // '2026-12'
+  activitiesText: string;
+  attendanceSummaryText: string;
+  evangelismSummaryText: string;
+  financialSummaryText: string;
+  challengesText: string;
+  nextMonthPlansText: string;
+  status: DepartmentReportStatus;
+  reviewRemarks: string;
+  submittedByUid?: string;
+  submittedByName?: string;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export const SPIRITUAL_PIPELINE_STAGES = [
+  { id: 'new_converts_classes', label: "New Converts' Classes" },
+  { id: 'membership_orientation', label: 'Membership Orientation' },
+  { id: 'water_baptism', label: 'Water Baptism' },
+  { id: 'discipleship', label: 'Discipleship' },
+  { id: 'workers_training', label: "Workers' Training" },
+  { id: 'leadership_development', label: 'Leadership Development' },
+  { id: 'ministry_placement', label: 'Ministry Placement' },
+] as const;
 
 export interface MemberFormValues {
   branchId: string;
@@ -264,11 +375,14 @@ export interface MemberFormValues {
   phone: string;
   email: string;
   dateOfBirth: string;
+  photoURL?: string;
+  photoStoragePath?: string;
   address: string;
   occupation: string;
   familyGroup: string;
   emergencyContact: string;
   joinDate: string;
+  lastAttendedAt?: string;
   status: MemberStatus;
   notes: string;
 }
@@ -414,7 +528,7 @@ export interface VisitorFormValues {
   notes: string;
 }
 
-export type FollowUpChannel = 'call' | 'visit' | 'sms' | 'whatsapp' | 'email';
+export type FollowUpChannel = 'CALL' | 'WHATSAPP' | 'VISIT' | 'EMAIL' | 'call' | 'visit' | 'sms' | 'whatsapp' | 'email';
 
 export interface FollowUp {
   id: string;
@@ -529,11 +643,17 @@ export type RSVPResponse = 'attending' | 'not_attending' | 'maybe';
 
 export type InvitationDeliveryStatus =
   | 'queued'
+  | 'processing'
   | 'awaiting_provider'
   | 'accepted'
+  | 'sent'
   | 'delivered'
+  | 'deferred'
   | 'bounced'
+  | 'blocked'
   | 'failed'
+  | 'complaint'
+  | 'cancelled'
   | 'skipped';
 
 export interface EventInvitation {
@@ -692,7 +812,7 @@ export interface MemberNotificationPreferences {
 
 export interface EmailProviderStatus {
   configured: boolean;
-  provider: 'brevo' | null;
+  provider: 'brevo' | 'console' | null;
   planLabel: string;
   freePlanOnly: boolean;
   senderEmail: string | null;
@@ -865,6 +985,7 @@ export type NotificationCategory =
   | 'finance'
   | 'branch'
   | 'event'
+  | 'birthday'
   | 'system';
 
 export interface AppNotification {
@@ -876,8 +997,76 @@ export interface AppNotification {
   category: NotificationCategory;
   targetModule: ActiveModuleId;
   targetId?: string;
+  memberId?: string;
+  recipientUid?: string;
+  imageUrl?: string;
   createdBy: string;
   createdAt: unknown;
+}
+
+export type BirthdayNotificationType =
+  | 'upcoming_7d'
+  | 'upcoming_3d'
+  | 'birthday_today'
+  | `upcoming_${number}d`;
+
+export type BirthdayDeliveryStatus =
+  | 'pending'
+  | 'submitted'
+  | 'accepted'
+  | 'in_app_only'
+  | 'failed'
+  | 'skipped';
+
+export interface BirthdaySettings {
+  churchId: string;
+  enabled: boolean;
+  reminderDaysBefore: number[];
+  sendHourAccra: number; // 0..23 in Africa/Accra
+  includeAge: boolean;
+  updatedByUid?: string;
+  updatedByName?: string;
+  updatedAt: string;
+}
+
+export interface BirthdayNotificationLog {
+  id: string;
+  idempotencyKey: string;
+  memberId: string;
+  memberName: string;
+  memberPhotoUrl?: string;
+  branchId: string;
+  branchName: string;
+  departmentNames: string[];
+  birthdayDate: string; // YYYY-MM-DD
+  birthdayYear: number;
+  notificationType: string;
+  recipientUid: string;
+  recipientName: string;
+  recipientRole: string;
+  scheduledDate: string; // YYYY-MM-DD
+  sentAt?: string;
+  deliveryStatus: BirthdayDeliveryStatus;
+  channel: 'in_app' | 'fcm' | 'in_app+fcm' | 'email';
+  errorDetails?: string;
+  attemptCount: number;
+}
+
+export interface UserNotificationPreferences {
+  birthdayRemindersEnabled: boolean;
+  pushNotificationsEnabled: boolean;
+  inAppRemindersEnabled: boolean;
+  updatedAt?: string;
+}
+
+export interface UserDeviceToken {
+  id: string;
+  uid: string;
+  token: string;
+  deviceLabel?: string;
+  platform?: string;
+  active: boolean;
+  lastSeenAt: string;
 }
 
 // ------------------------------------------------------------------
@@ -936,14 +1125,37 @@ export interface PublicBranchCodeEntry {
 
 export type EmailRecurrence = 'once' | 'weekly' | 'monthly';
 
-export type ScheduledEmailStatus = 'active' | 'paused' | 'completed';
+export type ScheduledEmailStatus =
+  | 'active'
+  | 'paused'
+  | 'completed'
+  | 'SCHEDULED'
+  | 'QUEUED'
+  | 'SENT'
+  | 'FAILED';
+
+export type CommunicationAudienceType =
+  | 'all_active'
+  | 'department'
+  | 'leadership'
+  | 'attendance_followup';
+
+export type ScheduledEmailSourceType =
+  | 'communication'
+  | 'department_reminder'
+  | 'attendance_followup';
 
 export interface ScheduledDepartmentEmail {
   id: string;
   churchId: string;
   branchId: string;
+  branchName?: string;
   departmentId: string;
   departmentName: string;
+  audienceType?: CommunicationAudienceType;
+  includeInactive?: boolean;
+  sourceType?: ScheduledEmailSourceType;
+  recipientCount?: number;
   subject: string;
   message: string;
   meetingDate: string;
@@ -953,6 +1165,7 @@ export interface ScheduledDepartmentEmail {
   nextRunAt: string;
   lastSentAt?: string;
   lastSentCount?: number;
+  lastError?: string;
   status: ScheduledEmailStatus;
   createdBy: string;
   createdByName: string;
@@ -963,6 +1176,8 @@ export interface ScheduledDepartmentEmail {
 export interface ScheduledEmailFormValues {
   branchId: string;
   departmentId: string;
+  audienceType?: CommunicationAudienceType;
+  includeInactive?: boolean;
   subject: string;
   message: string;
   meetingDate: string;
@@ -977,3 +1192,17 @@ export interface DuplicateMatchResult {
   reason?: 'phone' | 'email' | 'both';
   matchedMember?: Member;
 }
+
+export interface FollowUpEmailTemplate {
+  id: string;
+  churchId: string;
+  subject: string;
+  body: string;
+  sendInactiveCareEmail: boolean;
+  inactiveCareSubject?: string;
+  inactiveCareBody?: string;
+  updatedBy?: string;
+  updatedByName?: string;
+  updatedAt?: unknown;
+}
+

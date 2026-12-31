@@ -314,11 +314,17 @@ export function getDueReminderTypes(
 export interface EventCommunicationAnalytics {
   totalEligible: number;
   queued: number;
+  processing: number;
   awaitingProvider: number;
   accepted: number;
+  sent: number;
   delivered: number;
+  deferred: number;
   bounced: number;
+  blocked: number;
   failed: number;
+  complaint: number;
+  cancelled: number;
   skipped: number;
   opens: number;
   clicks: number;
@@ -337,11 +343,17 @@ export function computeEventAnalytics(
   eligibleCountOverride?: number
 ): EventCommunicationAnalytics {
   let queued = 0;
+  let processing = 0;
   let awaitingProvider = 0;
   let accepted = 0;
+  let sent = 0;
   let delivered = 0;
+  let deferred = 0;
   let bounced = 0;
+  let blocked = 0;
   let failed = 0;
+  let complaint = 0;
+  let cancelled = 0;
   let skipped = 0;
   let opens = 0;
   let clicks = 0;
@@ -351,11 +363,17 @@ export function computeEventAnalytics(
   for (const inv of invitations) {
     uniqueInvitedMemberIds.add(inv.memberId);
     if (inv.deliveryStatus === 'queued') queued += 1;
+    else if (inv.deliveryStatus === 'processing') processing += 1;
     else if (inv.deliveryStatus === 'awaiting_provider') awaitingProvider += 1;
     else if (inv.deliveryStatus === 'accepted') accepted += 1;
+    else if (inv.deliveryStatus === 'sent') sent += 1;
     else if (inv.deliveryStatus === 'delivered') delivered += 1;
+    else if (inv.deliveryStatus === 'deferred') deferred += 1;
     else if (inv.deliveryStatus === 'bounced') bounced += 1;
+    else if (inv.deliveryStatus === 'blocked') blocked += 1;
     else if (inv.deliveryStatus === 'failed') failed += 1;
+    else if (inv.deliveryStatus === 'complaint') complaint += 1;
+    else if (inv.deliveryStatus === 'cancelled') cancelled += 1;
     else if (inv.deliveryStatus === 'skipped') skipped += 1;
 
     if (inv.openedAt) opens += 1;
@@ -384,11 +402,17 @@ export function computeEventAnalytics(
   return {
     totalEligible: rsvpInvited,
     queued,
+    processing,
     awaitingProvider,
     accepted,
+    sent,
     delivered,
+    deferred,
     bounced,
+    blocked,
     failed,
+    complaint,
+    cancelled,
     skipped,
     opens,
     clicks,

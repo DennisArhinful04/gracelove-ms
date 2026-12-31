@@ -26,23 +26,31 @@ export const INITIAL_BRANCH_SEEDS = [
     name: 'Duase Branch',
     code: 'GLC-DUS',
     isInitialBranch: true,
+    isDefault: true,
   },
   {
     branchId: 'knust',
     name: 'KNUST Branch',
     code: 'GLC-KNS',
     isInitialBranch: true,
+    isDefault: true,
   },
 ] as const;
 
 export const ALL_BRANCHES_ID = 'all';
 
+/**
+ * Canonical 5 leadership roles for GraceLove Chapel ChMS.
+ * Legacy role identifiers (head_office_admin, general_overseer, branch_admin,
+ * treasurer, attendance_officer) are mapped cleanly to these 5 roles via normalizeUserRole.
+ */
 export const ROLE_DEFINITIONS: RoleDefinition[] = [
   {
     id: 'super_admin',
     label: 'Head Pastor (Global Admin)',
     scope: 'Headquarters',
-    description: 'Full read/write visibility across all branches and modules, including creating branches and assigning Branch Pastors.',
+    description:
+      'Full access across all branches and all modules. Can create/manage branches and assign or revoke Branch Pastors.',
     defaultPermissions: {
       canView: true,
       canCreate: true,
@@ -50,60 +58,19 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
       canApprove: true,
       canExport: true,
       canArchive: true,
-    },
-  },
-  {
-    id: 'head_office_admin',
-    label: 'Head Office Administrator',
-    scope: 'Headquarters',
-    description: 'Central administration across all branches including branch registration and user setup.',
-    defaultPermissions: {
-      canView: true,
-      canCreate: true,
-      canEdit: true,
-      canApprove: true,
-      canExport: true,
-      canArchive: true,
-    },
-  },
-  {
-    id: 'general_overseer',
-    label: 'General Overseer',
-    scope: 'Headquarters',
-    description: 'Consolidated oversight and read-only executive reporting across every branch.',
-    defaultPermissions: {
-      canView: true,
-      canCreate: false,
-      canEdit: false,
-      canApprove: true,
-      canExport: true,
-      canArchive: false,
     },
   },
   {
     id: 'branch_pastor',
     label: 'Branch Pastor (Branch Admin)',
     scope: 'Branch',
-    description: 'Full access strictly scoped to their branch. Can manage departments, launch QR sessions, and assign local branch roles.',
+    description:
+      'Full access strictly scoped to their branch. Manages local departments, QR/manual member registration, communications, and local branch roles.',
     defaultPermissions: {
       canView: true,
       canCreate: true,
       canEdit: true,
       canApprove: true,
-      canExport: true,
-      canArchive: false,
-    },
-  },
-  {
-    id: 'branch_admin',
-    label: 'Branch Administrator',
-    scope: 'Branch',
-    description: 'Day-to-day operational administration strictly within assigned branch or branches.',
-    defaultPermissions: {
-      canView: true,
-      canCreate: true,
-      canEdit: true,
-      canApprove: false,
       canExport: true,
       canArchive: false,
     },
@@ -112,21 +79,8 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     id: 'financial_secretary',
     label: 'Financial Secretary',
     scope: 'Branch',
-    description: 'Branch-scoped read/write access to Financial Records (tithes, offerings, pledges, expenses). Blocked from pastoral notes & departments.',
-    defaultPermissions: {
-      canView: true,
-      canCreate: true,
-      canEdit: true,
-      canApprove: false,
-      canExport: true,
-      canArchive: false,
-    },
-  },
-  {
-    id: 'treasurer',
-    label: 'Treasurer',
-    scope: 'Branch',
-    description: 'Financial recording and reporting in Ghana Cedi (GH₵) for assigned branches.',
+    description:
+      'Scoped strictly to their branch. Read/write access to Financial Records (tithes, offerings, pledges, expenses, reports). No access to member pastoral details, communications, or departments.',
     defaultPermissions: {
       canView: true,
       canCreate: true,
@@ -140,7 +94,8 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     id: 'general_secretary',
     label: 'General Secretary',
     scope: 'Branch',
-    description: 'Full branch access to members, QR registration, department rosters, attendance, and meeting email scheduling. Blocked from finances.',
+    description:
+      'Scoped strictly to their branch. Manages the member directory, department rosters, attendance across all branch departments, and church-wide/department communications. No access to finances.',
     defaultPermissions: {
       canView: true,
       canCreate: true,
@@ -154,7 +109,8 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     id: 'department_head',
     label: 'Department Leader',
     scope: 'Branch',
-    description: 'Scoped to assigned branch and department(s). View roster, record department attendance, and send department meeting reminders.',
+    description:
+      'Scoped strictly to their branch and assigned department(s). Views department members, records department attendance, and sends/schedules announcements and meeting reminders for their department.',
     defaultPermissions: {
       canView: true,
       canCreate: true,
@@ -164,43 +120,30 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
       canArchive: false,
     },
   },
-  {
-    id: 'attendance_officer',
-    label: 'Attendance Officer',
-    scope: 'Branch',
-    description: 'Records service attendance and visitor check-ins for assigned branches.',
-    defaultPermissions: {
-      canView: true,
-      canCreate: true,
-      canEdit: false,
-      canApprove: false,
-      canExport: false,
-      canArchive: false,
-    },
-  },
-  {
-    id: 'general_member',
-    label: 'General Member',
-    scope: 'Member',
-    description: 'Basic authenticated member account awaiting branch role assignment.',
-    defaultPermissions: {
-      canView: false,
-      canCreate: false,
-      canEdit: false,
-      canApprove: false,
-      canExport: false,
-      canArchive: false,
-    },
-  },
 ];
 
-export const ROLE_MAP: Record<UserRole, RoleDefinition> = ROLE_DEFINITIONS.reduce(
-  (acc, item) => {
+export const PENDING_MEMBER_ROLE_DEFINITION: RoleDefinition = {
+  id: 'general_member',
+  label: 'Unassigned / Revoked (No Admin Access)',
+  scope: 'Member',
+  description: 'Signed-in account without an active leadership role assignment.',
+  defaultPermissions: {
+    canView: false,
+    canCreate: false,
+    canEdit: false,
+    canApprove: false,
+    canExport: false,
+    canArchive: false,
+  },
+};
+
+export const ROLE_MAP: Record<UserRole, RoleDefinition> = {
+  ...(ROLE_DEFINITIONS.reduce((acc, item) => {
     acc[item.id] = item;
     return acc;
-  },
-  {} as Record<UserRole, RoleDefinition>
-);
+  }, {} as Record<UserRole, RoleDefinition>)),
+  general_member: PENDING_MEMBER_ROLE_DEFINITION,
+};
 
 export interface UpcomingModuleMeta {
   id: string;

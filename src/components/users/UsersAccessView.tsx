@@ -1,7 +1,19 @@
-import { useState } from 'react';
-import { RefreshCw, Shield, Users } from 'lucide-react';
-import { ROLE_DEFINITIONS, ROLE_MAP } from '../../lib/constants';
-import { canManageUsers, getAssignableRoles, isHQAdmin } from '../../lib/rbac';
+import { useMemo, useState } from 'react';
+import { CheckCircle2, RefreshCw, Shield, ShieldBan, Users, XCircle } from 'lucide-react';
+import { toast } from 'sonner';
+import { PENDING_MEMBER_ROLE_DEFINITION, ROLE_DEFINITIONS, ROLE_MAP } from '../../lib/constants';
+import {
+  canApproveUser,
+  canManageUsers,
+  getAssignableRoles,
+  isApprovedStatus,
+  isHQAdmin,
+} from '../../lib/rbac';
+import { formatTimestamp } from '../../lib/utils';
+import {
+  removeUserProfilePhoto,
+  saveUserProfilePhoto,
+} from '../../services/profilePhotoService';
 import type {
   AccountStatus,
   Branch,
@@ -12,7 +24,9 @@ import type {
 } from '../../types/chms';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { ProfilePhotoUploader } from '../ui/ProfilePhotoUploader';
 import { SaasPageHeader } from '../ui/SaasPrimitives';
+import { UserAvatar } from '../ui/UserAvatar';
 
 interface UsersAccessViewProps {
   profile: UserProfile;
@@ -28,9 +42,13 @@ interface UsersAccessViewProps {
       accountStatus: AccountStatus;
       branchIds: string[];
       departmentIds?: string[];
+      reason?: string;
+      branchNames?: string[];
     } & Record<PermissionKey, boolean>
   ) => Promise<void>;
 }
+
+type StatusTab = 'pending' | 'approved' | 'rejected' | 'suspended';
 
 const PERMISSION_LABELS: Array<{ key: PermissionKey; label: string }> = [
   { key: 'canView', label: 'View' },
@@ -53,12 +71,34 @@ export function UsersAccessView({
   const allowed = canManageUsers(profile);
   const hq = isHQAdmin(profile);
   const assignableRoleIds = getAssignableRoles(profile);
-  const assignableRoleDefs = ROLE_DEFINITIONS.filter((r) => assignableRoleIds.includes(r.id));
+  const assignableRoleDefs = [
+    ...ROLE_DEFINITIONS,
+    PENDING_MEMBER_ROLE_DEFINITION,
+  ].filter((r) => assignableRoleIds.includes(r.id));
   const manageableBranches = hq
     ? branches
     : branches.filter((b) => profile.branchIds.includes(b.branchId));
 
+  const counts = useMemo(() => {
+    let pending = 0;
+    let approved = 0;
+    let rejected = 0;
+    let suspended = 0;
+    for (const u of users) {
+      if (u.accountStatus === 'pending') pending += 1;
+      else if (isApprovedStatus(u.accountStatus)) approved += 1;
+      else if (u.accountStatus === 'rejected') rejected += 1;
+      else if (u.accountStatus === 'suspended') suspended += 1;
+    }
+    return { pending, approved, rejected, suspended };
+  }, [users]);
+
+  const [statusTab, setStatusTab] = useState<StatusTab>(
+    counts.pending > 0 ? 'pending' : 'approved'
+  );
+
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
+  const [modalIntent, setModalIntent] = useState<'manage' | 'approve'>('manage');
   const [role, setRole] = useState<UserRole>('general_member');
   const [accountStatus, setAccountStatus] = useState<AccountStatus>('pending');
   const [branchIds, setBranchIds] = useState<string[]>([]);
@@ -73,24 +113,68 @@ export function UsersAccessView({
   });
   const [saving, setSaving] = useState(false);
 
-  const openEditor = (user: UserProfile) => {
+  // Separate quick Reject / Suspend modal state with optional reason
+  const [decisionUser, setDecisionUser] = useState<UserProfile | null>(null);
+  const [decisionType, setDecisionType] = useState<'reject' | 'suspend'>('reject');
+  const [decisionReason, setDecisionReason] = useState('');
+
+  const filteredUsers = useMemo(() => {
+    return users.filter((u) => {
+      if (statusTab === 'approved') return isApprovedStatus(u.accountStatus);
+      return u.accountStatus === statusTab;
+    });
+  }, [users, statusTab]);
+
+  const openEditor = (user: UserProfile, intent: 'manage' | 'approve' = 'manage') => {
     setEditingUser(user);
-    setRole(user.role);
-    setAccountStatus(user.accountStatus);
+    setModalIntent(intent);
+    const initialRole =
+      intent === 'approve' && user.role === 'general_member' ? 'general_secretary' : user.role;
+    setRole(initialRole);
+    setAccountStatus(intent === 'approve' ? 'approved' : user.accountStatus);
     setBranchIds(
       hq
-        ? user.branchIds || []
-        : (user.branchIds || []).filter((id) => profile.branchIds.includes(id)).slice(0, 1)
+        ? user.branchIds?.length
+          ? user.branchIds
+          : intent === 'approve' && branches.length > 0 && ROLE_MAP[initialRole]?.scope === 'Branch'
+          ? [branches[0].branchId]
+          : []
+        : (user.branchIds?.length
+            ? user.branchIds.filter((id) => profile.branchIds.includes(id))
+            : profile.branchIds
+          ).slice(0, 1)
     );
     setDepartmentIds(user.departmentIds || []);
-    setPerms({
-      canView: user.canView,
-      canCreate: user.canCreate,
-      canEdit: user.canEdit,
-      canApprove: user.canApprove,
-      canExport: user.canExport,
-      canArchive: user.canArchive,
-    });
+    if (intent === 'approve') {
+      const defaults = ROLE_MAP[initialRole]?.defaultPermissions;
+      setPerms(
+        defaults
+          ? { ...defaults }
+          : {
+              canView: true,
+              canCreate: false,
+              canEdit: false,
+              canApprove: false,
+              canExport: false,
+              canArchive: false,
+            }
+      );
+    } else {
+      setPerms({
+        canView: user.canView,
+        canCreate: user.canCreate,
+        canEdit: user.canEdit,
+        canApprove: user.canApprove,
+        canExport: user.canExport,
+        canArchive: user.canArchive,
+      });
+    }
+  };
+
+  const openDecisionModal = (user: UserProfile, type: 'reject' | 'suspend') => {
+    setDecisionUser(user);
+    setDecisionType(type);
+    setDecisionReason('');
   };
 
   const handleRoleChange = (nextRole: UserRole) => {
@@ -120,6 +204,9 @@ export function UsersAccessView({
     );
   };
 
+  const resolveBranchNames = (ids: string[]) =>
+    ids.map((id) => branches.find((b) => b.branchId === id)?.name || id);
+
   const handleSave = async () => {
     if (!editingUser) return;
     setSaving(true);
@@ -129,9 +216,35 @@ export function UsersAccessView({
         accountStatus,
         branchIds,
         departmentIds: role === 'department_head' ? departmentIds : [],
+        branchNames: resolveBranchNames(branchIds),
         ...perms,
       });
       setEditingUser(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDecision = async () => {
+    if (!decisionUser) return;
+    setSaving(true);
+    try {
+      await onSaveUserAccess(decisionUser, {
+        role: decisionUser.role,
+        accountStatus: decisionType === 'reject' ? 'rejected' : 'suspended',
+        branchIds: decisionUser.branchIds || [],
+        departmentIds: decisionUser.departmentIds || [],
+        reason: decisionReason.trim(),
+        branchNames: resolveBranchNames(decisionUser.branchIds || []),
+        canView: false,
+        canCreate: false,
+        canEdit: false,
+        canApprove: false,
+        canExport: false,
+        canArchive: false,
+      });
+      setDecisionUser(null);
+      setDecisionReason('');
     } finally {
       setSaving(false);
     }
@@ -166,18 +279,25 @@ export function UsersAccessView({
     );
   }
 
+  const tabs: Array<{ id: StatusTab; label: string; count: number; highlight?: boolean }> = [
+    { id: 'pending', label: 'Pending', count: counts.pending, highlight: counts.pending > 0 },
+    { id: 'approved', label: 'Approved / Active', count: counts.approved },
+    { id: 'rejected', label: 'Rejected', count: counts.rejected },
+    { id: 'suspended', label: 'Suspended', count: counts.suspended },
+  ];
+
   return (
     <div className="space-y-6">
       <SaasPageHeader
         breadcrumbs={[
           { label: 'Dashboard' },
-          { label: 'Users & Roles' },
+          { label: 'Account Access & Roles' },
         ]}
-        title="Users & Roles"
+        title="Account Access & Roles"
         description={
           hq
-            ? 'Assign official GraceLove Chapel roles, multiple authorized branches, department scopes, and granular permissions.'
-            : 'Assign or revoke local roles (Financial Secretary, General Secretary, Department Leader) strictly within your assigned branch.'
+            ? 'Review pending registrations, deliberately approve accounts with roles and branches, or suspend/reject unauthorized access.'
+            : 'Review pending users and assign or revoke local roles strictly within your assigned branch.'
         }
         actions={
           <Button variant="outline" size="md" onClick={() => void onRefresh()} disabled={loading}>
@@ -187,6 +307,38 @@ export function UsersAccessView({
         }
       />
 
+      {/* Status Filter Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E8E2] pb-2">
+        {tabs.map((t) => {
+          const active = statusTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setStatusTab(t.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#06602B] text-white'
+                  : 'bg-white border border-[#E2E8E2] text-[#172B18] hover:bg-[#F5F7F5]'
+              }`}
+            >
+              <span>{t.label}</span>
+              <span
+                className={`tabular-nums px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                  active
+                    ? 'bg-white/20 text-white'
+                    : t.highlight
+                    ? 'bg-[#FFF8E3] text-[#8A6100]'
+                    : 'bg-[#F5F7F5] text-[#64748B]'
+                }`}
+              >
+                {t.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Users Table */}
       <div className="glc-card overflow-hidden">
         {loading ? (
@@ -195,10 +347,17 @@ export function UsersAccessView({
               <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />
             ))}
           </div>
-        ) : users.length === 0 ? (
+        ) : filteredUsers.length === 0 ? (
           <div className="p-10 text-center">
             <Users className="h-6 w-6 text-[#64748B] mx-auto mb-2" />
-            <p className="text-sm font-medium text-[#172B18]">No user accounts found</p>
+            <p className="text-sm font-medium text-[#172B18]">
+              No {statusTab} accounts found
+            </p>
+            <p className="mt-1 text-xs text-[#64748B]">
+              {statusTab === 'pending'
+                ? 'New users who sign in will appear here awaiting your approval.'
+                : 'Accounts moved to this status will be listed here.'}
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -208,12 +367,12 @@ export function UsersAccessView({
                   <th className="px-5 py-3.5">User</th>
                   <th className="px-4 py-3.5">Role</th>
                   <th className="px-4 py-3.5">Assigned Branches</th>
-                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5">Details / Registered</th>
                   <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8E2]">
-                {users.map((u) => {
+                {filteredUsers.map((u) => {
                   const roleDef = ROLE_MAP[u.role];
                   const isHqRole = roleDef?.scope === 'Headquarters';
                   const assignedLabels = isHqRole
@@ -225,16 +384,35 @@ export function UsersAccessView({
                           (id) => branches.find((b) => b.branchId === id)?.name || id
                         )
                         .join(', ');
+                  const canAct = canApproveUser(profile, u);
+                  const isSelf = u.uid === profile.uid;
+
+                  const detailText =
+                    u.accountStatus === 'rejected' && u.rejectionReason
+                      ? `Reason: ${u.rejectionReason}`
+                      : u.accountStatus === 'suspended' && u.suspendedReason
+                      ? `Reason: ${u.suspendedReason}`
+                      : u.approvedByName && isApprovedStatus(u.accountStatus)
+                      ? `Approved by ${u.approvedByName}`
+                      : formatTimestamp(u.createdAt) || '—';
 
                   return (
                     <tr key={u.uid} className="hover:bg-[#F5F7F5]/65">
                       <td className="px-5 py-4">
-                        <div className="min-w-[180px]">
-                          <p className="font-semibold text-[#172B18]">
-                            {u.displayName}
-                            {u.uid === profile.uid ? ' (You)' : ''}
-                          </p>
-                          <p className="text-xs text-[#64748B]">{u.email}</p>
+                        <div className="flex items-center gap-3 min-w-[200px]">
+                          <UserAvatar
+                            src={u.photoURL}
+                            name={u.displayName}
+                            seed={u.uid}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#172B18] truncate">
+                              {u.displayName}
+                              {isSelf ? ' (You)' : ''}
+                            </p>
+                            <p className="text-xs text-[#64748B] truncate">{u.email}</p>
+                          </div>
                         </div>
                       </td>
                       <td className="px-4 py-4 text-[#172B18] whitespace-nowrap">
@@ -243,29 +421,58 @@ export function UsersAccessView({
                       <td className="px-4 py-4 text-xs text-[#64748B] max-w-xs truncate">
                         {assignedLabels}
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
-                        <span
-                          className={`text-xs font-semibold capitalize ${
-                            u.accountStatus === 'active'
-                              ? 'text-[#06602B]'
-                              : u.accountStatus === 'pending'
-                              ? 'text-[#8A6100]'
-                              : 'text-[#B91C1C]'
-                          }`}
-                        >
-                          {u.accountStatus}
-                        </span>
+                      <td className="px-4 py-4 text-xs text-[#64748B] max-w-[220px] truncate" title={detailText}>
+                        {detailText}
                       </td>
                       <td className="px-5 py-4 text-right whitespace-nowrap">
-                        {hq ||
-                        !['super_admin', 'head_office_admin', 'general_overseer', 'branch_pastor'].includes(
-                          u.role
-                        ) ? (
-                          <Button variant="outline" size="sm" onClick={() => openEditor(u)}>
-                            Manage Access
-                          </Button>
+                        {!canAct ? (
+                          <span className="text-[11px] font-medium text-[#64748B]">
+                            {isSelf ? 'Your account' : 'HQ Managed'}
+                          </span>
+                        ) : u.accountStatus === 'pending' ? (
+                          <div className="inline-flex items-center gap-2">
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => openEditor(u, 'approve')}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Approve
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openDecisionModal(u, 'reject')}
+                            >
+                              <XCircle className="h-3.5 w-3.5 text-[#B91C1C]" />
+                              Reject
+                            </Button>
+                          </div>
+                        ) : isApprovedStatus(u.accountStatus) ? (
+                          <div className="inline-flex items-center gap-2">
+                            <Button variant="outline" size="sm" onClick={() => openEditor(u, 'manage')}>
+                              Manage
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openDecisionModal(u, 'suspend')}
+                            >
+                              <ShieldBan className="h-3.5 w-3.5 text-[#B91C1C]" />
+                              Suspend
+                            </Button>
+                          </div>
                         ) : (
-                          <span className="text-[11px] font-medium text-[#64748B]">HQ Managed</span>
+                          <div className="inline-flex items-center gap-2">
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => openEditor(u, 'approve')}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Approve / Restore
+                            </Button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -283,7 +490,7 @@ export function UsersAccessView({
           Default Role Matrix
         </h2>
         <p className="mt-1 text-xs text-[#64748B]">
-          Role permissions are enforced by Cloud Firestore Security Rules—not merely hidden in the interface.
+          Role permissions and pending-user locks are enforced by Cloud Firestore Security Rules and backend verification—not merely hidden in the interface.
         </p>
 
         <div className="mt-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-4">
@@ -303,11 +510,17 @@ export function UsersAccessView({
         </div>
       </section>
 
-      {/* Edit User Access Modal */}
+      {/* Approve / Manage User Access Modal */}
       <Modal
         open={Boolean(editingUser)}
         onClose={() => setEditingUser(null)}
-        title={editingUser ? `Manage Access — ${editingUser.displayName}` : 'Manage Access'}
+        title={
+          editingUser
+            ? modalIntent === 'approve'
+              ? `Approve Account — ${editingUser.displayName}`
+              : `Manage Access — ${editingUser.displayName}`
+            : 'Manage Access'
+        }
         description={editingUser?.email}
         size="lg"
         footer={
@@ -316,12 +529,57 @@ export function UsersAccessView({
               Cancel
             </Button>
             <Button onClick={() => void handleSave()} disabled={saving}>
-              {saving ? 'Saving…' : 'Save Access Changes'}
+              {saving
+                ? 'Saving…'
+                : modalIntent === 'approve'
+                ? 'Confirm Approval'
+                : 'Save Access Changes'}
             </Button>
           </>
         }
       >
         <div className="space-y-6">
+          {editingUser && (hq || editingUser.uid === profile.uid) && (
+            <div className="rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-4">
+              <p className="text-xs font-semibold text-[#172B18] mb-3">
+                Account Photograph
+              </p>
+              <ProfilePhotoUploader
+                name={editingUser.displayName}
+                currentPhotoURL={editingUser.photoURL}
+                currentStoragePath={editingUser.photoStoragePath}
+                size="lg"
+                ownerType="user"
+                ownerId={editingUser.uid}
+                compact
+                onUploaded={async ({ photoURL, photoStoragePath }) => {
+                  await saveUserProfilePhoto({
+                    actor: profile,
+                    targetUser: editingUser,
+                    photoURL,
+                    photoStoragePath,
+                  });
+                  setEditingUser((prev) =>
+                    prev ? { ...prev, photoURL, photoStoragePath } : prev
+                  );
+                  await onRefresh();
+                  toast.success(`Updated photograph for ${editingUser.displayName}.`);
+                }}
+                onRemoved={async () => {
+                  await removeUserProfilePhoto({
+                    actor: profile,
+                    targetUser: editingUser,
+                  });
+                  setEditingUser((prev) =>
+                    prev ? { ...prev, photoURL: '', photoStoragePath: '' } : prev
+                  );
+                  await onRefresh();
+                  toast.success(`Removed photograph for ${editingUser.displayName}.`);
+                }}
+              />
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="user-role-select" className="block text-xs font-medium text-[#172B18] mb-1.5">
@@ -351,8 +609,10 @@ export function UsersAccessView({
                 onChange={(e) => setAccountStatus(e.target.value as AccountStatus)}
                 className="w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
               >
-                <option value="active">Active</option>
+                <option value="approved">Approved</option>
+                <option value="active">Active (Legacy Approved)</option>
                 <option value="pending">Pending approval</option>
+                <option value="rejected">Rejected</option>
                 <option value="suspended">Suspended</option>
               </select>
             </div>
@@ -360,7 +620,7 @@ export function UsersAccessView({
 
           <div>
             <p className="text-xs font-medium text-[#172B18] mb-2">
-              Authorized Branches (populated dynamically from Firestore)
+              Authorized Branches
             </p>
             {ROLE_MAP[role]?.scope === 'Headquarters' ? (
               <p className="text-xs text-[#64748B] bg-[#F5F7F5] border border-[#E2E8E2] rounded-lg px-3.5 py-2.5">
@@ -398,10 +658,10 @@ export function UsersAccessView({
               </div>
             )}
             {ROLE_MAP[role]?.scope === 'Branch' &&
-              accountStatus === 'active' &&
+              isApprovedStatus(accountStatus) &&
               branchIds.length === 0 && (
                 <p className="mt-2 text-xs text-[#8A6100]">
-                  Warning: This active branch-scoped role has no assigned branches and will see an empty workspace until at least one branch is selected.
+                  Warning: This approved branch-scoped role has no assigned branches and will see an empty workspace until at least one branch is selected.
                 </p>
               )}
           </div>
@@ -413,7 +673,7 @@ export function UsersAccessView({
               </p>
               {departments.filter((d) => branchIds.length === 0 || branchIds.includes(d.branchId)).length === 0 ? (
                 <p className="text-xs text-[#64748B] bg-[#F5F7F5] border border-[#E2E8E2] rounded-lg px-3.5 py-2.5">
-                  No departments created in the selected branch yet. Create or seed departments first to scope this leader.
+                  No departments created in the selected branch yet.
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -473,6 +733,63 @@ export function UsersAccessView({
                 </label>
               ))}
             </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Reject / Suspend Confirmation Modal with Optional Reason */}
+      <Modal
+        open={Boolean(decisionUser)}
+        onClose={() => setDecisionUser(null)}
+        title={
+          decisionType === 'reject'
+            ? `Reject Access Request — ${decisionUser?.displayName || ''}`
+            : `Suspend Account — ${decisionUser?.displayName || ''}`
+        }
+        description={decisionUser?.email}
+        size="md"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDecisionUser(null)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void handleConfirmDecision()}
+              disabled={saving}
+            >
+              {saving
+                ? 'Saving…'
+                : decisionType === 'reject'
+                ? 'Confirm Reject'
+                : 'Confirm Suspend'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-[#64748B] leading-relaxed">
+            {decisionType === 'reject'
+              ? 'This user will remain blocked from accessing any church records or modules and will see the rejection notice below when signed in.'
+              : 'This user will immediately lose access to all church records and modules until restored by an administrator.'}
+          </p>
+          <div>
+            <label htmlFor="decision-reason-input" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              Reason (optional, shown to user)
+            </label>
+            <textarea
+              id="decision-reason-input"
+              rows={3}
+              value={decisionReason}
+              onChange={(e) => setDecisionReason(e.target.value)}
+              placeholder={
+                decisionType === 'reject'
+                  ? 'e.g., Unrecognized email — please register with your church contact email.'
+                  : 'e.g., Role transition — contact your Branch Pastor for updated access.'
+              }
+              maxLength={260}
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-xs text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+            />
           </div>
         </div>
       </Modal>

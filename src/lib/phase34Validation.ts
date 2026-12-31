@@ -42,6 +42,24 @@ export function validateMemberForm(values: MemberFormValues): FieldErrors<keyof 
   if (values.email.trim() && !EMAIL_PATTERN.test(values.email.trim())) {
     errors.email = 'Enter a valid email address.';
   }
+  if (values.dateOfBirth.trim()) {
+    const dob = values.dateOfBirth.trim();
+    const match = dob.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const parsed = match
+      ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+      : null;
+    const validCal =
+      parsed &&
+      match &&
+      parsed.getUTCFullYear() === Number(match[1]) &&
+      parsed.getUTCMonth() === Number(match[2]) - 1 &&
+      parsed.getUTCDate() === Number(match[3]);
+    if (!validCal) {
+      errors.dateOfBirth = 'Enter a valid date of birth (YYYY-MM-DD).';
+    } else if (dob > new Date().toISOString().slice(0, 10)) {
+      errors.dateOfBirth = 'Date of birth cannot be in the future.';
+    }
+  }
   if (values.notes.trim().length > 500) {
     errors.notes = 'Notes must not exceed 500 characters.';
   }

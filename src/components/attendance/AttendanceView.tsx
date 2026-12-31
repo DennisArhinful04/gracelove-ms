@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { ClipboardCheck, Download, Plus } from 'lucide-react';
+import { ClipboardCheck, Download, Plus, Search, UserCheck } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -19,23 +19,26 @@ import {
 import { validateAttendanceForm } from '../../lib/phase34Validation';
 import { canAccessDepartment, canExportData, canRecordAttendance } from '../../lib/rbac';
 import { downloadCsv, formatDateOnly } from '../../lib/utils';
-import { createAttendanceSession } from '../../services/phase3Service';
+import { createAttendanceSession, recordServiceMemberCheckIn } from '../../services/phase3Service';
 import type {
   AttendanceSession,
   AttendanceSessionFormValues,
   Branch,
   Department,
+  Member,
   ServiceType,
   UserProfile,
 } from '../../types/chms';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { SaasPageHeader } from '../ui/SaasPrimitives';
+import { UserAvatar } from '../ui/UserAvatar';
 
 interface AttendanceViewProps {
   profile: UserProfile;
   branches: Branch[];
   departments?: Department[];
+  members?: Member[];
   selectedBranchId: string;
   sessions: AttendanceSession[];
   loading: boolean;
@@ -49,6 +52,7 @@ export function AttendanceView({
   profile,
   branches,
   departments = [],
+  members = [],
   selectedBranchId,
   sessions,
   loading,
@@ -57,6 +61,13 @@ export function AttendanceView({
   const canWrite = canRecordAttendance(profile);
   const allowExport = canExportData(profile);
   const [formOpen, setFormOpen] = useState(false);
+  const [checkInOpen, setCheckInOpen] = useState(false);
+  const [checkInBranchId, setCheckInBranchId] = useState('');
+  const [checkInDate, setCheckInDate] = useState(new Date().toISOString().slice(0, 10));
+  const [checkInTitle, setCheckInTitle] = useState('Sunday Worship Service');
+  const [checkInSearch, setCheckInSearch] = useState('');
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [savingCheckIn, setSavingCheckIn] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const defaultBranchId =
@@ -103,6 +114,63 @@ export function AttendanceView({
     Number(values.childrenCount || 0),
     Number(values.visitorsCount || 0)
   );
+
+  const checkInBranchCandidates = useMemo(() => {
+    const q = checkInSearch.trim().toLowerCase();
+    return members.filter((m) => {
+      if (checkInBranchId && m.branchId !== checkInBranchId) return false;
+      if (m.status === 'archived' || m.status === 'transferred') return false;
+      if (!q) return true;
+      return [m.firstName, m.lastName, m.memberCode, m.phone || '']
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [members, checkInBranchId, checkInSearch]);
+
+  const toggleCheckInMember = (memberId: string) => {
+    setSelectedMemberIds((prev) =>
+      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
+    );
+  };
+
+  const handleSaveMemberCheckIn = async () => {
+    if (!checkInBranchId || selectedMemberIds.length === 0) {
+      toast.error('Select at least one member to check in.');
+      return;
+    }
+    const targetBranch = branches.find((b) => b.branchId === checkInBranchId);
+    const chosen = members
+      .filter((m) => selectedMemberIds.includes(m.id))
+      .map((m) => ({
+        id: m.id,
+        memberCode: m.memberCode,
+        fullName: `${m.firstName} ${m.lastName}`.trim(),
+      }));
+
+    setSavingCheckIn(true);
+    try {
+      const res = await recordServiceMemberCheckIn({
+        actor: profile,
+        branchId: checkInBranchId,
+        branchName: targetBranch?.name,
+        branchCode: targetBranch?.code,
+        sessionDate: checkInDate,
+        serviceTitle: checkInTitle,
+        members: chosen,
+      });
+      toast.success(
+        `Checked in ${res.checkedInCount} member(s). Last Attended dates updated and returning members reactivated.`
+      );
+      setCheckInOpen(false);
+      setSelectedMemberIds([]);
+      await onRefresh();
+    } catch {
+      toast.error('Failed to record member check-in. Check branch permissions.');
+    } finally {
+      setSavingCheckIn(false);
+    }
+  };
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -157,6 +225,21 @@ export function AttendanceView({
               <Button variant="outline" onClick={handleExport}>
                 <Download className="h-4 w-4" />
                 Export CSV
+              </Button>
+            )}
+            {canWrite && branches.length > 0 && members.length > 0 && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setCheckInBranchId(defaultBranchId);
+                  setCheckInDate(new Date().toISOString().slice(0, 10));
+                  setCheckInSearch('');
+                  setSelectedMemberIds([]);
+                  setCheckInOpen(true);
+                }}
+              >
+                <UserCheck className="h-4 w-4" />
+                Member Check-In
               </Button>
             )}
             {canWrite && branches.length > 0 && (
@@ -400,6 +483,152 @@ export function AttendanceView({
             />
           </div>
         </form>
+      </Modal>
+
+      {/* Member Service Check-In Modal */}
+      <Modal
+        open={checkInOpen}
+        onClose={() => setCheckInOpen(false)}
+        title="Member Service Check-In"
+        description="Mark individual members present to update Last Attended dates and automatically reactivate returning members."
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setCheckInOpen(false)} disabled={savingCheckIn}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void handleSaveMemberCheckIn()}
+              disabled={savingCheckIn || selectedMemberIds.length === 0}
+            >
+              {savingCheckIn ? 'Checking in…' : `Check In (${selectedMemberIds.length})`}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#172B18] mb-1">Branch *</label>
+              <select
+                value={checkInBranchId}
+                onChange={(e) => {
+                  setCheckInBranchId(e.target.value);
+                  setSelectedMemberIds([]);
+                }}
+                className={inputClass}
+              >
+                {branches.map((b) => (
+                  <option key={b.branchId} value={b.branchId}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#172B18] mb-1">Service Date *</label>
+              <input
+                type="date"
+                value={checkInDate}
+                onChange={(e) => setCheckInDate(e.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#172B18] mb-1">Service Title *</label>
+              <input
+                type="text"
+                value={checkInTitle}
+                onChange={(e) => setCheckInTitle(e.target.value)}
+                className={inputClass}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="relative flex-1">
+              <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={checkInSearch}
+                onChange={(e) => setCheckInSearch(e.target.value)}
+                placeholder="Search member name, code, or phone…"
+                className="w-full h-9 pl-9 pr-3 rounded-lg border border-[#E2E8E2] bg-[#F5F7F5] text-sm text-[#172B18] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+              />
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedMemberIds(checkInBranchCandidates.map((m) => m.id))
+                }
+                className="px-2.5 py-1.5 rounded-lg border border-[#E2E8E2] text-[#06602B] font-medium hover:bg-[#ECF4EF] cursor-pointer"
+              >
+                Select Visible
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedMemberIds([])}
+                className="px-2.5 py-1.5 rounded-lg border border-[#E2E8E2] text-[#64748B] hover:bg-[#F5F7F5] cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-72 overflow-y-auto border border-[#E2E8E2] rounded-xl divide-y divide-[#E2E8E2]">
+            {checkInBranchCandidates.length === 0 ? (
+              <p className="p-6 text-center text-xs text-[#64748B]">
+                No eligible members found for this branch.
+              </p>
+            ) : (
+              checkInBranchCandidates.map((m) => {
+                const checked = selectedMemberIds.includes(m.id);
+                return (
+                  <label
+                    key={m.id}
+                    className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm cursor-pointer transition-colors ${
+                      checked ? 'bg-[#ECF4EF]' : 'bg-white hover:bg-[#F5F7F5]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleCheckInMember(m.id)}
+                        className="h-4 w-4 accent-[#06602B] shrink-0"
+                      />
+                      <UserAvatar
+                        src={m.photoURL}
+                        name={`${m.firstName} ${m.lastName}`}
+                        seed={m.id}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-medium text-[#172B18] truncate">
+                          {m.firstName} {m.lastName}
+                        </p>
+                        <p className="text-xs text-[#64748B] tabular-nums">
+                          {m.memberCode}
+                          {m.lastAttendedAt
+                            ? ` · Last attended ${formatDateOnly(m.lastAttendedAt)}`
+                            : ' · First check-in'}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[11px] font-semibold capitalize shrink-0 ${
+                        m.status === 'inactive' ? 'text-[#8A6100]' : 'text-[#06602B]'
+                      }`}
+                    >
+                      {m.status === 'inactive' ? 'Inactive (will reactivate)' : 'Active'}
+                    </span>
+                  </label>
+                );
+              })
+            )}
+          </div>
+        </div>
       </Modal>
     </div>
   );

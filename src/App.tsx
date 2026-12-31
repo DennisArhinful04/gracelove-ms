@@ -27,6 +27,7 @@ import {
 } from './lib/rbac';
 import {
   createBranch,
+  deleteCustomBranch,
   ensureUserProfile,
   fetchAuditLogs,
   fetchChurchProfile,
@@ -34,6 +35,7 @@ import {
   initializeOrganization,
   setBranchStatus,
   subscribeBranches,
+  subscribeCurrentUserProfile,
   updateBranch,
   updateChurchProfile,
   updateUserAccess,
@@ -87,6 +89,7 @@ import { AttendanceView } from './components/attendance/AttendanceView';
 import { AuditLogView } from './components/audit/AuditLogView';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { PendingAccessScreen } from './components/auth/PendingAccessScreen';
+import { BirthdaysView } from './components/birthdays/BirthdaysView';
 import { BranchesView } from './components/branches/BranchesView';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { DepartmentEmailSchedulerView } from './components/departments/DepartmentEmailSchedulerView';
@@ -158,6 +161,7 @@ function GraceLovePortal() {
   const [initializing, setInitializing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickCreateTrigger, setQuickCreateTrigger] = useState(0);
+  const [highlightMemberId, setHighlightMemberId] = useState<string | null>(null);
 
   // Startup Firestore connectivity check
   useEffect(() => {
@@ -210,8 +214,15 @@ function GraceLovePortal() {
         setProfile(userProfile);
       } catch (err) {
         console.error('Failed to load user profile:', err);
+        const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+        const isOfflineError =
+          msg.includes('client is offline') ||
+          msg.includes('could not reach cloud firestore') ||
+          msg.includes('unavailable');
         setAuthError(
-          'Unable to verify your user profile. Please confirm your email is verified and try again.'
+          isOfflineError
+            ? 'Could not reach the Cloud Firestore database (connection timed out or offline). Please check your internet connection and reload the page.'
+            : 'Unable to verify your user profile. Please confirm your email is verified and try again.'
         );
         setProfile(null);
       } finally {
@@ -221,6 +232,17 @@ function GraceLovePortal() {
     });
     return unsubscribe;
   }, []);
+
+  // Live listener on current user profile so admin approval/rejection/suspension updates immediately
+  useEffect(() => {
+    if (!authUser) return;
+    const unsubscribe = subscribeCurrentUserProfile(authUser.uid, (liveProfile) => {
+      if (liveProfile) {
+        setProfile(liveProfile);
+      }
+    });
+    return unsubscribe;
+  }, [authUser]);
 
   // Load church organization profile once active user is ready
   const loadChurch = useCallback(async () => {
@@ -429,6 +451,36 @@ function GraceLovePortal() {
     }
   }, [profile, notifications]);
 
+  const handleOpenMemberProfile = useCallback((memberId: string) => {
+    setHighlightMemberId(memberId);
+    setActiveModule('members');
+  }, []);
+
+  const handleOpenNotification = useCallback(
+    (ntf: AppNotification) => {
+      if (profile) {
+        const next = new Set(readNotificationIds);
+        next.add(ntf.id);
+        setReadNotificationIds(next);
+        try {
+          localStorage.setItem(
+            `glc_read_notifications_${profile.uid}`,
+            JSON.stringify(Array.from(next))
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+      if (ntf.memberId) {
+        setHighlightMemberId(ntf.memberId);
+        setActiveModule('members');
+        return;
+      }
+      setActiveModule(ntf.targetModule);
+    },
+    [profile, readNotificationIds]
+  );
+
   useEffect(() => {
     if (!authReady || !profile || !isActiveAccount(profile)) return;
     void loadAuditLogs();
@@ -541,6 +593,23 @@ function GraceLovePortal() {
     }
   };
 
+  const handleDeleteBranch = async (branch: Branch) => {
+    if (!profile) return;
+    try {
+      await deleteCustomBranch(profile, branch);
+      if (selectedBranchId === branch.branchId) {
+        setSelectedBranchId(ALL_BRANCHES_ID);
+      }
+      await Promise.all([loadAuditLogs(), refreshPhase3AndAudit()]);
+      triggerHaptic('success');
+      toast.success(`Deleted ${branch.name} and all linked records.`);
+    } catch (err) {
+      triggerHaptic('error');
+      toast.error(err instanceof Error ? err.message : 'Failed to delete branch.');
+      throw err;
+    }
+  };
+
   const handleSaveChurch = async (values: ChurchFormValues) => {
     if (!profile) return;
     try {
@@ -562,14 +631,16 @@ function GraceLovePortal() {
       accountStatus: AccountStatus;
       branchIds: string[];
       departmentIds?: string[];
+      reason?: string;
+      branchNames?: string[];
     } & Record<PermissionKey, boolean>
   ) => {
     if (!profile) return;
     try {
       await updateUserAccess(profile, targetUser, updates);
       await Promise.all([loadUsers(), loadAuditLogs()]);
-      if (targetUser.uid === profile.uid) {
-        const refreshed = await ensureUserProfile(auth.currentUser!);
+      if (targetUser.uid === profile.uid && auth.currentUser) {
+        const refreshed = await ensureUserProfile(auth.currentUser);
         setProfile(refreshed);
       }
       triggerHaptic('success');
@@ -577,6 +648,25 @@ function GraceLovePortal() {
     } catch (err) {
       triggerHaptic('error');
       throw err;
+    }
+  };
+
+  const handleCheckApprovalStatus = async () => {
+    if (!auth.currentUser) return;
+    try {
+      const refreshed = await ensureUserProfile(auth.currentUser);
+      setProfile(refreshed);
+      if (isActiveAccount(refreshed)) {
+        toast.success('Your account has been approved! Loading workspace…');
+      } else if (refreshed.accountStatus === 'rejected') {
+        toast.error('Your access request has not been approved.');
+      } else if (refreshed.accountStatus === 'suspended') {
+        toast.error('Your account access is currently suspended.');
+      } else {
+        toast.info('Your account is still awaiting administrator approval.');
+      }
+    } catch {
+      toast.error('Could not refresh account status right now. Please try again.');
     }
   };
 
@@ -663,9 +753,15 @@ function GraceLovePortal() {
     );
   }
 
-  // Pending or Suspended user gate
+  // Pending, Rejected, or Suspended user gate (strictly enforced across all routes)
   if (!isActiveAccount(profile)) {
-    return <PendingAccessScreen profile={profile} onSignOut={handleSignOut} />;
+    return (
+      <PendingAccessScreen
+        profile={profile}
+        onSignOut={handleSignOut}
+        onCheckStatus={handleCheckApprovalStatus}
+      />
+    );
   }
 
   const branchScopedList =
@@ -681,6 +777,9 @@ function GraceLovePortal() {
     (e) => e.status === 'upcoming' && (isAllScope || e.branchId === 'all' || e.branchId === selectedBranchId)
   );
   const scopedTransactions = transactions.filter((t) => isAllScope || t.branchId === selectedBranchId);
+  const scopedNotifications = notifications.filter(
+    (n) => isAllScope || n.branchId === 'all' || n.branchId === selectedBranchId
+  );
   const financeSummary = canViewFinance(profile) ? computeFinanceSummary(scopedTransactions) : null;
   const attendanceSummary = computeAttendanceSummary(scopedAttendance);
 
@@ -706,10 +805,27 @@ function GraceLovePortal() {
             attendanceSessions={scopedAttendance}
             events={events.filter((e) => isAllScope || e.branchId === 'all' || e.branchId === selectedBranchId)}
             transactions={canViewFinance(profile) ? scopedTransactions : []}
+            notifications={scopedNotifications}
+            memberships={departmentMemberships}
             loadingAudit={loadingAudit}
             initializing={initializing}
             onInitializeOrg={handleInitializeOrg}
             onNavigate={setActiveModule}
+            onOpenMemberProfile={handleOpenMemberProfile}
+          />
+        );
+      case 'birthdays':
+        return (
+          <BirthdaysView
+            profile={profile}
+            branches={accessibleBranches}
+            departments={departments}
+            memberships={departmentMemberships}
+            members={members}
+            users={users}
+            selectedBranchId={selectedBranchId}
+            onOpenMemberProfile={handleOpenMemberProfile}
+            onNotificationsGenerated={loadPhase5Data}
           />
         );
       case 'members':
@@ -723,6 +839,8 @@ function GraceLovePortal() {
             members={members}
             loading={loadingPhase3}
             onRefresh={refreshPhase3AndAudit}
+            initialMemberId={highlightMemberId}
+            onClearInitialMemberId={() => setHighlightMemberId(null)}
             onOpenRegistrationCenter={(tab) => {
               setQrCenterTab(tab);
               setActiveModule('qr-registration');
@@ -775,6 +893,7 @@ function GraceLovePortal() {
             profile={profile}
             branches={accessibleBranches}
             departments={departments}
+            members={members}
             selectedBranchId={selectedBranchId}
             sessions={attendanceSessions}
             loading={loadingPhase3}
@@ -789,6 +908,7 @@ function GraceLovePortal() {
             selectedBranchId={selectedBranchId}
             visitors={visitors}
             followUps={followUps}
+            members={members}
             loading={loadingPhase3}
             onRefresh={refreshPhase3AndAudit}
           />
@@ -817,6 +937,7 @@ function GraceLovePortal() {
         return (
           <FinanceWorkspaceView
             mode={activeModule}
+            onSelectMode={setActiveModule}
             church={church}
             profile={profile}
             branches={accessibleBranches}
@@ -840,6 +961,7 @@ function GraceLovePortal() {
             onCreateBranch={handleCreateBranch}
             onUpdateBranch={handleUpdateBranch}
             onChangeStatus={handleChangeBranchStatus}
+            onDeleteBranch={handleDeleteBranch}
             isFilteredByHeader={
               canViewAllBranches(profile) && selectedBranchId !== ALL_BRANCHES_ID
             }
@@ -871,14 +993,19 @@ function GraceLovePortal() {
       case 'announcements':
         return (
           <AnnouncementsView
+            church={church}
             profile={profile}
             branches={accessibleBranches}
             allBranches={allBranches}
             departments={departments}
             selectedBranchId={selectedBranchId}
             announcements={announcements}
+            members={members}
+            memberships={departmentMemberships}
+            users={users}
             loading={loadingPhase5}
             onRefresh={refreshPhase5AndAudit}
+            onRefreshAll={refreshPhase3AndAudit}
           />
         );
       case 'reports':
@@ -907,6 +1034,9 @@ function GraceLovePortal() {
             branchCount={accessibleBranches.length}
             auditCount={auditLogs.length}
             onSaveChurch={handleSaveChurch}
+            onProfileUpdated={(patch) =>
+              setProfile((prev) => (prev ? { ...prev, ...patch } : prev))
+            }
           />
         );
       default:
@@ -924,10 +1054,18 @@ function GraceLovePortal() {
             upcomingEventsCount={scopedEvents.length}
             netBalanceGHS={financeSummary ? financeSummary.netBalance : null}
             pendingApprovals={financeSummary ? financeSummary.pendingCount : 0}
+            members={scopedMembers}
+            visitors={scopedVisitors}
+            attendanceSessions={scopedAttendance}
+            events={events.filter((e) => isAllScope || e.branchId === 'all' || e.branchId === selectedBranchId)}
+            transactions={canViewFinance(profile) ? scopedTransactions : []}
+            notifications={scopedNotifications}
+            memberships={departmentMemberships}
             loadingAudit={loadingAudit}
             initializing={initializing}
             onInitializeOrg={handleInitializeOrg}
             onNavigate={setActiveModule}
+            onOpenMemberProfile={handleOpenMemberProfile}
           />
         );
     }
@@ -961,6 +1099,7 @@ function GraceLovePortal() {
         notifications={notifications}
         readNotificationIds={readNotificationIds}
         onMarkNotificationsRead={handleMarkNotificationsRead}
+        onOpenNotification={handleOpenNotification}
         isOnline={isOnline}
         onQuickAction={handleQuickAction}
         onSignOut={handleSignOut}

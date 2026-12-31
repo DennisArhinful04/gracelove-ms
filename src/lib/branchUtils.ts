@@ -155,3 +155,91 @@ export function sortBranches(branches: Branch[]): Branch[] {
     return a.name.localeCompare(b.name);
   });
 }
+
+/**
+ * Permanently locks core default branches (KNUST and Duase) against deletion.
+ * Matches case-insensitively on branchId, slug, name, code, or explicit isDefault/isInitialBranch flags.
+ */
+export function isDefaultBranch(
+  branch?: {
+    branchId?: string;
+    name?: string;
+    code?: string;
+    isDefault?: boolean;
+    isInitialBranch?: boolean;
+  } | null
+): boolean {
+  if (!branch) return false;
+  if (branch.isDefault === true) return true;
+  if (branch.isInitialBranch === true) return true;
+
+  const id = (branch.branchId || '').toLowerCase().trim();
+  if (id === 'knust' || id === 'duase') return true;
+
+  const name = (branch.name || '').toLowerCase().trim();
+  if (/\b(knust|duase)\b/i.test(name)) return true;
+
+  const code = (branch.code || '').toUpperCase().trim();
+  if (code === 'GLC-KNS' || code === 'GLC-DUS') return true;
+
+  return false;
+}
+
+/**
+ * Head Pastor (super_admin) can delete non-default custom/test branches only.
+ */
+export function canDeleteBranch(
+  profile: { role?: string; accountStatus?: string } | null | undefined,
+  branch: Branch
+): boolean {
+  if (!profile || (profile.accountStatus !== 'active' && profile.accountStatus !== 'approved')) return false;
+  if (profile.role !== 'super_admin') return false;
+  return !isDefaultBranch(branch);
+}
+
+/**
+ * Normalizes phone numbers for WhatsApp:
+ * - Strips whitespace, dashes, parentheses, dots
+ * - Converts 10-digit Ghana local numbers starting with 0 (e.g. 0241234567 -> 233241234567)
+ * - Converts 9-digit Ghana numbers (e.g. 241234567 -> 233241234567)
+ * - Keeps existing international codes intact (e.g. +233241234567 -> 233241234567, +15551234567 -> 15551234567)
+ */
+export function normalizePhoneForWhatsApp(rawPhone: string): string {
+  if (!rawPhone) return '';
+  const cleaned = rawPhone.replace(/[^\d+]/g, '');
+  if (!cleaned) return '';
+
+  let digits = cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
+  digits = digits.replace(/\D/g, '');
+
+  if (!digits) return '';
+
+  // Local Ghana 10-digit format: 024XXXXXXX -> 23324XXXXXXX
+  if (digits.length === 10 && digits.startsWith('0')) {
+    return `233${digits.slice(1)}`;
+  }
+
+  // 9-digit Ghana mobile without 0: 24XXXXXXX -> 23324XXXXXXX
+  if (digits.length === 9 && ['2', '5'].includes(digits[0])) {
+    return `233${digits}`;
+  }
+
+  // Minimum international E.164 length
+  if (digits.length < 8) return '';
+
+  return digits;
+}
+
+/**
+ * Builds a direct wa.me link with optional pre-filled message text.
+ * Returns empty string if phone number cannot be resolved to valid digits.
+ */
+export function formatWhatsAppUrl(phone: string, message = ''): string {
+  const digits = normalizePhoneForWhatsApp(phone);
+  if (!digits) return '';
+  const trimmedMsg = message.trim();
+  if (!trimmedMsg) {
+    return `https://wa.me/${digits}`;
+  }
+  return `https://wa.me/${digits}?text=${encodeURIComponent(trimmedMsg)}`;
+}

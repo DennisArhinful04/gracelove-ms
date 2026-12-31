@@ -10,9 +10,9 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { CHURCH_ID } from '../lib/constants';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { computeAttendanceTotal, generateMemberCode } from '../lib/phase34Utils';
-import { isHQViewer } from '../lib/rbac';
+import { isActiveAccount, isHQViewer } from '../lib/rbac';
 import type {
   AttendanceSession,
   AttendanceSessionFormValues,
@@ -61,6 +61,38 @@ function makeAudit(
   };
 }
 
+async function syncMemberToSqlApi(payload: {
+  id: string;
+  memberCode: string;
+  branchId: string;
+  firstName: string;
+  lastName: string;
+  gender?: string;
+  phone?: string;
+  email?: string;
+  registrationSource?: string;
+  departmentOfInterest?: string;
+  status?: string;
+  joinDate?: string;
+  lastAttendedAt?: string | null;
+  oneMonthFollowupSentAt?: string | null;
+}): Promise<void> {
+  try {
+    const idToken = await auth.currentUser?.getIdToken();
+    if (!idToken) return;
+    await fetch('/api/admin/members/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Non-blocking relational sync
+  }
+}
+
 function buildBranchScopedQuery(collectionName: string, user: UserProfile, max = 150) {
   if (isHQViewer(user)) {
     return query(
@@ -69,7 +101,7 @@ function buildBranchScopedQuery(collectionName: string, user: UserProfile, max =
       limit(max)
     );
   }
-  if (user.accountStatus !== 'active' || user.branchIds.length === 0) return null;
+  if (!isActiveAccount(user) || user.branchIds.length === 0) return null;
   return query(
     collection(db, collectionName),
     where('branchId', 'in', user.branchIds.slice(0, 30)),
@@ -99,6 +131,8 @@ export async function fetchMembers(user: UserProfile): Promise<Member[]> {
 export async function createMember(actor: UserProfile, values: MemberFormValues): Promise<Member> {
   const id = makeId('mem');
   const memberCode = generateMemberCode();
+  const joinDate = values.joinDate.trim() || new Date().toISOString().slice(0, 10);
+  const lastAttendedAt = values.lastAttendedAt?.trim() || joinDate;
   const payload = {
     id,
     memberCode,
@@ -110,11 +144,15 @@ export async function createMember(actor: UserProfile, values: MemberFormValues)
     phone: values.phone.trim(),
     email: values.email.trim(),
     dateOfBirth: values.dateOfBirth.trim(),
+    ...(values.photoURL ? { photoURL: values.photoURL.trim().slice(0, 1000) } : {}),
+    ...(values.photoStoragePath ? { photoStoragePath: values.photoStoragePath.trim().slice(0, 300) } : {}),
     address: values.address.trim(),
     occupation: values.occupation.trim(),
     familyGroup: values.familyGroup.trim(),
     emergencyContact: values.emergencyContact.trim(),
-    joinDate: values.joinDate.trim(),
+    joinDate,
+    lastAttendedAt,
+    oneMonthFollowupSentAt: null,
     status: values.status,
     notes: values.notes.trim(),
     createdBy: actor.uid,
@@ -138,6 +176,20 @@ export async function createMember(actor: UserProfile, values: MemberFormValues)
 
   try {
     await batch.commit();
+    void syncMemberToSqlApi({
+      id,
+      memberCode,
+      branchId: values.branchId,
+      firstName: payload.firstName,
+      lastName: payload.lastName,
+      gender: payload.gender,
+      phone: payload.phone,
+      email: payload.email,
+      status: payload.status,
+      joinDate: payload.joinDate,
+      lastAttendedAt,
+      oneMonthFollowupSentAt: null,
+    });
     return payload as Member;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `members/${id}`);
@@ -149,6 +201,15 @@ export async function updateMember(
   member: Member,
   values: MemberFormValues
 ): Promise<void> {
+  const nextLastAttended =
+    values.lastAttendedAt !== undefined
+      ? values.lastAttendedAt.trim() || null
+      : (member.lastAttendedAt ?? null);
+  const lastAttendedChanged =
+    values.lastAttendedAt !== undefined &&
+    nextLastAttended !== (member.lastAttendedAt ?? null);
+  const nextFollowupStamp = lastAttendedChanged ? null : (member.oneMonthFollowupSentAt ?? null);
+
   const batch = writeBatch(db);
   batch.update(doc(db, 'members', member.id), {
     firstName: values.firstName.trim(),
@@ -157,11 +218,17 @@ export async function updateMember(
     phone: values.phone.trim(),
     email: values.email.trim(),
     dateOfBirth: values.dateOfBirth.trim(),
+    ...(values.photoURL !== undefined ? { photoURL: values.photoURL.trim().slice(0, 1000) } : {}),
+    ...(values.photoStoragePath !== undefined
+      ? { photoStoragePath: values.photoStoragePath.trim().slice(0, 300) }
+      : {}),
     address: values.address.trim(),
     occupation: values.occupation.trim(),
     familyGroup: values.familyGroup.trim(),
     emergencyContact: values.emergencyContact.trim(),
     joinDate: values.joinDate.trim(),
+    lastAttendedAt: nextLastAttended,
+    oneMonthFollowupSentAt: nextFollowupStamp,
     status: values.status,
     notes: values.notes.trim(),
     updatedAt: serverTimestamp(),
@@ -180,6 +247,20 @@ export async function updateMember(
 
   try {
     await batch.commit();
+    void syncMemberToSqlApi({
+      id: member.id,
+      memberCode: member.memberCode,
+      branchId: member.branchId,
+      firstName: values.firstName.trim(),
+      lastName: values.lastName.trim(),
+      gender: values.gender,
+      phone: values.phone.trim(),
+      email: values.email.trim(),
+      status: values.status,
+      joinDate: values.joinDate.trim(),
+      lastAttendedAt: nextLastAttended,
+      oneMonthFollowupSentAt: nextFollowupStamp,
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `members/${member.id}`);
   }
@@ -208,6 +289,17 @@ export async function setMemberStatus(
   );
   try {
     await batch.commit();
+    void syncMemberToSqlApi({
+      id: member.id,
+      memberCode: member.memberCode,
+      branchId: member.branchId,
+      firstName: member.firstName,
+      lastName: member.lastName,
+      status,
+      joinDate: member.joinDate,
+      lastAttendedAt: member.lastAttendedAt ?? null,
+      oneMonthFollowupSentAt: member.oneMonthFollowupSentAt ?? null,
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `members/${member.id}`);
   }
@@ -355,6 +447,56 @@ export async function updateDepartment(
   }
 }
 
+export async function deleteDepartment(
+  actor: UserProfile,
+  dept: Department,
+  memberships: DepartmentMembership[] = []
+): Promise<void> {
+  // 1. Cascade delete department rows (reports, memberships, scheduled emails, department) from Cloud SQL
+  const token = await auth.currentUser?.getIdToken();
+  const resp = await fetch(
+    `/api/departments/${encodeURIComponent(dept.id)}?branchId=${encodeURIComponent(dept.branchId)}`,
+    {
+      method: 'DELETE',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }
+  );
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Failed to delete department.');
+  }
+
+  // 2. Cascade delete Firestore memberships + department doc + audit log
+  try {
+    const targetMemberships = memberships.filter((m) => m.departmentId === dept.id);
+    for (let i = 0; i < targetMemberships.length; i += 400) {
+      const chunk = targetMemberships.slice(i, i + 400);
+      const memBatch = writeBatch(db);
+      for (const m of chunk) {
+        memBatch.delete(doc(db, 'departmentMemberships', m.id));
+      }
+      await memBatch.commit();
+    }
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'departments', dept.id));
+    batch.set(
+      doc(db, 'auditLogs', makeId('log')),
+      makeAudit(
+        actor,
+        dept.branchId,
+        'department_deleted',
+        'department',
+        dept.id,
+        `Deleted department: ${dept.name} and removed ${targetMemberships.length} roster assignment(s).`
+      )
+    );
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `departments/${dept.id}`);
+  }
+}
+
 export async function fetchDepartmentMemberships(
   user: UserProfile
 ): Promise<DepartmentMembership[]> {
@@ -466,6 +608,94 @@ export async function createAttendanceSession(
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `attendanceSessions/${id}`);
   }
+}
+
+export async function recordServiceMemberCheckIn(args: {
+  actor: UserProfile;
+  branchId: string;
+  branchName?: string;
+  branchCode?: string;
+  sessionDate: string;
+  serviceTitle: string;
+  members: Array<{ id: string; memberCode: string; fullName: string }>;
+}): Promise<{ checkedInCount: number }> {
+  if (args.members.length === 0) return { checkedInCount: 0 };
+  const cleanTitle = args.serviceTitle.trim().slice(0, 120) || 'Service Check-In';
+  const attendanceIso = /^\d{4}-\d{2}-\d{2}$/.test(args.sessionDate)
+    ? `${args.sessionDate}T10:00:00.000Z`
+    : new Date().toISOString();
+  const stamp = Date.now().toString(36);
+  const batch = writeBatch(db);
+
+  for (const m of args.members.slice(0, 120)) {
+    const recId = `attrec-svc-${args.branchId}-${args.sessionDate}-${m.id}-${stamp}`.slice(0, 120);
+    batch.set(doc(db, 'attendanceRecords', recId), {
+      id: recId,
+      churchId: CHURCH_ID,
+      branchId: args.branchId,
+      departmentId: '',
+      sessionDate: args.sessionDate,
+      serviceTitle: cleanTitle,
+      memberId: m.id,
+      memberName: m.fullName.slice(0, 120),
+      status: 'present',
+      createdBy: args.actor.uid,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'members', m.id), {
+      lastAttendedAt: attendanceIso,
+      oneMonthFollowupSentAt: null,
+      status: 'active',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.set(
+    doc(db, 'auditLogs', makeId('log')),
+    makeAudit(
+      args.actor,
+      args.branchId,
+      'attendance_recorded',
+      'attendance',
+      args.branchId,
+      `Checked in ${args.members.length} member(s) for ${cleanTitle} (${args.sessionDate}).`
+    )
+  );
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `attendanceRecords/${args.branchId}`);
+  }
+
+  try {
+    const idToken = await auth.currentUser?.getIdToken();
+    if (idToken) {
+      await fetch('/api/admin/members/mark-present', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          branchId: args.branchId,
+          branchName: args.branchName,
+          branchCode: args.branchCode,
+          sessionDate: args.sessionDate,
+          serviceTitle: cleanTitle,
+          entries: args.members.map((m) => ({
+            memberId: m.id,
+            memberName: m.fullName,
+            status: 'present',
+          })),
+        }),
+      });
+    }
+  } catch {
+    // Non-blocking SQL mirror
+  }
+
+  return { checkedInCount: args.members.length };
 }
 
 // ------------------------------------------------------------------
@@ -586,12 +816,16 @@ export async function convertVisitorToMember(
   actor: UserProfile,
   visitor: Visitor
 ): Promise<Member> {
+  if (visitor.status === 'converted' || visitor.convertedMemberId) {
+    throw new Error('This visitor has already been converted into a member record.');
+  }
   const memberId = makeId('mem');
   const memberCode = generateMemberCode();
   const parts = visitor.fullName.trim().split(/\s+/);
   const firstName = parts[0] || visitor.fullName.trim();
   const lastName = parts.slice(1).join(' ') || 'Member';
 
+  const today = new Date().toISOString().slice(0, 10);
   const memberPayload = {
     id: memberId,
     memberCode,
@@ -607,9 +841,11 @@ export async function convertVisitorToMember(
     occupation: '',
     familyGroup: '',
     emergencyContact: '',
-    joinDate: new Date().toISOString().slice(0, 10),
+    joinDate: today,
+    lastAttendedAt: today,
+    oneMonthFollowupSentAt: null,
     status: 'active' as MemberStatus,
-    notes: `Converted from visitor record on ${new Date().toISOString().slice(0, 10)}.`,
+    notes: `Converted from visitor record on ${today}.`,
     createdBy: actor.uid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -635,6 +871,20 @@ export async function convertVisitorToMember(
   );
   try {
     await batch.commit();
+    void syncMemberToSqlApi({
+      id: memberId,
+      memberCode,
+      branchId: visitor.branchId,
+      firstName,
+      lastName,
+      gender: 'unspecified',
+      phone: visitor.phone || '',
+      email: visitor.email || '',
+      status: 'active',
+      joinDate: today,
+      lastAttendedAt: today,
+      oneMonthFollowupSentAt: null,
+    });
     return memberPayload as Member;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `visitors/${visitor.id}`);
@@ -655,7 +905,7 @@ export async function fetchEvents(user: UserProfile): Promise<ChurchEvent[]> {
         .map((d) => d.data() as ChurchEvent)
         .sort((a, b) => a.startDate.localeCompare(b.startDate));
     }
-    if (user.accountStatus !== 'active') return [];
+    if (!isActiveAccount(user)) return [];
     const allowedBranches = Array.from(new Set(['all', ...user.branchIds.slice(0, 29)]));
     const snap = await getDocs(
       query(collection(db, 'events'), where('branchId', 'in', allowedBranches), limit(150))

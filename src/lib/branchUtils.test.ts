@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canDeleteBranch,
   computeBranchSummary,
   createUniqueBranchId,
   filterBranches,
   findDuplicateBranch,
+  formatWhatsAppUrl,
   generateBranchCode,
+  isDefaultBranch,
+  normalizePhoneForWhatsApp,
   slugifyBranchId,
   sortBranches,
 } from './branchUtils';
@@ -111,3 +115,46 @@ test('computeBranchSummary and sortBranches compute accurate counts and ordering
   assert.equal(sorted[0].status, 'active');
   assert.equal(sorted[sorted.length - 1].status, 'archived');
 });
+
+test('isDefaultBranch permanently protects Duase and KNUST core branches', () => {
+  assert.equal(isDefaultBranch(sampleBranches[0]), true); // Duase
+  assert.equal(isDefaultBranch(sampleBranches[1]), true); // KNUST
+  assert.equal(isDefaultBranch({ name: 'KNUST Campus Church' }), true);
+  assert.equal(isDefaultBranch({ code: 'GLC-DUS' }), true);
+  assert.equal(isDefaultBranch({ branchId: 'duase' }), true);
+  assert.equal(isDefaultBranch({ isDefault: true }), true);
+
+  assert.equal(isDefaultBranch(sampleBranches[2]), false); // Accra Central
+  assert.equal(isDefaultBranch(sampleBranches[3]), false); // Old Annex
+  assert.equal(isDefaultBranch({ name: 'Accra Branch', code: 'GLC-ACC' }), false);
+
+  const headPastor = { role: 'super_admin', accountStatus: 'active' };
+  const branchPastor = { role: 'branch_pastor', accountStatus: 'active' };
+
+  // Core default branches cannot be deleted even by Head Pastor
+  assert.equal(canDeleteBranch(headPastor, sampleBranches[0]), false);
+  assert.equal(canDeleteBranch(headPastor, sampleBranches[1]), false);
+
+  // Custom branch can be deleted by Head Pastor only
+  assert.equal(canDeleteBranch(headPastor, sampleBranches[2]), true);
+  assert.equal(canDeleteBranch(branchPastor, sampleBranches[2]), false);
+});
+
+test('formatWhatsAppUrl formats Ghana local numbers and builds wa.me links', () => {
+
+  assert.equal(normalizePhoneForWhatsApp('0241234567'), '233241234567');
+  assert.equal(normalizePhoneForWhatsApp('055 123 4567'), '233551234567');
+  assert.equal(normalizePhoneForWhatsApp('+233 24 123 4567'), '233241234567');
+  assert.equal(normalizePhoneForWhatsApp('233241234567'), '233241234567');
+  assert.equal(normalizePhoneForWhatsApp('+1 (555) 123-4567'), '15551234567');
+  assert.equal(normalizePhoneForWhatsApp(''), '');
+  assert.equal(normalizePhoneForWhatsApp('123'), ''); // too short
+
+  assert.equal(formatWhatsAppUrl('0241234567'), 'https://wa.me/233241234567');
+  assert.equal(
+    formatWhatsAppUrl('0241234567', 'Hello Dennis!'),
+    'https://wa.me/233241234567?text=Hello%20Dennis!'
+  );
+  assert.equal(formatWhatsAppUrl('invalid'), '');
+});
+

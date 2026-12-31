@@ -684,14 +684,43 @@ export const emailDeliveryWebhook = onRequest(
             { lastDeliveredAt: ts, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
             { merge: true }
           );
-        } else if (['hard_bounce', 'soft_bounce', 'invalid_email', 'blocked', 'spam'].includes(eventName)) {
+        } else if (
+          [
+            'hard_bounce',
+            'hardbounce',
+            'soft_bounce',
+            'softbounce',
+            'invalid_email',
+            'invalid',
+          ].includes(eventName)
+        ) {
           await ref.update({
             deliveryStatus: 'bounced',
             bouncedAt: ts,
             errorMessage: payload.reason ? `Brevo ${eventName}: ${payload.reason.slice(0, 180)}` : `Brevo ${eventName}`,
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
-        } else if (eventName === 'opened' || eventName === 'unique_opened') {
+        } else if (eventName === 'blocked') {
+          await ref.update({
+            deliveryStatus: 'blocked',
+            bouncedAt: ts,
+            errorMessage: payload.reason ? `Brevo blocked: ${payload.reason.slice(0, 180)}` : 'Brevo blocked recipient',
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        } else if (['spam', 'complaint', 'unsubscribed'].includes(eventName)) {
+          await ref.update({
+            deliveryStatus: 'complaint',
+            bouncedAt: ts,
+            errorMessage: payload.reason ? `Brevo ${eventName}: ${payload.reason.slice(0, 180)}` : `Brevo ${eventName}`,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        } else if (eventName === 'deferred') {
+          await ref.update({
+            deliveryStatus: 'deferred',
+            errorMessage: payload.reason ? `Brevo deferred: ${payload.reason.slice(0, 180)}` : 'Brevo deferred delivery',
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        } else if (['opened', 'unique_opened', 'uniqueopened', 'first_opening', 'loaded_by_proxy'].includes(eventName)) {
           await ref.update({ openedAt: ts, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
         } else if (eventName === 'click') {
           await ref.update({ clickedAt: ts, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
@@ -708,3 +737,233 @@ export const emailDeliveryWebhook = onRequest(
     res.status(200).json({ received: true, provider: 'brevo' });
   }
 );
+
+// 5. Daily Automated Member Birthday Notifications (07:00 Africa/Accra GMT)
+// Dynamically resolves General Secretary + relevant Departmental Heads (no hardcoded UIDs),
+// enforces idempotency per (memberId, birthdayYear, notificationType, recipientUid),
+// creates in-app notifications, sends FCM push notifications, and removes expired tokens.
+export const processDailyBirthdayNotifications = onSchedule(
+  {
+    schedule: '0 7 * * *',
+    timeZone: 'Africa/Accra',
+  },
+  async () => {
+    const settingsSnap = await db.collection('birthdaySettings').doc(CHURCH_ID).get();
+    const settings = settingsSnap.exists
+      ? settingsSnap.data() || {}
+      : { enabled: true, reminderDaysBefore: [7, 3, 0], includeAge: false };
+    if (settings.enabled === false) return;
+
+    const reminderDays: number[] = Array.isArray(settings.reminderDaysBefore)
+      ? settings.reminderDaysBefore.map((n: unknown) => Math.floor(Number(n)))
+      : [7, 3, 0];
+    const reminderSet = new Set(reminderDays);
+    const includeAge = Boolean(settings.includeAge);
+
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Accra',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const parts = fmt.formatToParts(new Date());
+    const todayY = Number(parts.find((p) => p.type === 'year')?.value);
+    const todayM = Number(parts.find((p) => p.type === 'month')?.value);
+    const todayD = Number(parts.find((p) => p.type === 'day')?.value);
+    const todayIso = `${todayY}-${String(todayM).padStart(2, '0')}-${String(todayD).padStart(2, '0')}`;
+    const todayIdx = Math.floor(Date.UTC(todayY, todayM - 1, todayD) / 86_400_000);
+    const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+    const [membersSnap, branchesSnap, deptsSnap, deptMemSnap, usersSnap] = await Promise.all([
+      db.collection('members').where('churchId', '==', CHURCH_ID).where('status', '==', 'active').get(),
+      db.collection('branches').where('churchId', '==', CHURCH_ID).get(),
+      db.collection('departments').where('churchId', '==', CHURCH_ID).get(),
+      db.collection('departmentMemberships').where('churchId', '==', CHURCH_ID).get(),
+      db.collection('users').where('churchId', '==', CHURCH_ID).get(),
+    ]);
+
+    const branchNameById = new Map<string, string>();
+    for (const d of branchesSnap.docs) branchNameById.set(d.id, String(d.data().name || d.id));
+    const deptNameById = new Map<string, string>();
+    for (const d of deptsSnap.docs) deptNameById.set(d.id, String(d.data().name || d.id));
+
+    const approvedUsers = usersSnap.docs
+      .map((d) => d.data())
+      .filter((u) => u.accountStatus === 'active' || u.accountStatus === 'approved');
+
+    for (const mDoc of membersSnap.docs) {
+      const m = mDoc.data();
+      const dobRaw = String(m.dateOfBirth || '').trim().slice(0, 10);
+      const match = dobRaw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!match) continue;
+      const dobY = Number(match[1]);
+      const dobM = Number(match[2]);
+      const dobD = Number(match[3]);
+
+      const projDate = (y: number) =>
+        dobM === 2 && dobD === 29 && !isLeap(y)
+          ? Date.UTC(y, 1, 28)
+          : Date.UTC(y, dobM - 1, dobD);
+      let nextYear = todayY;
+      let nextIdx = Math.floor(projDate(todayY) / 86_400_000);
+      if (nextIdx < todayIdx) {
+        nextYear = todayY + 1;
+        nextIdx = Math.floor(projDate(nextYear) / 86_400_000);
+      }
+      const daysUntil = nextIdx - todayIdx;
+      if (!reminderSet.has(daysUntil)) continue;
+
+      const notificationType = daysUntil === 0 ? 'birthday_today' : `upcoming_${daysUntil}d`;
+      const memberDeptIds = new Set(
+        deptMemSnap.docs
+          .filter((d) => d.data().memberId === m.id && d.data().branchId === m.branchId)
+          .map((d) => String(d.data().departmentId))
+      );
+
+      // Dynamically resolve General Secretary + relevant Department Heads (deduplicated)
+      const recipients = new Map<string, { uid: string; role: string; displayName: string; depts: string[] }>();
+      for (const u of approvedUsers) {
+        if (u.notificationPreferences?.birthdayRemindersEnabled === false) continue;
+        if (u.role === 'general_secretary') {
+          const allB = !Array.isArray(u.branchIds) || u.branchIds.length === 0;
+          if (allB || u.branchIds.includes(m.branchId)) {
+            recipients.set(u.uid, {
+              uid: u.uid,
+              role: 'general_secretary',
+              displayName: String(u.displayName || u.email),
+              depts: [...memberDeptIds].map((id) => deptNameById.get(id) || id),
+            });
+          }
+        } else if (u.role === 'department_head' && memberDeptIds.size > 0) {
+          if (!Array.isArray(u.branchIds) || !u.branchIds.includes(m.branchId)) continue;
+          const headDepts = new Set(Array.isArray(u.departmentIds) ? u.departmentIds : []);
+          const matched = [...memberDeptIds].filter((id) => headDepts.has(id));
+          if (matched.length === 0) continue;
+          recipients.set(u.uid, {
+            uid: u.uid,
+            role: 'department_head',
+            displayName: String(u.displayName || u.email),
+            depts: matched.map((id) => deptNameById.get(id) || id),
+          });
+        }
+      }
+
+      const fullName = `${m.firstName || ''} ${m.lastName || ''}`.trim();
+      const branchName = branchNameById.get(m.branchId) || m.branchId;
+      const dateLabel = `${dobD} ${months[dobM - 1] || ''}`;
+
+      for (const recipient of recipients.values()) {
+        const idempotencyKey = `bday:${m.id}:${nextYear}:${notificationType}:${recipient.uid}`
+          .replace(/[^a-zA-Z0-9_-]/g, '-')
+          .slice(0, 120);
+        const logRef = db.collection('birthdayNotifications').doc(idempotencyKey);
+        const existing = await logRef.get();
+        if (existing.exists && ['in_app_only', 'submitted', 'accepted'].includes(existing.data()?.deliveryStatus)) {
+          continue;
+        }
+
+        const deptLabel = recipient.depts.length > 0 ? recipient.depts.join(', ') : 'General Congregation';
+        const ageLine = includeAge ? ` Turning ${nextYear - dobY}.` : '';
+        const title =
+          daysUntil === 0
+            ? `Happy Birthday Reminder! ${fullName}`.slice(0, 120)
+            : `Upcoming Birthday (${dateLabel}): ${fullName}`.slice(0, 120);
+        const body =
+          daysUntil === 0
+            ? `Today is the birthday of ${fullName}, a member of ${deptLabel} at ${branchName}.${ageLine} Please remember to celebrate and acknowledge them.`.slice(0, 240)
+            : `${fullName} (${deptLabel}, ${branchName}) celebrates a birthday in ${daysUntil} day(s) on ${dateLabel}.${ageLine} Remember to acknowledge this member.`.slice(0, 240);
+
+        await db.collection('notifications').doc(idempotencyKey).set({
+          id: idempotencyKey,
+          churchId: CHURCH_ID,
+          branchId: m.branchId,
+          title,
+          message: body,
+          category: 'birthday',
+          targetModule: 'members',
+          targetId: m.id,
+          memberId: m.id,
+          recipientUid: recipient.uid,
+          ...(m.photoURL ? { imageUrl: String(m.photoURL).slice(0, 1000) } : {}),
+          createdBy: 'cloud-function-birthdays',
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        let deliveryStatus: 'in_app_only' | 'submitted' | 'failed' = 'in_app_only';
+        let channel: 'in_app' | 'in_app+fcm' = 'in_app';
+        let errorDetails = '';
+
+        const tokenSnap = await db
+          .collection('userDeviceTokens')
+          .where('uid', '==', recipient.uid)
+          .where('active', '==', true)
+          .get();
+
+        if (!tokenSnap.empty) {
+          const tokens = tokenSnap.docs.map((d) => String(d.data().token));
+          try {
+            const resp = await admin.messaging().sendEachForMulticast({
+              tokens,
+              notification: {
+                title,
+                body,
+                ...(m.photoURL ? { imageUrl: String(m.photoURL) } : {}),
+              },
+              data: {
+                memberId: String(m.id),
+                targetModule: 'members',
+                url: `/?module=members&memberId=${encodeURIComponent(String(m.id))}`,
+              },
+            });
+            channel = 'in_app+fcm';
+            deliveryStatus = resp.successCount > 0 ? 'submitted' : 'failed';
+            // Remove invalid/expired device tokens automatically
+            const cleanupPromises: Promise<unknown>[] = [];
+            resp.responses.forEach((r, idx) => {
+              const code = r.error?.code || '';
+              if (
+                !r.success &&
+                (code === 'messaging/registration-token-not-registered' ||
+                  code === 'messaging/invalid-registration-token')
+              ) {
+                cleanupPromises.push(tokenSnap.docs[idx].ref.delete());
+              }
+            });
+            if (cleanupPromises.length > 0) await Promise.all(cleanupPromises);
+            if (resp.failureCount > 0 && resp.successCount === 0) {
+              errorDetails = resp.responses[0]?.error?.message || 'FCM send failed';
+            }
+          } catch (err) {
+            deliveryStatus = 'failed';
+            errorDetails = err instanceof Error ? err.message : 'FCM multicast failed';
+          }
+        }
+
+        await logRef.set({
+          idempotencyKey,
+          memberId: m.id,
+          memberName: fullName,
+          memberPhotoUrl: m.photoURL || '',
+          branchId: m.branchId,
+          branchName,
+          departmentNames: recipient.depts,
+          birthdayDate: dobRaw,
+          birthdayYear: nextYear,
+          notificationType,
+          recipientUid: recipient.uid,
+          recipientName: recipient.displayName,
+          recipientRole: recipient.role,
+          scheduledDate: todayIso,
+          sentAt: new Date().toISOString(),
+          deliveryStatus,
+          channel,
+          errorDetails: errorDetails.slice(0, 300),
+          attemptCount: 1,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+    }
+  }
+);
+

@@ -1,5 +1,18 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Building2, ClipboardCheck, Edit3, Mail, Plus, Shield, Sparkles, UserMinus, UserPlus } from 'lucide-react';
+import {
+  AlertTriangle,
+  Building2,
+  ClipboardCheck,
+  Edit3,
+  FileText,
+  Mail,
+  Plus,
+  Shield,
+  Sparkles,
+  Trash2,
+  UserMinus,
+  UserPlus,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { ALL_BRANCHES_ID } from '../../lib/constants';
 import { DEPARTMENT_CATEGORIES } from '../../lib/phase34Utils';
@@ -14,6 +27,7 @@ import {
 import {
   assignMemberToDepartment,
   createDepartment,
+  deleteDepartment,
   removeDepartmentMembership,
   updateDepartment,
 } from '../../services/phase3Service';
@@ -34,6 +48,8 @@ import type {
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { SaasPageHeader } from '../ui/SaasPrimitives';
+import { UserAvatar } from '../ui/UserAvatar';
+import { DepartmentReportsPanel } from './DepartmentReportsPanel';
 
 interface DepartmentsViewProps {
   profile: UserProfile;
@@ -65,6 +81,7 @@ export function DepartmentsView({
   const canWrite = canManageMembers(profile);
   const canEmail = canManageDepartmentEmails(profile);
   const canRollCall = canRecordAttendance(profile);
+  const [activeTab, setActiveTab] = useState<'roster' | 'reports'>('roster');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Department | null>(null);
   const [assignDept, setAssignDept] = useState<Department | null>(null);
@@ -76,6 +93,8 @@ export function DepartmentsView({
   const [rollCallMarks, setRollCallMarks] = useState<Record<string, 'present' | 'absent' | 'excused'>>({});
   const [saving, setSaving] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Department | null>(null);
+  const [deletingDept, setDeletingDept] = useState(false);
 
   const defaultBranchId =
     selectedBranchId !== ALL_BRANCHES_ID ? selectedBranchId : branches[0]?.branchId || '';
@@ -267,6 +286,21 @@ export function DepartmentsView({
     }
   };
 
+  const handleConfirmDeleteDept = async () => {
+    if (!deleteTarget) return;
+    setDeletingDept(true);
+    try {
+      await deleteDepartment(profile, deleteTarget, memberships);
+      toast.success(`Deleted department: ${deleteTarget.name}.`);
+      setDeleteTarget(null);
+      await onRefresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete department.');
+    } finally {
+      setDeletingDept(false);
+    }
+  };
+
   if (!allowed) {
     return (
       <div className="space-y-5">
@@ -303,30 +337,66 @@ export function DepartmentsView({
         title="Groups & Departments"
         description="Coordinate leaders, members, and meeting schedules for ministries across every branch."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {canEmail && onOpenScheduler && (
-              <Button variant="outline" onClick={onOpenScheduler}>
-                <Mail className="h-4 w-4" />
-                Email Scheduler
-              </Button>
-            )}
-            {canWrite && branches.length > 0 && (
-              <Button variant="outline" onClick={() => void handleSeedStandard()} disabled={seeding}>
-                <Sparkles className="h-4 w-4" />
-                {seeding ? 'Seeding…' : 'Seed Standard Departments'}
-              </Button>
-            )}
-            {canWrite && branches.length > 0 && (
-              <Button onClick={openCreate}>
-                <Plus className="h-4 w-4" />
-                New Department
-              </Button>
-            )}
-          </div>
+          activeTab === 'roster' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {canEmail && onOpenScheduler && (
+                <Button variant="outline" onClick={onOpenScheduler}>
+                  <Mail className="h-4 w-4" />
+                  Email Scheduler
+                </Button>
+              )}
+              {canWrite && branches.length > 0 && (
+                <Button variant="outline" onClick={() => void handleSeedStandard()} disabled={seeding}>
+                  <Sparkles className="h-4 w-4" />
+                  {seeding ? 'Seeding…' : 'Seed Standard Departments'}
+                </Button>
+              )}
+              {canWrite && branches.length > 0 && (
+                <Button onClick={openCreate}>
+                  <Plus className="h-4 w-4" />
+                  New Department
+                </Button>
+              )}
+            </div>
+          ) : undefined
         }
       />
 
-      {loading ? (
+      <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2]">
+        <button
+          type="button"
+          onClick={() => setActiveTab('roster')}
+          className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+            activeTab === 'roster'
+              ? 'bg-white text-[#06602B] shadow-xs'
+              : 'text-[#64748B] hover:text-[#172B18]'
+          }`}
+        >
+          <Building2 className="h-3.5 w-3.5" />
+          Departments &amp; Roster
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('reports')}
+          className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+            activeTab === 'reports'
+              ? 'bg-white text-[#06602B] shadow-xs'
+              : 'text-[#64748B] hover:text-[#172B18]'
+          }`}
+        >
+          <FileText className="h-3.5 w-3.5" />
+          Monthly Reports
+        </button>
+      </div>
+
+      {activeTab === 'reports' ? (
+        <DepartmentReportsPanel
+          profile={profile}
+          branches={branches}
+          departments={departments}
+          selectedBranchId={selectedBranchId}
+        />
+      ) : loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {[1, 2, 3].map((n) => (
             <div key={n} className="h-44 rounded-xl bg-white border border-[#E2E8E2] animate-pulse" />
@@ -399,6 +469,16 @@ export function DepartmentsView({
                       <Button variant="ghost" size="sm" onClick={() => openEdit(dept)}>
                         <Edit3 className="h-3.5 w-3.5" />
                         Edit
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setDeleteTarget(dept)}
+                        aria-label={`Delete ${dept.name}`}
+                        className="text-[#B91C1C] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
                       </Button>
                     </>
                   )}
@@ -550,22 +630,33 @@ export function DepartmentsView({
                 <ul className="divide-y divide-[#E2E8E2]">
                   {memberships
                     .filter((mm) => mm.departmentId === assignDept.id)
-                    .map((mm) => (
-                      <li key={mm.id} className="py-2 flex items-center justify-between gap-2 text-sm">
-                        <div>
-                          <p className="font-medium text-[#172B18]">{mm.memberName}</p>
-                          {mm.roleLabel && <p className="text-xs text-[#64748B]">{mm.roleLabel}</p>}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleRemoveMembership(mm.id)}
-                          aria-label={`Remove ${mm.memberName}`}
-                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#B91C1C] cursor-pointer"
-                        >
-                          <UserMinus className="h-4 w-4" />
-                        </button>
-                      </li>
-                    ))}
+                    .map((mm) => {
+                      const memberRecord = members.find((m) => m.id === mm.memberId);
+                      return (
+                        <li key={mm.id} className="py-2 flex items-center justify-between gap-2 text-sm">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <UserAvatar
+                              src={memberRecord?.photoURL}
+                              name={mm.memberName}
+                              seed={mm.memberId}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-medium text-[#172B18] truncate">{mm.memberName}</p>
+                              {mm.roleLabel && <p className="text-xs text-[#64748B] truncate">{mm.roleLabel}</p>}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveMembership(mm.id)}
+                            aria-label={`Remove ${mm.memberName}`}
+                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#B91C1C] cursor-pointer shrink-0"
+                          >
+                            <UserMinus className="h-4 w-4" />
+                          </button>
+                        </li>
+                      );
+                    })}
                 </ul>
               )}
             </div>
@@ -627,14 +718,23 @@ export function DepartmentsView({
                   .filter((mm) => mm.departmentId === rollCallDept.id)
                   .map((mm) => {
                     const current = rollCallMarks[mm.memberId] || 'present';
+                    const memberRecord = members.find((m) => m.id === mm.memberId);
                     return (
                       <li
                         key={mm.id}
                         className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white"
                       >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-[#172B18] truncate">{mm.memberName}</p>
-                          {mm.roleLabel && <p className="text-xs text-[#64748B]">{mm.roleLabel}</p>}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <UserAvatar
+                            src={memberRecord?.photoURL}
+                            name={mm.memberName}
+                            seed={mm.memberId}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[#172B18] truncate">{mm.memberName}</p>
+                            {mm.roleLabel && <p className="text-xs text-[#64748B]">{mm.roleLabel}</p>}
+                          </div>
                         </div>
                         <div className="inline-flex rounded-full border border-[#E2E8E2] p-0.5 bg-[#F5F7F5] shrink-0">
                           {(['present', 'absent', 'excused'] as const).map((st) => {
@@ -668,6 +768,57 @@ export function DepartmentsView({
             )}
           </div>
         )}
+      </Modal>
+
+      {/* Delete Department Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!deletingDept) setDeleteTarget(null);
+        }}
+        title={deleteTarget ? `Delete ${deleteTarget.name}?` : 'Delete Department'}
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              disabled={deletingDept}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => void handleConfirmDeleteDept()}
+              disabled={deletingDept}
+            >
+              <Trash2 className="h-4 w-4" />
+              {deletingDept ? 'Deleting…' : 'Delete Department'}
+            </Button>
+          </>
+        }
+      >
+        {deleteTarget && (() => {
+          const assignedCount = memberships.filter((mm) => mm.departmentId === deleteTarget.id).length;
+          return (
+            <div className="space-y-3">
+              <div className="flex items-start gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-sm text-[#991B1B]">
+                <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">This action permanently removes the department.</p>
+                  <p className="text-xs leading-relaxed text-[#7F1D1D]">
+                    <strong>{deleteTarget.name}</strong> ({branchName(deleteTarget.branchId)}) has{' '}
+                    <strong>{assignedCount}</strong> assigned member{assignedCount === 1 ? '' : 's'}.
+                    Its roster assignments, department reports, and scheduled department emails will be deleted.
+                  </p>
+                </div>
+              </div>
+              <p className="text-xs text-[#64748B]">
+                Member profiles themselves remain safely intact in the branch directory.
+              </p>
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

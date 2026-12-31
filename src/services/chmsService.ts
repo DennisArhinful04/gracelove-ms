@@ -21,10 +21,13 @@ import {
   CHURCH_TAGLINE,
   INITIAL_BRANCH_SEEDS,
   OFFICIAL_LOGO_PATH,
+  ROLE_MAP,
 } from '../lib/constants';
-import { createUniqueBranchId, sortBranches } from '../lib/branchUtils';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { isBranchPastor, isHQAdmin, isHQViewer } from '../lib/rbac';
+import { normalizeUserRole } from '../lib/attendanceAutomations';
+import { createUniqueBranchId, isDefaultBranch, sortBranches } from '../lib/branchUtils';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { isActiveAccount, isApprovedStatus, isBranchPastor, isHQAdmin, isHQViewer } from '../lib/rbac';
+import { sendAccountStatusNotificationEmail } from './eventAutomationService';
 import type {
   AccountStatus,
   AuditAction,
@@ -52,6 +55,20 @@ export function isBootstrappedAdminEmail(user: User | null): boolean {
   );
 }
 
+function isTransientOfflineError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  return (
+    code === 'unavailable' ||
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore') ||
+    msg.includes('network')
+  );
+}
+
 /**
  * Ensures the signed-in Firebase Auth user has a corresponding profile in /users/{uid}.
  * Non-bootstrapped users are strictly initialized as pending general_member with zero permissions.
@@ -59,13 +76,24 @@ export function isBootstrappedAdminEmail(user: User | null): boolean {
 export async function ensureUserProfile(authUser: User): Promise<UserProfile> {
   const path = `users/${authUser.uid}`;
   const ref = doc(db, 'users', authUser.uid);
+  let op: OperationType = OperationType.GET;
 
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return snap.data() as UserProfile;
+    let snap;
+    try {
+      snap = await getDoc(ref);
+    } catch (readErr) {
+      if (!isTransientOfflineError(readErr)) throw readErr;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      snap = await getDoc(ref);
     }
 
+    if (snap.exists()) {
+      const existing = snap.data() as UserProfile;
+      return { ...existing, role: normalizeUserRole(existing.role) };
+    }
+
+    op = OperationType.WRITE;
     const bootstrapped = isBootstrappedAdminEmail(authUser);
     const displayName = (authUser.displayName || authUser.email?.split('@')[0] || 'Member').slice(0, 120);
     const email = (authUser.email || '').slice(0, 160);
@@ -91,11 +119,34 @@ export async function ensureUserProfile(authUser: User): Promise<UserProfile> {
     };
 
     await setDoc(ref, newProfilePayload);
+    op = OperationType.GET;
     const createdSnap = await getDoc(ref);
     return createdSnap.data() as UserProfile;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, op, path);
   }
+}
+
+export function subscribeCurrentUserProfile(
+  uid: string,
+  onUpdate: (profile: UserProfile | null) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  const ref = doc(db, 'users', uid);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      const data = snap.data() as UserProfile;
+      onUpdate({ ...data, role: normalizeUserRole(data.role) });
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
 }
 
 export async function fetchChurchProfile(): Promise<Church | null> {
@@ -162,6 +213,7 @@ export async function initializeOrganization(actor: UserProfile): Promise<{ crea
         logoUrl: '',
         notes: '',
         isInitialBranch: true,
+        isDefault: true,
         createdBy: actor.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -272,7 +324,7 @@ export function subscribeBranches(
       );
     }
 
-    if (user.accountStatus !== 'active' || user.branchIds.length === 0) {
+    if (!isActiveAccount(user) || user.branchIds.length === 0) {
       onData([]);
       return () => undefined;
     }
@@ -471,7 +523,10 @@ export async function fetchUsers(actor?: UserProfile): Promise<UserProfile[]> {
       );
       const snap = await getDocs(q);
       return snap.docs
-        .map((d) => d.data() as UserProfile)
+        .map((d) => {
+          const data = d.data() as UserProfile;
+          return { ...data, role: normalizeUserRole(data.role) };
+        })
         .sort((a, b) => a.displayName.localeCompare(b.displayName));
     }
 
@@ -499,7 +554,7 @@ export async function fetchUsers(actor?: UserProfile): Promise<UserProfile[]> {
       for (const snap of snaps) {
         for (const d of snap.docs) {
           const data = d.data() as UserProfile;
-          byUid.set(data.uid, data);
+          byUid.set(data.uid, { ...data, role: normalizeUserRole(data.role) });
         }
       }
       return Array.from(byUid.values()).sort((a, b) =>
@@ -521,6 +576,8 @@ export async function updateUserAccess(
     accountStatus: AccountStatus;
     branchIds: string[];
     departmentIds?: string[];
+    reason?: string;
+    branchNames?: string[];
   } & Record<PermissionKey, boolean>
 ): Promise<void> {
   const userRef = doc(db, 'users', targetUser.uid);
@@ -552,6 +609,37 @@ export async function updateUserAccess(
     userUpdatePayload.departmentIds = boundedDeptIds;
   }
 
+  const prevApproved = isApprovedStatus(targetUser.accountStatus);
+  const nextApproved = isApprovedStatus(updates.accountStatus);
+  const nowIso = new Date().toISOString();
+  const trimmedReason = (updates.reason || '').trim().slice(0, 260);
+
+  let auditAction: AuditAction = 'user_access_updated';
+  let summaryText = `Updated access for ${targetUser.displayName} (${updates.role}, ${updates.accountStatus}).`;
+
+  if (!prevApproved && nextApproved) {
+    auditAction = 'user_approved';
+    userUpdatePayload.approvedAt = nowIso;
+    userUpdatePayload.approvedByUid = actor.uid;
+    userUpdatePayload.approvedByName = actor.displayName.slice(0, 120);
+    userUpdatePayload.rejectionReason = '';
+    userUpdatePayload.suspendedReason = '';
+    summaryText = `Approved ${targetUser.displayName} as ${updates.role}.`;
+  } else if (updates.accountStatus === 'rejected' && targetUser.accountStatus !== 'rejected') {
+    auditAction = 'user_rejected';
+    userUpdatePayload.rejectionReason = trimmedReason;
+    summaryText = `Rejected access request for ${targetUser.displayName}${trimmedReason ? `: ${trimmedReason}` : '.'}`;
+  } else if (updates.accountStatus === 'suspended' && targetUser.accountStatus !== 'suspended') {
+    auditAction = 'user_suspended';
+    userUpdatePayload.suspendedReason = trimmedReason;
+    userUpdatePayload.suspendedByUid = actor.uid;
+    userUpdatePayload.suspendedByName = actor.displayName.slice(0, 120);
+    summaryText = `Suspended account for ${targetUser.displayName}${trimmedReason ? `: ${trimmedReason}` : '.'}`;
+  } else if (targetUser.role !== updates.role) {
+    auditAction = 'user_role_changed';
+    summaryText = `Changed role for ${targetUser.displayName} from ${targetUser.role} to ${updates.role}.`;
+  }
+
   batch.update(userRef, userUpdatePayload);
 
   batch.set(doc(db, 'auditLogs', logId), {
@@ -560,10 +648,10 @@ export async function updateUserAccess(
     actorUid: actor.uid,
     actorEmail: actor.email,
     actorName: actor.displayName.slice(0, 120),
-    action: 'user_access_updated' as AuditAction,
+    action: auditAction,
     targetType: 'user',
     targetId: targetUser.uid,
-    summary: `Updated access for ${targetUser.displayName} (${updates.role}, ${updates.accountStatus}).`,
+    summary: summaryText.slice(0, 300),
     createdAt: serverTimestamp(),
   });
 
@@ -571,6 +659,23 @@ export async function updateUserAccess(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
+  }
+
+  // Best-effort account lifecycle email notification — never blocks the access change
+  if (
+    auditAction === 'user_approved' ||
+    auditAction === 'user_rejected' ||
+    auditAction === 'user_suspended' ||
+    auditAction === 'user_role_changed'
+  ) {
+    void sendAccountStatusNotificationEmail({
+      toEmail: targetUser.email,
+      displayName: targetUser.displayName,
+      status: updates.accountStatus,
+      roleLabel: ROLE_MAP[updates.role]?.label || updates.role,
+      branchNames: updates.branchNames || [],
+      reason: trimmedReason || undefined,
+    });
   }
 }
 
@@ -631,3 +736,107 @@ export async function refreshOwnProfile(uid: string, displayName: string, photoU
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }
+
+export interface BranchDeleteSummaryResult {
+  branchId: string;
+  name: string;
+  code: string;
+  isDefault: boolean;
+  status: string;
+  notInSql?: boolean;
+  counts: {
+    members: number;
+    departments: number;
+    attendanceRecords: number;
+    financialRecords: number;
+    followUpLogs?: number;
+    departmentReports?: number;
+    paymentTransactions?: number;
+    scheduledEmails: number;
+    registrationBatches: number;
+    qrSubmissions: number;
+    departmentMemberships: number;
+    totalRecords: number;
+  };
+}
+
+export async function fetchBranchDeleteSummary(
+  _actor: UserProfile,
+  branchId: string
+): Promise<BranchDeleteSummaryResult> {
+  const token = await auth.currentUser?.getIdToken();
+  const resp = await fetch(`/api/branches/${encodeURIComponent(branchId)}/records-summary`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Failed to load branch records summary.');
+  }
+  return resp.json();
+}
+
+export async function deleteCustomBranch(
+  actor: UserProfile,
+  branch: Branch
+): Promise<void> {
+  if (isDefaultBranch(branch)) {
+    throw new Error('Default branches (KNUST and Duase) cannot be deleted.');
+  }
+  if (actor.role !== 'super_admin') {
+    throw new Error('Only the Head Pastor can delete branches.');
+  }
+
+  // 1. Trigger single atomic transaction on server across Cloud SQL
+  const token = await auth.currentUser?.getIdToken();
+  const resp = await fetch(`/api/branches/${encodeURIComponent(branch.branchId)}`, {
+    method: 'DELETE',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  if (!resp.ok) {
+    const err = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Failed to delete branch.');
+  }
+
+  // 2. Cascade delete Firestore department memberships, departments, and branch doc
+  try {
+    const [membershipsSnap, deptsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'departmentMemberships'), where('branchId', '==', branch.branchId))),
+      getDocs(query(collection(db, 'departments'), where('branchId', '==', branch.branchId))),
+    ]);
+
+    const refsToDelete = [
+      ...membershipsSnap.docs.map((d) => d.ref),
+      ...deptsSnap.docs.map((d) => d.ref),
+    ];
+
+    for (let i = 0; i < refsToDelete.length; i += 400) {
+      const chunkBatch = writeBatch(db);
+      for (const ref of refsToDelete.slice(i, i + 400)) {
+        chunkBatch.delete(ref);
+      }
+      await chunkBatch.commit();
+    }
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'branches', branch.branchId));
+    const logId = makeLogId();
+    // Use 'headquarters' so firestore.rules branchExists(existsAfter(...)) passes after deleting branch doc
+    batch.set(doc(db, 'auditLogs', logId), {
+      churchId: CHURCH_ID,
+      branchId: 'headquarters',
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorName: actor.displayName.slice(0, 120),
+      action: 'branch_deleted' as AuditAction,
+      targetType: 'branch',
+      targetId: branch.branchId,
+      summary: `Permanently deleted custom branch: ${branch.name} (${branch.code}) and all cascaded records.`,
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `branches/${branch.branchId}`);
+  }
+}
+

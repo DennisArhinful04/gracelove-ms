@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -30,32 +30,36 @@ export function Modal({
   footer,
 }: ModalProps) {
   const prefersReduced = useReducedMotion();
+  const titleId = useId();
   const surfaceRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  // Keep latest onClose callback without restarting the modal open/focus effect on every parent render
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
-    const focusTimer = window.setTimeout(() => {
-      const target = surfaceRef.current?.querySelector<HTMLElement>(
-        'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])'
-      );
-      target?.focus();
-    }, 30);
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') onCloseRef.current();
     };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
-      previousFocusRef.current?.focus?.();
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus();
+      }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   return (
     <AnimatePresence>
@@ -69,9 +73,9 @@ export function Modal({
           className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#172B18]/45 backdrop-blur-[3px] no-print"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="glc-modal-title"
+          aria-labelledby={titleId}
           onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
+            if (e.target === e.currentTarget) onCloseRef.current();
           }}
         >
           <motion.div
@@ -90,7 +94,7 @@ export function Modal({
             <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#E2E8E2] shrink-0">
               <div className="min-w-0">
                 <h2
-                  id="glc-modal-title"
+                  id={titleId}
                   className="text-lg font-semibold tracking-tight text-[#172B18] leading-snug"
                 >
                   {title}

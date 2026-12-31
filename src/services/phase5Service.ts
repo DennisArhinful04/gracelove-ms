@@ -10,7 +10,7 @@ import {
 } from 'firebase/firestore';
 import { CHURCH_ID } from '../lib/constants';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { isHQViewer } from '../lib/rbac';
+import { isActiveAccount, isHQViewer } from '../lib/rbac';
 import type {
   Announcement,
   AnnouncementFormValues,
@@ -57,7 +57,7 @@ export async function fetchAnnouncements(user: UserProfile): Promise<Announcemen
         .map((d) => d.data() as Announcement)
         .sort((a, b) => b.publishDate.localeCompare(a.publishDate));
     }
-    if (user.accountStatus !== 'active') return [];
+    if (!isActiveAccount(user)) return [];
     const allowedBranches = Array.from(new Set(['all', ...user.branchIds.slice(0, 29)]));
     const snap = await getDocs(
       query(collection(db, 'announcements'), where('branchId', 'in', allowedBranches), limit(150))
@@ -227,7 +227,7 @@ export async function fetchNotifications(user: UserProfile): Promise<AppNotifica
         .map((d) => d.data() as AppNotification)
         .sort((a, b) => getTimeMs(b.createdAt) - getTimeMs(a.createdAt));
     }
-    if (user.accountStatus !== 'active') return [];
+    if (!isActiveAccount(user)) return [];
     const allowedBranches = Array.from(new Set(['all', ...user.branchIds.slice(0, 29)]));
     const snap = await getDocs(
       query(collection(db, 'notifications'), where('branchId', 'in', allowedBranches), limit(60))

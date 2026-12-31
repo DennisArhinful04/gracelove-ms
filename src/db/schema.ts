@@ -1,5 +1,5 @@
 import { relations } from 'drizzle-orm';
-import { pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -18,6 +18,7 @@ export const branches = pgTable('branches', {
   code: text('code').notNull().unique(),
   status: text('status').notNull().default('active'),
   departmentNamesJson: text('department_names_json').notNull().default('[]'),
+  isDefault: boolean('is_default').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -51,6 +52,7 @@ export const departmentMemberships = pgTable('department_memberships', {
 
 export const members = pgTable('members', {
   id: serial('id').primaryKey(),
+  firestoreId: text('firestore_id').unique(),
   memberCode: text('member_code').notNull().unique(),
   branchId: text('branch_id')
     .references(() => branches.branchId)
@@ -60,11 +62,32 @@ export const members = pgTable('members', {
   gender: text('gender').notNull().default('unspecified'),
   phone: text('phone').notNull().default(''),
   email: text('email').notNull().default(''),
+  dateOfBirth: text('date_of_birth').notNull().default(''),
+  photoUrl: text('photo_url').notNull().default(''),
+  photoStoragePath: text('photo_storage_path').notNull().default(''),
   registrationSource: text('registration_source').notNull().default('MANUAL'),
   departmentOfInterest: text('department_of_interest').notNull().default(''),
-  status: text('status').notNull().default('active'),
+  status: text('status').notNull().default('active'), // active | inactive | archived
+  lastAttendedAt: timestamp('last_attended_at'),
+  oneMonthFollowupSentAt: timestamp('one_month_followup_sent_at'),
+  // Module A: Soul-Winning & Retention
+  entryCategory: text('entry_category').notNull().default('VISITOR'), // VISITOR | NEW_CONVERT | REGULAR_MEMBER
+  conversionDate: text('conversion_date').notNull().default(''),
+  invitedByMemberId: text('invited_by_member_id').notNull().default(''),
+  invitedByName: text('invited_by_name').notNull().default(''),
+  assignedOfficerId: text('assigned_officer_id').notNull().default(''),
+  discipleshipCount: integer('discipleship_count').notNull().default(0),
+  // Module B: Workers Commitment & Financial Commitment Indicator
+  membershipStage: text('membership_stage').notNull().default('REGULAR_MEMBER'), // VISITOR | NEW_CONVERT | REGULAR_MEMBER | WORKER | LEADER
+  titheCommitmentStatus: text('tithe_commitment_status').notNull().default('NO_RECORD'), // CONSISTENT | IRREGULAR | NO_RECORD
+  workerEvaluationScore: integer('worker_evaluation_score').notNull().default(5), // 1 - 5 rating
+  workerEvaluationNotes: text('worker_evaluation_notes').notNull().default(''),
+  trainingSessionsCount: integer('training_sessions_count').notNull().default(0),
+  // Module D: 7-Stage Spiritual Growth Pipeline (JSON object or stringified map of 7 stages)
+  spiritualPipelineJson: text('spiritual_pipeline_json').notNull().default('{}'),
   createdByUid: text('created_by_uid').references(() => users.uid),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
 export const registrationBatches = pgTable('registration_batches', {
@@ -108,9 +131,7 @@ export const attendanceRecords = pgTable('attendance_records', {
   branchId: text('branch_id')
     .references(() => branches.branchId)
     .notNull(),
-  departmentId: text('department_id')
-    .references(() => departments.departmentId)
-    .notNull(),
+  departmentId: text('department_id').notNull().default(''),
   sessionDate: text('session_date').notNull(),
   serviceTitle: text('service_title').notNull().default('Department Meeting'),
   memberId: text('member_id').notNull(),
@@ -120,17 +141,31 @@ export const attendanceRecords = pgTable('attendance_records', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const scheduledEmails = pgTable('scheduled_emails', {
+export const financialRecords = pgTable('financial_records', {
   id: serial('id').primaryKey(),
-  scheduleKey: text('schedule_key').unique(),
+  recordId: text('record_id').notNull().unique(),
   branchId: text('branch_id')
     .references(() => branches.branchId)
     .notNull(),
+  transactionType: text('transaction_type').notNull(), // 'tithe' | 'offering' | 'pledge' | 'expense'
+  amount: text('amount').notNull().default('0'),
+  description: text('description').notNull().default(''),
+  recordedByUid: text('recorded_by_uid').references(() => users.uid),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const scheduledEmails = pgTable('scheduled_emails', {
+  id: serial('id').primaryKey(),
+  scheduleKey: text('schedule_key').unique(),
+  branchId: text('branch_id').notNull(), // 'all' for church-wide or specific branchId
   branchName: text('branch_name').notNull().default('GraceLove Chapel'),
-  departmentId: text('department_id')
-    .references(() => departments.departmentId)
-    .notNull(),
-  departmentName: text('department_name').notNull().default('Department'),
+  departmentId: text('department_id').notNull().default(''),
+  departmentName: text('department_name').notNull().default(''),
+  audienceType: text('audience_type').notNull().default('department'), // 'all_active' | 'department' | 'leadership' | 'attendance_followup'
+  includeInactive: boolean('include_inactive').notNull().default(false),
+  sourceType: text('source_type').notNull().default('department_reminder'), // 'communication' | 'department_reminder' | 'attendance_followup'
+  recipientCount: text('recipient_count').notNull().default('0'),
+  recipientEmailsJson: text('recipient_emails_json').notNull().default('[]'),
   subject: text('subject').notNull(),
   message: text('message').notNull().default(''),
   meetingDate: text('meeting_date').notNull().default(''),
@@ -141,9 +176,205 @@ export const scheduledEmails = pgTable('scheduled_emails', {
   lastSentAt: timestamp('last_sent_at'),
   lastSentCount: text('last_sent_count').notNull().default('0'),
   lastError: text('last_error').notNull().default(''),
-  status: text('status').notNull().default('active'), // 'active' | 'paused' | 'SENT' | 'FAILED' | 'completed'
+  status: text('status').notNull().default('active'), // 'active' | 'paused' | 'completed' | 'SCHEDULED' | 'QUEUED' | 'SENT' | 'FAILED'
   createdByUid: text('created_by_uid').references(() => users.uid),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const followUpLogs = pgTable('follow_up_logs', {
+  id: serial('id').primaryKey(),
+  logId: text('log_id').notNull().unique(),
+  branchId: text('branch_id').notNull(),
+  memberId: text('member_id').notNull(),
+  officerId: text('officer_id').notNull().default(''),
+  officerName: text('officer_name').notNull().default(''),
+  contactDate: text('contact_date').notNull(),
+  channel: text('channel').notNull().default('WHATSAPP'), // CALL | WHATSAPP | VISIT | EMAIL
+  outcome: text('outcome').notNull().default('REACHED_POSITIVE'), // REACHED_POSITIVE | NEEDS_PRAYER | PROMISED_TO_COME | NO_ANSWER | RELOCATED
+  notes: text('notes').notNull().default(''),
+  nextActionDate: text('next_action_date').notNull().default(''),
+  createdByUid: text('created_by_uid').references(() => users.uid),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const departmentReports = pgTable('department_reports', {
+  id: serial('id').primaryKey(),
+  reportId: text('report_id').notNull().unique(),
+  branchId: text('branch_id').notNull(),
+  departmentId: text('department_id').notNull(),
+  monthYear: text('month_year').notNull(), // e.g. '2026-12'
+  activitiesText: text('activities_text').notNull().default(''),
+  attendanceSummaryText: text('attendance_summary_text').notNull().default(''),
+  evangelismSummaryText: text('evangelism_summary_text').notNull().default(''),
+  financialSummaryText: text('financial_summary_text').notNull().default(''),
+  challengesText: text('challenges_text').notNull().default(''),
+  nextMonthPlansText: text('next_month_plans_text').notNull().default(''),
+  status: text('status').notNull().default('DRAFT'), // DRAFT | SUBMITTED | REVIEWED
+  reviewRemarks: text('review_remarks').notNull().default(''),
+  submittedByUid: text('submitted_by_uid').references(() => users.uid),
+  submittedByName: text('submitted_by_name').notNull().default(''),
+  reviewedByUid: text('reviewed_by_uid').references(() => users.uid),
+  reviewedByName: text('reviewed_by_name').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const paymentTransactions = pgTable('payment_transactions', {
+  id: serial('id').primaryKey(),
+  reference: text('reference').notNull().unique(),
+  branchId: text('branch_id').notNull(),
+  givingCategory: text('giving_category').notNull(), // TITHE | OFFERING | SEED_FAITH | WELFARE | BUILDING_PROJECT
+  amount: text('amount').notNull(),
+  payerName: text('payer_name').notNull().default(''),
+  payerPhone: text('payer_phone').notNull().default(''),
+  matchedMemberId: text('matched_member_id'),
+  status: text('status').notNull().default('PENDING'), // PENDING | SUCCESS | FAILED
+  providerResponseJson: text('provider_response_json').notNull().default('{}'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const followupTemplates = pgTable('followup_templates', {
+  id: serial('id').primaryKey(),
+  templateKey: text('template_key').notNull().unique(),
+  churchId: text('church_id').notNull().default('gracelove-chapel'),
+  subject: text('subject').notNull(),
+  body: text('body').notNull(),
+  sendInactiveCareEmail: boolean('send_inactive_care_email').notNull().default(false),
+  inactiveCareSubject: text('inactive_care_subject').notNull().default(''),
+  inactiveCareBody: text('inactive_care_body').notNull().default(''),
+  updatedByUid: text('updated_by_uid'),
+  updatedByName: text('updated_by_name').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const activityLogs = pgTable('activity_logs', {
+  id: serial('id').primaryKey(),
+  logId: text('log_id').notNull().unique(),
+  branchId: text('branch_id').notNull(),
+  actorUid: text('actor_uid').notNull().default('system-cron'),
+  actorEmail: text('actor_email').notNull().default('automation@gracelove.local'),
+  action: text('action').notNull(),
+  targetType: text('target_type').notNull(),
+  targetId: text('target_id').notNull(),
+  summary: text('summary').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const emailDeliveryRecords = pgTable('email_delivery_records', {
+  id: serial('id').primaryKey(),
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  providerMessageId: text('provider_message_id').notNull().default(''),
+  campaignId: text('campaign_id').notNull().default(''),
+  eventId: text('event_id').notNull().default(''),
+  branchId: text('branch_id').notNull().default('headquarters'),
+  memberId: text('member_id').notNull().default(''),
+  memberName: text('member_name').notNull().default(''),
+  recipientEmail: text('recipient_email').notNull(),
+  notificationType: text('notification_type').notNull().default('invitation'),
+  provider: text('provider').notNull().default('brevo'),
+  status: text('status').notNull().default('queued'),
+  submissionOutcome: text('submission_outcome').notNull().default(''),
+  failureReason: text('failure_reason').notNull().default(''),
+  attemptCount: integer('attempt_count').notNull().default(0),
+  lastWebhookEvent: text('last_webhook_event').notNull().default(''),
+  sentAt: text('sent_at').notNull().default(''),
+  deliveredAt: text('delivered_at').notNull().default(''),
+  bouncedAt: text('bounced_at').notNull().default(''),
+  openedAt: text('opened_at').notNull().default(''),
+  clickedAt: text('clicked_at').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const emailWebhookEvents = pgTable('email_webhook_events', {
+  id: serial('id').primaryKey(),
+  dedupKey: text('dedup_key').notNull().unique(),
+  provider: text('provider').notNull().default('brevo'),
+  eventName: text('event_name').notNull(),
+  providerMessageId: text('provider_message_id').notNull().default(''),
+  recipientEmail: text('recipient_email').notNull().default(''),
+  reason: text('reason').notNull().default(''),
+  eventTimestamp: text('event_timestamp').notNull().default(''),
+  matchedRecordId: text('matched_record_id').notNull().default(''),
+  payloadJson: text('payload_json').notNull().default('{}'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const birthdaySettings = pgTable('birthday_settings', {
+  id: serial('id').primaryKey(),
+  churchId: text('church_id').notNull().unique().default('gracelove-chapel'),
+  enabled: boolean('enabled').notNull().default(true),
+  reminderDaysJson: text('reminder_days_json').notNull().default('[7,3,0]'),
+  sendHourAccra: integer('send_hour_accra').notNull().default(7),
+  includeAge: boolean('include_age').notNull().default(false),
+  updatedByUid: text('updated_by_uid').notNull().default(''),
+  updatedByName: text('updated_by_name').notNull().default(''),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const birthdayNotificationLogs = pgTable('birthday_notification_logs', {
+  id: serial('id').primaryKey(),
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  memberId: text('member_id').notNull(),
+  memberName: text('member_name').notNull(),
+  memberPhotoUrl: text('member_photo_url').notNull().default(''),
+  branchId: text('branch_id').notNull(),
+  branchName: text('branch_name').notNull().default(''),
+  departmentNamesJson: text('department_names_json').notNull().default('[]'),
+  birthdayDate: text('birthday_date').notNull(),
+  birthdayYear: integer('birthday_year').notNull(),
+  notificationType: text('notification_type').notNull(),
+  recipientUid: text('recipient_uid').notNull(),
+  recipientName: text('recipient_name').notNull().default(''),
+  recipientRole: text('recipient_role').notNull().default(''),
+  scheduledDate: text('scheduled_date').notNull(),
+  sentAt: text('sent_at').notNull().default(''),
+  deliveryStatus: text('delivery_status').notNull().default('pending'),
+  channel: text('channel').notNull().default('in_app'),
+  errorDetails: text('error_details').notNull().default(''),
+  attemptCount: integer('attempt_count').notNull().default(1),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const userNotificationPreferences = pgTable('user_notification_preferences', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  birthdayRemindersEnabled: boolean('birthday_reminders_enabled').notNull().default(true),
+  pushNotificationsEnabled: boolean('push_notifications_enabled').notNull().default(true),
+  inAppRemindersEnabled: boolean('in_app_reminders_enabled').notNull().default(true),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const userDeviceTokens = pgTable('user_device_tokens', {
+  id: serial('id').primaryKey(),
+  tokenHash: text('token_hash').notNull().unique(),
+  uid: text('uid').notNull(),
+  token: text('token').notNull(),
+  deviceLabel: text('device_label').notNull().default('Web Browser'),
+  platform: text('platform').notNull().default('web'),
+  active: boolean('active').notNull().default(true),
+  lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const imagekitUploadLogs = pgTable('imagekit_upload_logs', {
+  id: serial('id').primaryKey(),
+  fileId: text('file_id').notNull().default(''),
+  ownerType: text('owner_type').notNull(),
+  ownerId: text('owner_id').notNull(),
+  branchId: text('branch_id').notNull().default('headquarters'),
+  fileName: text('file_name').notNull().default(''),
+  mimeType: text('mime_type').notNull().default(''),
+  sizeBytes: integer('size_bytes').notNull().default(0),
+  url: text('url').notNull().default(''),
+  status: text('status').notNull().default('uploaded'), // 'uploaded' | 'failed' | 'deleted'
+  errorMessage: text('error_message').notNull().default(''),
+  uploadedByUid: text('uploaded_by_uid').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
 export const branchesRelations = relations(branches, ({ many }) => ({
@@ -151,7 +382,6 @@ export const branchesRelations = relations(branches, ({ many }) => ({
   members: many(members),
   registrationBatches: many(registrationBatches),
   qrSubmissions: many(qrSubmissions),
-  scheduledEmails: many(scheduledEmails),
 }));
 
 export const departmentsRelations = relations(departments, ({ one, many }) => ({
@@ -160,7 +390,6 @@ export const departmentsRelations = relations(departments, ({ one, many }) => ({
     references: [branches.branchId],
   }),
   memberships: many(departmentMemberships),
-  scheduledEmails: many(scheduledEmails),
 }));
 
 export const membersRelations = relations(members, ({ one }) => ({
@@ -186,14 +415,6 @@ export const registrationBatchesRelations = relations(registrationBatches, ({ on
 }));
 
 export const scheduledEmailsRelations = relations(scheduledEmails, ({ one }) => ({
-  branch: one(branches, {
-    fields: [scheduledEmails.branchId],
-    references: [branches.branchId],
-  }),
-  department: one(departments, {
-    fields: [scheduledEmails.departmentId],
-    references: [departments.departmentId],
-  }),
   createdBy: one(users, {
     fields: [scheduledEmails.createdByUid],
     references: [users.uid],

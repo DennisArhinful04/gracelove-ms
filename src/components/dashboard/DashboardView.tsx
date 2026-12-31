@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Building2,
+  Cake,
   Calendar,
   History,
   MapPin,
@@ -17,6 +19,11 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import {
+  canViewMemberBirthday,
+  computeBirthdayTiming,
+  formatBirthdayDisplay,
+} from '../../lib/birthdayUtils';
 import { computeBranchSummary } from '../../lib/branchUtils';
 import { ALL_BRANCHES_ID, CHURCH_TAGLINE } from '../../lib/constants';
 import {
@@ -30,14 +37,22 @@ import {
   selectUpcomingEvents,
 } from '../../lib/dashboardCharts';
 import { formatGHS } from '../../lib/phase34Utils';
-import { canCreateBranch, canViewFinance, isHQAdmin } from '../../lib/rbac';
+import {
+  canCreateBranch,
+  canManageFollowUpTemplates,
+  canViewFinance,
+  canViewInactivityAlerts,
+  isHQAdmin,
+} from '../../lib/rbac';
 import { downloadCsv, formatDateOnly, formatTimestamp } from '../../lib/utils';
 import type {
+  AppNotification,
   AttendanceSession,
   AuditLog,
   Branch,
   Church,
   ChurchEvent,
+  DepartmentMembership,
   FinanceTransaction,
   Member,
   ModuleId,
@@ -54,6 +69,7 @@ import {
   SoftStatusLabel,
   SparklineStatCard,
 } from '../ui/SaasPrimitives';
+import { UserAvatar } from '../ui/UserAvatar';
 
 interface DashboardViewProps {
   church: Church | null;
@@ -73,10 +89,13 @@ interface DashboardViewProps {
   attendanceSessions?: AttendanceSession[];
   events?: ChurchEvent[];
   transactions?: FinanceTransaction[];
+  notifications?: AppNotification[];
+  memberships?: DepartmentMembership[];
   loadingAudit: boolean;
   initializing: boolean;
   onInitializeOrg: () => Promise<void>;
   onNavigate: (moduleId: ModuleId) => void;
+  onOpenMemberProfile?: (memberId: string) => void;
 }
 
 function getGreeting(): string {
@@ -102,15 +121,20 @@ export function DashboardView({
   attendanceSessions = [],
   events = [],
   transactions = [],
+  notifications = [],
+  memberships = [],
   loadingAudit,
   initializing,
   onInitializeOrg,
   onNavigate,
+  onOpenMemberProfile,
 }: DashboardViewProps) {
   const { effectiveReducedMotion } = useInteractionPreferences();
   const hq = isHQAdmin(profile);
   const canAdd = canCreateBranch(profile);
   const financeAllowed = canViewFinance(profile);
+  const showInactivityAlerts = canViewInactivityAlerts(profile);
+  const canEditTemplates = canManageFollowUpTemplates(profile);
   const isAll = selectedBranchId === ALL_BRANCHES_ID;
   const scopedBranches = useMemo(
     () => (isAll ? branches : branches.filter((b) => b.branchId === selectedBranchId)),
@@ -120,6 +144,24 @@ export function DashboardView({
   const orgInitialized = Boolean(church?.initialized);
   const branchSummary = useMemo(() => computeBranchSummary(scopedBranches), [scopedBranches]);
   const branchStatusData = useMemo(() => buildBranchStatusSegments(scopedBranches), [scopedBranches]);
+
+  const inactiveMembersCount = useMemo(
+    () => members.filter((m) => m.status === 'inactive').length,
+    [members]
+  );
+
+  const recentInactivityAlerts = useMemo(
+    () =>
+      notifications.filter(
+        (n) => n.category === 'system' && n.targetModule === 'members'
+      ),
+    [notifications]
+  );
+
+  const recentAutoInactivatedAudits = useMemo(
+    () => auditLogs.filter((l) => l.action === 'member_auto_inactivated'),
+    [auditLogs]
+  );
 
   const memberSpark = useMemo(() => buildMemberSparkline(members), [members]);
   const attendanceTrend = useMemo(
@@ -136,6 +178,29 @@ export function DashboardView({
     [transactions]
   );
   const upcomingEvents = useMemo(() => selectUpcomingEvents(events, 5), [events]);
+
+  const canSeeBirthdaysCard =
+    isHQAdmin(profile) ||
+    profile.role === 'general_secretary' ||
+    profile.role === 'branch_pastor' ||
+    profile.role === 'department_head';
+
+  const upcomingBirthdays = useMemo(() => {
+    if (!canSeeBirthdaysCard) return [];
+    const list: Array<{ member: Member; fullName: string; daysUntil: number }> = [];
+    for (const m of members) {
+      if (m.status === 'archived' || !m.dateOfBirth) continue;
+      if (!canViewMemberBirthday(profile, m, memberships)) continue;
+      const timing = computeBirthdayTiming(m.dateOfBirth);
+      if (!timing || timing.daysUntil > 7) continue;
+      list.push({
+        member: m,
+        fullName: `${m.firstName} ${m.lastName}`.trim(),
+        daysUntil: timing.daysUntil,
+      });
+    }
+    return list.sort((a, b) => a.daysUntil - b.daysUntil || a.fullName.localeCompare(b.fullName));
+  }, [canSeeBirthdaysCard, members, profile, memberships]);
 
   const latestAttendanceTotal =
     attendanceTrend.length > 0 ? attendanceTrend[attendanceTrend.length - 1].total : attendanceAvg;
@@ -244,6 +309,57 @@ export function DashboardView({
           </div>
         </FadeIn>
       )}
+
+      {/* Pastoral Care & 90-Day Inactivity Alert Banner */}
+      {showInactivityAlerts &&
+        (inactiveMembersCount > 0 ||
+          recentInactivityAlerts.length > 0 ||
+          recentAutoInactivatedAudits.length > 0) && (
+          <FadeIn delay={0.05}>
+            <div className="bg-white border border-[#F5DF9A] rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-[0_1px_3px_rgba(23,43,24,0.03)]">
+              <div className="flex items-start gap-3.5 max-w-3xl">
+                <div className="h-10 w-10 rounded-xl bg-[#FEF8E2] border border-[#F5DF9A] text-[#8A6100] flex items-center justify-center shrink-0 mt-0.5">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wide text-[#8A6100]">
+                      Attendance &amp; Inactivity Alert
+                    </span>
+                    <SoftStatusLabel tone="gold">
+                      {inactiveMembersCount} Inactive Member{inactiveMembersCount === 1 ? '' : 's'}
+                    </SoftStatusLabel>
+                  </div>
+                  <p className="mt-1 text-sm font-semibold text-[#172B18]">
+                    {recentInactivityAlerts[0]?.message ||
+                      recentAutoInactivatedAudits[0]?.summary ||
+                      `${inactiveMembersCount} member(s) in ${scopeLabel} are currently marked Inactive (90+ days without attendance).`}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Inactive members are excluded from routine broadcasts unless explicitly included. Recording attendance automatically restores them to Active.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onNavigate('members')}
+                >
+                  Review Inactive Members
+                </Button>
+                {canEditTemplates && (
+                  <Button
+                    size="sm"
+                    onClick={() => onNavigate('announcements')}
+                  >
+                    Follow-Up Template
+                  </Button>
+                )}
+              </div>
+            </div>
+          </FadeIn>
+        )}
 
       {/* Collapsible Overview Section with Sparkline KPIs + Attendance Trend + Status Gauge */}
       <CollapsibleOverviewCard
@@ -448,6 +564,72 @@ export function DashboardView({
           </div>
         </div>
       </CollapsibleOverviewCard>
+
+      {/* Upcoming Birthdays Highlight Card */}
+      {canSeeBirthdaysCard && (
+        <section className="bg-white border border-[#E2E8E2] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="h-9 w-9 rounded-xl bg-[#FFF8E3] border border-[#F5DF9A] text-[#8A6100] flex items-center justify-center shrink-0">
+                <Cake className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-[15px] font-semibold text-[#172B18]">
+                  Birthdays This Week
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  {upcomingBirthdays.length === 0
+                    ? 'No upcoming member birthdays in the next 7 days.'
+                    : `${upcomingBirthdays.length} member${upcomingBirthdays.length === 1 ? '' : 's'} celebrating today or within 7 days.`}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('birthdays')}
+              className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-[#ECF4EF] hover:bg-[#DFECE4] text-xs font-semibold text-[#06602B] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Open Birthdays
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {upcomingBirthdays.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {upcomingBirthdays.slice(0, 4).map(({ member, fullName, daysUntil }) => (
+                <button
+                  key={member.id}
+                  type="button"
+                  onClick={() =>
+                    onOpenMemberProfile
+                      ? onOpenMemberProfile(member.id)
+                      : onNavigate('birthdays')
+                  }
+                  className="flex items-center gap-3 p-3 rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] hover:border-[#06602B]/40 text-left transition-colors cursor-pointer"
+                >
+                  <UserAvatar
+                    src={member.photoURL}
+                    name={fullName}
+                    seed={member.id}
+                    size="md"
+                    ring={daysUntil === 0 ? 'gold' : 'green'}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[#172B18] truncate">{fullName}</p>
+                    <p className="text-[11px] text-[#06602B] font-medium mt-0.5">
+                      {daysUntil === 0
+                        ? 'Birthday Today!'
+                        : daysUntil === 1
+                        ? 'Tomorrow'
+                        : `${formatBirthdayDisplay(member.dateOfBirth)} (${daysUntil}d)`}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Bottom Row: Upcoming Events + Activity Timeline */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
