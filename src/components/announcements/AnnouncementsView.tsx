@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Archive,
-  CalendarClock,
+  BellRing,
   CheckCircle2,
-  Clock,
   Edit3,
   ExternalLink,
   HeartHandshake,
@@ -48,6 +47,7 @@ import {
   canPublishChurchWideAnnouncement,
   isDepartmentLeader,
   isFinancialSecretary,
+  isSuperAdmin,
 } from '../../lib/rbac';
 import { formatDateOnly } from '../../lib/utils';
 import type { FieldErrors } from '../../lib/validation';
@@ -64,7 +64,6 @@ import {
   fetchScheduledEmails,
   resetFollowUpTemplate,
   saveFollowUpTemplate,
-  triggerDueDepartmentEmailsCron,
   updateScheduledEmailStatus,
 } from '../../services/registrationService';
 import type {
@@ -76,7 +75,6 @@ import type {
   Church,
   Department,
   DepartmentMembership,
-  EmailRecurrence,
   Member,
   ScheduledDepartmentEmail,
   UserProfile,
@@ -84,6 +82,7 @@ import type {
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { SaasPageHeader, SoftStatusLabel } from '../ui/SaasPrimitives';
+import { TechnicalDetailsAccordion } from '../ui/TechnicalDetailsAccordion';
 
 interface AnnouncementsViewProps {
   church?: Church | null;
@@ -102,15 +101,7 @@ interface AnnouncementsViewProps {
 }
 
 const inputClass =
-  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5] disabled:text-[#64748B]';
-
-function formatDateTimeInputDefault(): string {
-  const d = new Date(Date.now() + 60 * 60 * 1000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`;
-}
+  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094] disabled:bg-[#F5F7F5] dark:disabled:bg-[#15241B] disabled:text-[#64748B] dark:disabled:text-[#7D9587]';
 
 export function AnnouncementsView({
   church = null,
@@ -174,7 +165,7 @@ export function AnnouncementsView({
     pinned: false,
   });
 
-  // Email Scheduler & History state
+  // Push Notification & Broadcast Email state
   const [commBranchId, setCommBranchId] = useState<string>(defaultComposeBranchId);
   const [audienceType, setAudienceType] = useState<'all_active' | 'department' | 'leadership'>(
     deptLeaderOnly ? 'department' : 'all_active'
@@ -183,20 +174,17 @@ export function AnnouncementsView({
   const [includeInactive, setIncludeInactive] = useState(false);
   const [commSubject, setCommSubject] = useState('');
   const [commMessage, setCommMessage] = useState('');
-  const [meetingDate, setMeetingDate] = useState('');
-  const [meetingTime, setMeetingTime] = useState('');
-  const [venue, setVenue] = useState('');
-  const [deliveryMode, setDeliveryMode] = useState<'now' | 'later'>('now');
-  const [recurrence, setRecurrence] = useState<EmailRecurrence>('once');
-  const [scheduledAtInput, setScheduledAtInput] = useState<string>(formatDateTimeInputDefault);
-  const [alsoNoticeboard, setAlsoNoticeboard] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(false);
+  const [timelineStart, setTimelineStart] = useState('');
+  const [timelineEnd, setTimelineEnd] = useState('');
+  const [pushInApp, setPushInApp] = useState(true);
+  const [sendPushEmail, setSendPushEmail] = useState(true);
   const [dispatching, setDispatching] = useState(false);
 
   const [jobs, setJobs] = useState<ScheduledDepartmentEmail[]>([]);
   const [loadingJobs, setLoadingJobs] = useState(true);
-  const [jobFilter, setJobFilter] = useState<'all' | 'scheduled' | 'sent' | 'queued_failed'>('all');
+  const [jobFilter, setJobFilter] = useState<'all' | 'sent' | 'queued_failed'>('all');
   const [sendingJobId, setSendingJobId] = useState<string | null>(null);
-  const [runningCron, setRunningCron] = useState(false);
 
   // Automated Follow-Up Email Template state
   const [tplSubject, setTplSubject] = useState<string>(DEFAULT_FOLLOWUP_TEMPLATE_SUBJECT);
@@ -381,9 +369,6 @@ export function AnnouncementsView({
         if (job.audienceType !== 'department' || !job.departmentId) return false;
         if (!canAccessDepartment(profile, job.departmentId)) return false;
       }
-      if (jobFilter === 'scheduled') {
-        return job.status === 'active' || job.status === 'SCHEDULED' || job.status === 'paused';
-      }
       if (jobFilter === 'sent') {
         return job.status === 'SENT' || job.status === 'completed';
       }
@@ -393,16 +378,6 @@ export function AnnouncementsView({
       return true;
     });
   }, [jobs, selectedBranchId, deptLeaderOnly, profile, jobFilter]);
-
-  const dueJobs = useMemo(
-    () =>
-      visibleJobs.filter(
-        (j) =>
-          (j.status === 'active' || j.status === 'SCHEDULED') &&
-          isScheduledJobDue(j)
-      ),
-    [visibleJobs]
-  );
 
   // Noticeboard filter
   const filteredAnnouncements = useMemo(() => {
@@ -445,11 +420,11 @@ export function AnnouncementsView({
           description="Announcements and automated member email scheduling."
         />
         <div className="glc-card p-10 text-center max-w-2xl">
-          <Shield className="h-8 w-8 text-[#06602B] mx-auto mb-3" />
-          <h2 className="text-base font-semibold text-[#172B18]">
+          <Shield className="h-8 w-8 text-[#06602B] dark:text-[#5EE094] mx-auto mb-3" />
+          <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
             Restricted for Financial Secretary
           </h2>
-          <p className="mt-1.5 text-sm text-[#64748B]">
+          <p className="mt-1.5 text-sm text-[#64748B] dark:text-[#9BB0A3]">
             Financial Secretaries are scoped strictly to Financial Records and do not have access
             to member communications, announcements, or department email scheduling.
           </p>
@@ -460,8 +435,12 @@ export function AnnouncementsView({
 
   const handleDispatchCommunication = async (e: FormEvent) => {
     e.preventDefault();
+    if (!pushInApp && !sendPushEmail) {
+      toast.error('Select at least one delivery channel (In-App Notification or Broadcast Email).');
+      return;
+    }
     if (commSubject.trim().length < 2) {
-      toast.error('Enter an email subject (at least 2 characters).');
+      toast.error('Enter a notification subject (at least 2 characters).');
       return;
     }
     if (commMessage.trim().length < 4) {
@@ -472,75 +451,99 @@ export function AnnouncementsView({
       toast.error('Select a target department.');
       return;
     }
-    if (deliveryMode === 'now' && resolvedRecipients.length === 0) {
-      toast.error('No eligible recipients with valid email addresses match your audience filter.');
+    if (timelineStart && timelineEnd && timelineEnd < timelineStart) {
+      toast.error('End date cannot be earlier than start date.');
+      return;
+    }
+    if (sendPushEmail && resolvedRecipients.length === 0) {
+      toast.error(
+        'No eligible recipients with valid email addresses match this audience. Uncheck Email to push in-app only.'
+      );
       return;
     }
 
-    const selectedBranchObj = allBranches.find((b) => b.branchId === commBranchId);
+    const targetBranchId = commBranchId || branches[0]?.branchId || '';
+    const selectedBranchObj = allBranches.find((b) => b.branchId === targetBranchId);
     const selectedDeptObj = departments.find((d) => d.id === commDeptId);
-    const nextRunIso =
-      deliveryMode === 'now'
-        ? new Date().toISOString()
-        : scheduledAtInput
-        ? new Date(scheduledAtInput).toISOString()
-        : new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const timelineSummary =
+      timelineStart && timelineEnd
+        ? `${formatDateOnly(timelineStart)} – ${formatDateOnly(timelineEnd)}`
+        : timelineStart
+        ? `Effective ${formatDateOnly(timelineStart)}`
+        : timelineEnd
+        ? `Valid until ${formatDateOnly(timelineEnd)}`
+        : '';
 
     setDispatching(true);
     try {
-      const res = await dispatchCommunicationCampaign({
-        actor: profile,
-        branchId: commBranchId || branches[0]?.branchId || '',
-        branchName:
-          commBranchId === 'all'
-            ? 'GraceLove Chapel (All Branches)'
-            : selectedBranchObj?.name || 'GraceLove Chapel',
-        branchCode: selectedBranchObj?.code,
-        audienceType,
-        departmentId: audienceType === 'department' ? commDeptId : undefined,
-        departmentName:
-          audienceType === 'department' ? selectedDeptObj?.name : undefined,
-        includeInactive,
-        subject: commSubject,
-        message: commMessage,
-        meetingDate,
-        meetingTime,
-        venue,
-        recurrence: deliveryMode === 'now' ? 'once' : recurrence,
-        nextRunAt: nextRunIso,
-        sendNow: deliveryMode === 'now',
-        alsoPostNoticeboard: alsoNoticeboard && (commBranchId !== 'all' || canPublishGlobal),
-        members,
-        memberships,
-        users,
-      });
-
-      if (!res.ok) {
-        toast.error(res.error || 'Could not dispatch or schedule communication.');
-        return;
-      }
-
-      if (deliveryMode === 'now') {
-        toast.success(
-          `Dispatched "${commSubject.trim()}" · ${res.sentCount} sent${
-            res.queuedCount > 0 ? `, ${res.queuedCount} queued` : ''
-          }${res.failedCount > 0 ? `, ${res.failedCount} failed` : ''}.`
-        );
+      if (!sendPushEmail && pushInApp) {
+        if (targetBranchId === 'all' && !canPublishGlobal) {
+          toast.error('Select a specific branch for your in-app announcement.');
+          return;
+        }
+        await createAnnouncement(profile, {
+          branchId: targetBranchId,
+          departmentName: audienceType === 'department' ? selectedDeptObj?.name || '' : '',
+          title: commSubject.trim(),
+          body: commMessage.trim(),
+          category: audienceType === 'department' ? 'Department' : 'General',
+          priority: 'normal',
+          status: 'published',
+          publishDate: timelineStart || new Date().toISOString().slice(0, 10),
+          expiresAt: timelineEnd || '',
+          attachmentUrl: '',
+          pinned: false,
+        });
+        toast.success(`Pushed "${commSubject.trim()}" to in-app notifications & noticeboard.`);
       } else {
+        const res = await dispatchCommunicationCampaign({
+          actor: profile,
+          branchId: targetBranchId,
+          branchName:
+            targetBranchId === 'all'
+              ? 'GraceLove Chapel (All Branches)'
+              : selectedBranchObj?.name || 'GraceLove Chapel',
+          branchCode: selectedBranchObj?.code,
+          audienceType,
+          departmentId: audienceType === 'department' ? commDeptId : undefined,
+          departmentName: audienceType === 'department' ? selectedDeptObj?.name : undefined,
+          includeInactive,
+          subject: commSubject,
+          message: commMessage,
+          meetingDate: timelineSummary,
+          meetingTime: '',
+          venue: '',
+          recurrence: 'once',
+          nextRunAt: new Date().toISOString(),
+          sendNow: true,
+          alsoPostNoticeboard: pushInApp && (targetBranchId !== 'all' || canPublishGlobal),
+          publishDate: timelineStart || new Date().toISOString().slice(0, 10),
+          expiresAt: timelineEnd || '',
+          members,
+          memberships,
+          users,
+        });
+
+        if (!res.ok) {
+          toast.error(res.error || 'Could not send notification.');
+          return;
+        }
+
+        const inAppNote = pushInApp ? ' + in-app notification pushed' : '';
         toast.success(
-          `Scheduled "${commSubject.trim()}" (${recurrence}) for ${res.recipientCount} recipient(s).`
+          `Sent "${commSubject.trim()}" · ${res.sentCount} email(s)${
+            res.queuedCount > 0 ? `, ${res.queuedCount} queued` : ''
+          }${res.failedCount > 0 ? `, ${res.failedCount} failed` : ''}${inAppNote}.`
         );
       }
 
       setCommSubject('');
       setCommMessage('');
-      setMeetingDate('');
-      setMeetingTime('');
-      setVenue('');
-      setAlsoNoticeboard(false);
+      setTimelineStart('');
+      setTimelineEnd('');
       await Promise.all([loadJobs(), onRefresh(), onRefreshAll ? onRefreshAll() : Promise.resolve()]);
     } catch {
-      toast.error('Failed to process communication request. Confirm branch permissions.');
+      toast.error('Failed to push notification. Confirm branch permissions.');
     } finally {
       setDispatching(false);
     }
@@ -562,7 +565,7 @@ export function AnnouncementsView({
       users,
     });
     if (recipients.length === 0) {
-      toast.info('No eligible recipients with email addresses match this job audience.');
+      toast.info('No eligible recipients with email addresses match this audience.');
       return;
     }
 
@@ -608,49 +611,6 @@ export function AnnouncementsView({
       await loadJobs();
     } finally {
       setSendingJobId(null);
-    }
-  };
-
-  const handleRunDueCron = async () => {
-    if (dueJobs.length === 0) {
-      toast.info('No scheduled communications are currently due.');
-      return;
-    }
-    setRunningCron(true);
-    try {
-      const res = await triggerDueDepartmentEmailsCron({
-        dueJobs,
-        branches: allBranches,
-        memberships,
-        members,
-      });
-      if (!res.ok) {
-        toast.error(res.error || 'Could not run due communications.');
-        return;
-      }
-      for (const jr of res.jobResults) {
-        const job = dueJobs.find((j) => j.id === jr.id);
-        if (!job) continue;
-        await updateScheduledEmailStatus(
-          profile,
-          job,
-          jr.completed ? 'SENT' : 'active',
-          {
-            lastSentAt: new Date().toISOString(),
-            lastSentCount: jr.sentCount,
-            nextRunAt: jr.nextRunAt || undefined,
-            lastError: '',
-          }
-        );
-      }
-      toast.success(
-        `Processed ${res.jobResults.length} due job(s): ${res.sentCount} sent${
-          res.deferredCount > 0 ? `, ${res.deferredCount} deferred` : ''
-        }.`
-      );
-      await loadJobs();
-    } finally {
-      setRunningCron(false);
     }
   };
 
@@ -862,27 +822,19 @@ export function AnnouncementsView({
           { label: 'Communication' },
         ]}
         title="Communication"
-        description="Send or schedule member emails through the built-in email scheduler, personalize automated follow-ups, and publish branch notices."
+        description="Push immediate in-app notifications and broadcast emails to members, customize pastoral follow-ups, and publish notices."
         actions={
-          <div className="flex items-center gap-2 flex-wrap">
-            {canCompose && sectionTab === 'scheduler' && (
-              <Button variant="outline" onClick={() => void handleRunDueCron()} disabled={runningCron}>
-                <Clock className="h-4 w-4" />
-                {runningCron ? 'Processing…' : `Run Due Now (${dueJobs.length})`}
-              </Button>
-            )}
-            {canWriteNotice && (
-              <Button onClick={openCreate} className="shrink-0">
-                <Plus className="h-4 w-4" />
-                New Portal Notice
-              </Button>
-            )}
-          </div>
+          canWriteNotice ? (
+            <Button onClick={openCreate} className="shrink-0">
+              <Plus className="h-4 w-4" />
+              New Portal Notice
+            </Button>
+          ) : undefined
         }
       />
 
       {/* Primary Section Switcher */}
-      <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-white border border-[#E2E8E2] gap-1">
+      <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] gap-1">
         {canCompose && (
           <button
             type="button"
@@ -890,11 +842,11 @@ export function AnnouncementsView({
             className={`inline-flex items-center gap-2 px-4 h-9 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
               sectionTab === 'scheduler'
                 ? 'bg-[#06602B] text-white'
-                : 'text-[#64748B] hover:text-[#172B18]'
+                : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
             }`}
           >
-            <Mail className="h-3.5 w-3.5" />
-            Email Scheduler &amp; Queue ({visibleJobs.length})
+            <BellRing className="h-3.5 w-3.5" />
+            Push Notices &amp; Email ({visibleJobs.length})
           </button>
         )}
         {canManageTemplates && (
@@ -904,7 +856,7 @@ export function AnnouncementsView({
             className={`inline-flex items-center gap-2 px-4 h-9 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
               sectionTab === 'followups'
                 ? 'bg-[#06602B] text-white'
-                : 'text-[#64748B] hover:text-[#172B18]'
+                : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
             }`}
           >
             <HeartHandshake className="h-3.5 w-3.5" />
@@ -917,7 +869,7 @@ export function AnnouncementsView({
           className={`inline-flex items-center gap-2 px-4 h-9 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
             sectionTab === 'noticeboard'
               ? 'bg-[#06602B] text-white'
-              : 'text-[#64748B] hover:text-[#172B18]'
+              : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
           }`}
         >
           <Megaphone className="h-3.5 w-3.5" />
@@ -927,15 +879,15 @@ export function AnnouncementsView({
 
       {sectionTab === 'scheduler' && canCompose ? (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          {/* Compose & Schedule Card */}
+          {/* Push Notification & Broadcast Email Card */}
           <section className="glc-card p-5 xl:col-span-5 space-y-4">
-            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#E2E8E2]">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#E2E8E2] dark:border-[#20372A]">
               <div>
-                <h2 className="text-base font-semibold text-[#172B18]">
-                  Compose &amp; Schedule Email
+                <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
+                  Push Notification &amp; Broadcast Email
                 </h2>
-                <p className="text-xs text-[#64748B] mt-0.5">
-                  Dispatched through <span className="font-mono text-[#172B18]">scheduled_emails</span> + Brevo (300/day) / free-tier mail queue.
+                <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5">
+                  Send announcements straight to members’ in-app notification feed and email inbox. Use the Events tab for scheduled programmes.
                 </p>
               </div>
             </div>
@@ -943,7 +895,7 @@ export function AnnouncementsView({
             <form onSubmit={(e) => void handleDispatchCommunication(e)} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[#172B18] mb-1">Branch Scope *</label>
+                  <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Branch Scope *</label>
                   <select
                     value={commBranchId}
                     onChange={(e) => {
@@ -964,7 +916,7 @@ export function AnnouncementsView({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#172B18] mb-1">Audience *</label>
+                  <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Audience *</label>
                   <select
                     value={audienceType}
                     disabled={deptLeaderOnly}
@@ -982,7 +934,7 @@ export function AnnouncementsView({
 
               {audienceType === 'department' && (
                 <div>
-                  <label className="block text-xs font-medium text-[#172B18] mb-1">
+                  <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                     Target Department *
                   </label>
                   <select
@@ -1002,7 +954,7 @@ export function AnnouncementsView({
               )}
 
               {audienceType !== 'leadership' && (
-                <label className="flex items-start gap-2.5 text-xs text-[#172B18] cursor-pointer rounded-lg border border-[#E2E8E2] bg-[#FAFBFA] px-3 py-2.5">
+                <label className="flex items-start gap-2.5 text-xs text-[#172B18] dark:text-[#EFF6F1] cursor-pointer rounded-lg border border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] px-3 py-2.5">
                   <input
                     type="checkbox"
                     checked={includeInactive}
@@ -1011,188 +963,153 @@ export function AnnouncementsView({
                   />
                   <span>
                     <strong className="font-semibold">Include Inactive Members</strong>
-                    <span className="block text-[#64748B] mt-0.5">
-                      Off by default: 90-day auto-inactivated members are excluded from standard church broadcasts unless explicitly included.
+                    <span className="block text-[#64748B] dark:text-[#9BB0A3] mt-0.5">
+                      Off by default: 90-day auto-inactivated members are excluded unless explicitly included.
                     </span>
                   </span>
                 </label>
               )}
 
               {/* Live Recipient Count Strip */}
-              <div className="rounded-xl bg-[#ECF4EF] border border-[#06602B]/20 px-3.5 py-2.5 flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-2 font-medium text-[#172B18]">
-                  <Users className="h-4 w-4 text-[#06602B]" />
+              <div className="rounded-xl bg-[#ECF4EF] dark:bg-[#172B1F] border border-[#06602B]/20 dark:border-[#264232] px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-2 font-medium text-[#172B18] dark:text-[#EFF6F1]">
+                  <Users className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
                   Eligible email recipients
                 </span>
-                <span className="font-bold text-[#06602B] tabular-nums">
+                <span className="font-bold text-[#06602B] dark:text-[#5EE094] tabular-nums">
                   {resolvedRecipients.length} ready
                 </span>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#172B18] mb-1">Subject *</label>
+                <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Title / Subject *</label>
                 <input
                   type="text"
                   required
                   value={commSubject}
                   onChange={(e) => setCommSubject(e.target.value)}
-                  placeholder="e.g. Monthly Fasting & Prayer Week Notice"
+                  placeholder="e.g. Monthly Fasting & Prayer Notice"
                   className={inputClass}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#172B18] mb-1">Message *</label>
+                <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Announcement Message *</label>
                 <textarea
                   rows={4}
                   required
                   value={commMessage}
                   onChange={(e) => setCommMessage(e.target.value)}
-                  placeholder="Write your announcement, reminder, or pastoral notice…"
-                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                  placeholder="Write your notice, pastoral encouragement, or church update…"
+                  className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-medium text-[#64748B] mb-1">
-                    Event Date (opt)
-                  </label>
+              {/* Optional Announcement Timeline Toggle */}
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] cursor-pointer">
                   <input
-                    type="date"
-                    value={meetingDate}
-                    onChange={(e) => setMeetingDate(e.target.value)}
-                    className={inputClass}
+                    type="checkbox"
+                    checked={showTimeline}
+                    onChange={(e) => {
+                      setShowTimeline(e.target.checked);
+                      if (!e.target.checked) {
+                        setTimelineStart('');
+                        setTimelineEnd('');
+                      }
+                    }}
+                    className="h-4 w-4 accent-[#06602B]"
                   />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-[#64748B] mb-1">
-                    Time GMT (opt)
-                  </label>
-                  <input
-                    type="time"
-                    value={meetingTime}
-                    onChange={(e) => setMeetingTime(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-[#64748B] mb-1">
-                    Venue (opt)
-                  </label>
-                  <input
-                    type="text"
-                    value={venue}
-                    onChange={(e) => setVenue(e.target.value)}
-                    placeholder="Main Auditorium"
-                    className={inputClass}
-                  />
-                </div>
-              </div>
+                  <span>Add critical date / announcement timeline window</span>
+                </label>
 
-              {/* Delivery Timing Toggle */}
-              <div className="space-y-3 pt-1">
-                <span className="block text-xs font-medium text-[#172B18]">Delivery Timing</span>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDeliveryMode('now')}
-                    className={`h-9 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                      deliveryMode === 'now'
-                        ? 'border-[#06602B] bg-[#ECF4EF] text-[#06602B]'
-                        : 'border-[#E2E8E2] bg-white text-[#64748B] hover:text-[#172B18]'
-                    }`}
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    Send Now
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeliveryMode('later')}
-                    className={`h-9 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                      deliveryMode === 'later'
-                        ? 'border-[#06602B] bg-[#ECF4EF] text-[#06602B]'
-                        : 'border-[#E2E8E2] bg-white text-[#64748B] hover:text-[#172B18]'
-                    }`}
-                  >
-                    <CalendarClock className="h-3.5 w-3.5" />
-                    Schedule for Later
-                  </button>
-                </div>
-
-                {deliveryMode === 'later' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-[#FAFBFA] border border-[#E2E8E2]">
+                {showTimeline && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 pl-6">
                     <div>
-                      <label className="block text-[11px] font-medium text-[#172B18] mb-1">
-                        Send Date &amp; Time *
+                      <label className="block text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3] mb-1">
+                        Effective From
                       </label>
                       <input
-                        type="datetime-local"
-                        required
-                        value={scheduledAtInput}
-                        onChange={(e) => setScheduledAtInput(e.target.value)}
+                        type="date"
+                        value={timelineStart}
+                        onChange={(e) => setTimelineStart(e.target.value)}
                         className={inputClass}
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-medium text-[#172B18] mb-1">
-                        Recurrence
+                      <label className="block text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3] mb-1">
+                        Valid Until
                       </label>
-                      <select
-                        value={recurrence}
-                        onChange={(e) => setRecurrence(e.target.value as EmailRecurrence)}
+                      <input
+                        type="date"
+                        value={timelineEnd}
+                        onChange={(e) => setTimelineEnd(e.target.value)}
                         className={inputClass}
-                      >
-                        <option value="once">One-off</option>
-                        <option value="weekly">Weekly</option>
-                        <option value="monthly">Monthly</option>
-                      </select>
+                      />
                     </div>
                   </div>
                 )}
               </div>
 
-              {(commBranchId !== 'all' || canPublishGlobal) && (
-                <label className="flex items-center gap-2 text-xs text-[#172B18] cursor-pointer">
+              {/* Delivery Channels */}
+              <div className="space-y-2 rounded-xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] p-3">
+                <span className="block text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1]">
+                  Delivery Channels
+                </span>
+                {(commBranchId !== 'all' || canPublishGlobal) && (
+                  <label className="flex items-center gap-2 text-xs text-[#172B18] dark:text-[#EFF6F1] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pushInApp}
+                      onChange={(e) => setPushInApp(e.target.checked)}
+                      className="h-4 w-4 accent-[#06602B]"
+                    />
+                    <BellRing className="h-3.5 w-3.5 text-[#06602B] dark:text-[#5EE094]" />
+                    <span>Push In-App Notification &amp; Portal Noticeboard</span>
+                  </label>
+                )}
+                <label className="flex items-center gap-2 text-xs text-[#172B18] dark:text-[#EFF6F1] cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={alsoNoticeboard}
-                    onChange={(e) => setAlsoNoticeboard(e.target.checked)}
+                    checked={sendPushEmail}
+                    onChange={(e) => setSendPushEmail(e.target.checked)}
                     className="h-4 w-4 accent-[#06602B]"
                   />
-                  <span>Also post to Portal Noticeboard &amp; In-App Notifications</span>
+                  <Mail className="h-3.5 w-3.5 text-[#06602B] dark:text-[#5EE094]" />
+                  <span>Send Push Email Notification ({resolvedRecipients.length})</span>
                 </label>
-              )}
+              </div>
 
               <Button
                 type="submit"
                 className="w-full"
-                disabled={dispatching || (deliveryMode === 'now' && resolvedRecipients.length === 0)}
+                disabled={
+                  dispatching ||
+                  (!pushInApp && !sendPushEmail) ||
+                  (sendPushEmail && resolvedRecipients.length === 0)
+                }
               >
-                {deliveryMode === 'now' ? (
-                  <>
-                    <Send className="h-4 w-4" />
-                    {dispatching ? 'Dispatching…' : `Send Now (${resolvedRecipients.length})`}
-                  </>
-                ) : (
-                  <>
-                    <CalendarClock className="h-4 w-4" />
-                    {dispatching ? 'Scheduling…' : 'Schedule Email Job'}
-                  </>
-                )}
+                {sendPushEmail ? <Send className="h-4 w-4" /> : <BellRing className="h-4 w-4" />}
+                {dispatching
+                  ? 'Sending…'
+                  : pushInApp && sendPushEmail
+                  ? `Push Notification & Send Email (${resolvedRecipients.length})`
+                  : sendPushEmail
+                  ? `Send Push Email (${resolvedRecipients.length})`
+                  : 'Push In-App Notification'}
               </Button>
             </form>
           </section>
 
-          {/* Email Queue & Communications History */}
+          {/* Recent Push Notices & Broadcasts */}
           <section className="glc-card overflow-hidden xl:col-span-7">
-            <div className="p-4 border-b border-[#E2E8E2] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="p-4 border-b border-[#E2E8E2] dark:border-[#20372A] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-[#172B18]">
-                  Email Queue &amp; Communications History
+                <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
+                  Recent Push Notices &amp; Broadcasts
                 </h2>
-                <p className="text-xs text-[#64748B]">
-                  Live status of scheduled, queued, sent, and 1-month attendance follow-up emails.
+                <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
+                  Delivery status of member email broadcasts and automated 1-month attendance care notices.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1203,10 +1120,9 @@ export function AnnouncementsView({
               </div>
             </div>
 
-            <div className="px-4 py-2.5 border-b border-[#E2E8E2] bg-[#FAFBFA] flex items-center gap-1.5 overflow-x-auto">
+            <div className="px-4 py-2.5 border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] flex items-center gap-1.5 overflow-x-auto">
               {([
-                { id: 'all', label: 'All Jobs' },
-                { id: 'scheduled', label: 'Scheduled / Active' },
+                { id: 'all', label: 'All Broadcasts' },
                 { id: 'sent', label: 'Sent' },
                 { id: 'queued_failed', label: 'Queued / Failed' },
               ] as const).map((tab) => (
@@ -1216,8 +1132,8 @@ export function AnnouncementsView({
                   onClick={() => setJobFilter(tab.id)}
                   className={`px-3 h-7 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                     jobFilter === tab.id
-                      ? 'bg-white text-[#06602B] border border-[#E2E8E2] shadow-xs'
-                      : 'text-[#64748B] hover:text-[#172B18]'
+                      ? 'bg-white dark:bg-[#101C15] text-[#06602B] dark:text-[#5EE094] border border-[#E2E8E2] dark:border-[#264232] shadow-xs'
+                      : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
                   }`}
                 >
                   {tab.label}
@@ -1228,19 +1144,19 @@ export function AnnouncementsView({
             {loadingJobs ? (
               <div className="p-6 space-y-3">
                 {[1, 2, 3].map((n) => (
-                  <div key={n} className="h-16 rounded-xl bg-[#F5F7F5] animate-pulse" />
+                  <div key={n} className="h-16 rounded-xl bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
                 ))}
               </div>
             ) : visibleJobs.length === 0 ? (
               <div className="p-10 text-center space-y-2">
-                <CheckCircle2 className="h-7 w-7 text-[#06602B] mx-auto opacity-80" />
-                <p className="text-sm font-semibold text-[#172B18]">No email jobs in this view</p>
-                <p className="text-xs text-[#64748B] max-w-sm mx-auto">
-                  Compose an email on the left or schedule a recurring department reminder to see live delivery tracking here.
+                <CheckCircle2 className="h-7 w-7 text-[#06602B] dark:text-[#5EE094] mx-auto opacity-80" />
+                <p className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">No broadcasts in this view</p>
+                <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] max-w-sm mx-auto">
+                  Push a notice or send a broadcast email on the left to view live delivery updates here.
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-[#E2E8E2]">
+              <div className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                 {visibleJobs.map((job) => {
                   const canAct =
                     job.audienceType !== 'attendance_followup' &&
@@ -1249,21 +1165,21 @@ export function AnnouncementsView({
                   return (
                     <div
                       key={job.id}
-                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F5F7F5]/60 transition-colors"
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F5F7F5]/60 dark:hover:bg-[#15241B]/70 transition-colors"
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <p className="text-sm font-semibold text-[#172B18] truncate">
+                          <p className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1] truncate">
                             {job.subject}
                           </p>
                           <SoftStatusLabel tone={statusTone(job)}>
                             {statusLabel(job)}
                           </SoftStatusLabel>
-                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#F5F7F5] border border-[#E2E8E2] text-[#64748B]">
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#264232] text-[#64748B] dark:text-[#9BB0A3]">
                             {sourceLabel(job)}
                           </span>
                         </div>
-                        <p className="text-xs text-[#64748B]">
+                        <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
                           {branchName(job.branchId)}
                           {job.departmentName ? ` · ${job.departmentName}` : ''}
                           {typeof job.recipientCount === 'number'
@@ -1273,7 +1189,7 @@ export function AnnouncementsView({
                             ? ` · ${job.lastSentCount} delivered`
                             : ''}
                         </p>
-                        <p className="text-[11px] text-[#64748B] tabular-nums">
+                        <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
                           {job.lastSentAt
                             ? `Last sent ${formatDateOnly(job.lastSentAt)}`
                             : `Scheduled ${formatDateOnly(job.nextRunAt)}`}
@@ -1281,7 +1197,11 @@ export function AnnouncementsView({
                           {job.createdByName ? ` · By ${job.createdByName}` : ''}
                         </p>
                         {job.lastError && (
-                          <p className="text-[11px] text-[#B91C1C]">{job.lastError}</p>
+                          <p className="text-[11px] text-[#B91C1C] dark:text-[#FCA5A5]">
+                            {isSuperAdmin(profile)
+                              ? job.lastError
+                              : 'Delivery could not be completed.'}
+                          </p>
                         )}
                       </div>
 
@@ -1327,21 +1247,38 @@ export function AnnouncementsView({
                 })}
               </div>
             )}
+
+            <div className="p-4 border-t border-[#E2E8E2] dark:border-[#20372A]">
+              <TechnicalDetailsAccordion profile={profile}>
+                <div className="text-xs text-[#64748B] dark:text-[#9BB0A3] space-y-1.5">
+                  <p>
+                    Queue source: <code className="font-mono text-[#172B18] dark:text-[#EFF6F1]">scheduled_emails</code> · Provider: Brevo Free Plan (300/day max)
+                  </p>
+                  <p>
+                    Cron endpoints:{' '}
+                    <code className="font-mono text-[#172B18] dark:text-[#EFF6F1]">POST /api/cron/send-department-emails</code>{' '}
+                    &amp;{' '}
+                    <code className="font-mono text-[#172B18] dark:text-[#EFF6F1]">POST /api/cron/attendance-automations</code>{' '}
+                    (protected by <strong className="text-[#172B18] dark:text-[#EFF6F1]">CRON_SECRET</strong>).
+                  </p>
+                </div>
+              </TechnicalDetailsAccordion>
+            </div>
           </section>
         </div>
       ) : sectionTab === 'followups' && canManageTemplates ? (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Automated Follow-Up Template Editor */}
           <section className="glc-card p-5 xl:col-span-7 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#E2E8E2]">
+            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#E2E8E2] dark:border-[#20372A]">
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold text-[#172B18]">
+                  <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                     1-Month Absence Follow-Up Template
                   </h2>
                   <SoftStatusLabel tone="green">30-Day Check-In</SoftStatusLabel>
                 </div>
-                <p className="text-xs text-[#64748B] mt-1">
+                <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-1">
                   Automatically personalized and sent once when an active member misses church for 30+ days.
                   {templateUpdatedLabel ? ` Last saved by ${templateUpdatedLabel}.` : ''}
                 </p>
@@ -1360,18 +1297,18 @@ export function AnnouncementsView({
 
             {loadingTemplate ? (
               <div className="space-y-3 py-4">
-                <div className="h-10 rounded-lg bg-[#F5F7F5] animate-pulse" />
-                <div className="h-44 rounded-lg bg-[#F5F7F5] animate-pulse" />
+                <div className="h-10 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
+                <div className="h-44 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
               </div>
             ) : (
               <form onSubmit={(e) => void handleSaveFollowUpTemplate(e)} className="space-y-4">
-                <div className="rounded-xl bg-[#FAFBFA] border border-[#E2E8E2] p-3 space-y-2">
+                <div className="rounded-xl bg-[#FAFBFA] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-[#172B18] inline-flex items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5 text-[#06602B]" />
+                    <span className="text-[11px] font-semibold text-[#172B18] dark:text-[#EFF6F1] inline-flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 text-[#06602B] dark:text-[#5EE094]" />
                       Click to insert dynamic variable into {activeTokenTarget === 'subject' ? 'Subject' : 'Body'}
                     </span>
-                    <span className="text-[11px] text-[#64748B]">Blank names default to “Friend”</span>
+                    <span className="text-[11px] text-[#64748B] dark:text-[#9BB0A3]">Blank names default to “Friend”</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {FOLLOWUP_TEMPLATE_VARIABLES.map((token) => (
@@ -1379,7 +1316,7 @@ export function AnnouncementsView({
                         key={token}
                         type="button"
                         onClick={() => handleInsertVariable(token)}
-                        className="px-2.5 h-7 rounded-md bg-white border border-[#DCE6DE] hover:border-[#06602B] hover:bg-[#ECF4EF] text-[11px] font-mono font-medium text-[#06602B] cursor-pointer transition-colors"
+                        className="px-2.5 h-7 rounded-md bg-white dark:bg-[#101C15] border border-[#DCE6DE] dark:border-[#264232] hover:border-[#06602B] dark:hover:border-[#5EE094] hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] text-[11px] font-mono font-medium text-[#06602B] dark:text-[#5EE094] cursor-pointer transition-colors"
                       >
                         {token}
                       </button>
@@ -1388,7 +1325,7 @@ export function AnnouncementsView({
                 </div>
 
                 <div>
-                  <label htmlFor="glc-followup-subject" className="block text-xs font-medium text-[#172B18] mb-1">
+                  <label htmlFor="glc-followup-subject" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                     Subject Line *
                   </label>
                   <input
@@ -1405,7 +1342,7 @@ export function AnnouncementsView({
                 </div>
 
                 <div>
-                  <label htmlFor="glc-followup-body" className="block text-xs font-medium text-[#172B18] mb-1">
+                  <label htmlFor="glc-followup-body" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                     Pastoral Message Body *
                   </label>
                   <textarea
@@ -1417,13 +1354,13 @@ export function AnnouncementsView({
                     onFocus={() => setActiveTokenTarget('body')}
                     onChange={(e) => setTplBody(e.target.value)}
                     placeholder={DEFAULT_FOLLOWUP_TEMPLATE_BODY}
-                    className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                    className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
                   />
                 </div>
 
                 {/* Optional 90-Day Auto-Inactivation Care Note Toggle */}
-                <div className="rounded-xl border border-[#E2E8E2] bg-[#FAFBFA] p-4 space-y-3">
-                  <label className="flex items-start gap-2.5 text-xs text-[#172B18] cursor-pointer">
+                <div className="rounded-xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] p-4 space-y-3">
+                  <label className="flex items-start gap-2.5 text-xs text-[#172B18] dark:text-[#EFF6F1] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={sendInactiveCareEmail}
@@ -1434,16 +1371,16 @@ export function AnnouncementsView({
                       <strong className="font-semibold text-sm block">
                         Send gentle care / reactivation note at 90 days
                       </strong>
-                      <span className="block text-[#64748B] mt-0.5">
+                      <span className="block text-[#64748B] dark:text-[#9BB0A3] mt-0.5">
                         When disabled (default), members absent for 90+ days are quietly marked Inactive with an in-app pastoral alert instead of an extra email.
                       </span>
                     </span>
                   </label>
 
                   {sendInactiveCareEmail && (
-                    <div className="space-y-3 pt-2 border-t border-[#E2E8E2]">
+                    <div className="space-y-3 pt-2 border-t border-[#E2E8E2] dark:border-[#20372A]">
                       <div>
-                        <label className="block text-xs font-medium text-[#172B18] mb-1">
+                        <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                           90-Day Care Email Subject
                         </label>
                         <input
@@ -1454,14 +1391,14 @@ export function AnnouncementsView({
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-[#172B18] mb-1">
+                        <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                           90-Day Care Email Body
                         </label>
                         <textarea
                           rows={5}
                           value={inactiveCareBody}
                           onChange={(e) => setInactiveCareBody(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
                         />
                       </div>
                     </div>
@@ -1480,20 +1417,20 @@ export function AnnouncementsView({
 
           {/* Live Rendered Member Email Preview */}
           <section className="glc-card overflow-hidden xl:col-span-5">
-            <div className="p-4 border-b border-[#E2E8E2] flex items-center justify-between gap-2 bg-[#FAFBFA]">
+            <div className="p-4 border-b border-[#E2E8E2] dark:border-[#20372A] flex items-center justify-between gap-2 bg-[#FAFBFA] dark:bg-[#15241B]">
               <div>
-                <h2 className="text-sm font-semibold text-[#172B18]">
+                <h2 className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                   Live Personalized Preview
                 </h2>
-                <p className="text-[11px] text-[#64748B]">
+                <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
                   Sample: {previewSampleMember.fullName} · {previewSampleMember.branchName} · {previewSampleMember.daysAbsent} days absent
                 </p>
               </div>
               <SoftStatusLabel tone="gold">Auto-Rendered</SoftStatusLabel>
             </div>
 
-            <div className="p-4 bg-[#F5F7F5]">
-              <div className="rounded-2xl border border-[#E2E8E2] bg-white overflow-hidden shadow-xs">
+            <div className="p-4 bg-[#F5F7F5] dark:bg-[#0D1611]">
+              <div className="rounded-2xl border border-[#E2E8E2] dark:border-[#20372A] bg-white dark:bg-[#101C15] overflow-hidden shadow-xs">
                 <div className="px-5 py-4 bg-[#06602B] border-b-4 border-[#FEBF29]">
                   <p className="text-xs font-bold tracking-wider uppercase text-[#FEBF29]">
                     Pastoral Care · {liveRenderedPreview.resolvedVars.branch_name}
@@ -1502,23 +1439,23 @@ export function AnnouncementsView({
                     {liveRenderedPreview.subject}
                   </p>
                 </div>
-                <div className="p-5 space-y-3 text-sm text-[#172B18] leading-relaxed whitespace-pre-line">
+                <div className="p-5 space-y-3 text-sm text-[#172B18] dark:text-[#EFF6F1] leading-relaxed whitespace-pre-line">
                   {liveRenderedPreview.body}
                 </div>
-                <div className="px-5 py-3 bg-[#FAFBFA] border-t border-[#E2E8E2] text-[11px] text-[#64748B]">
+                <div className="px-5 py-3 bg-[#FAFBFA] dark:bg-[#15241B] border-t border-[#E2E8E2] dark:border-[#20372A] text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
                   {liveRenderedPreview.resolvedVars.church_name} · Reaping Souls for Christ
                 </div>
               </div>
 
               {sendInactiveCareEmail && (
-                <div className="mt-4 rounded-xl border border-[#E2E8E2] bg-white p-4 space-y-1.5">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#8A6100]">
+                <div className="mt-4 rounded-xl border border-[#E2E8E2] dark:border-[#20372A] bg-white dark:bg-[#101C15] p-4 space-y-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#8A6100] dark:text-[#FEBF29]">
                     90-Day Reactivation Preview
                   </p>
-                  <p className="text-xs font-semibold text-[#172B18]">
+                  <p className="text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                     {liveInactiveCarePreview.subject}
                   </p>
-                  <p className="text-xs text-[#64748B] whitespace-pre-line leading-relaxed">
+                  <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-pre-line leading-relaxed">
                     {liveInactiveCarePreview.body}
                   </p>
                 </div>
@@ -1531,17 +1468,17 @@ export function AnnouncementsView({
           {/* Filter Toolbar */}
           <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-md">
-              <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="h-4 w-4 text-[#64748B] dark:text-[#9BB0A3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search notices, category, or department…"
-                className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#E2E8E2] bg-[#F5F7F5] focus:bg-white text-sm text-[#172B18] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-[#F5F7F5] dark:bg-[#15241B] focus:bg-white dark:focus:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
               />
             </div>
 
-            <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] self-start md:self-auto">
+            <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] self-start md:self-auto">
               {([
                 { id: 'active', label: 'Published' },
                 { id: 'draft', label: 'Drafts' },
@@ -1553,8 +1490,8 @@ export function AnnouncementsView({
                   onClick={() => setStatusFilter(tab.id)}
                   className={`px-3 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                     statusFilter === tab.id
-                      ? 'bg-white text-[#06602B] shadow-xs'
-                      : 'text-[#64748B] hover:text-[#172B18]'
+                      ? 'bg-white dark:bg-[#101C15] text-[#06602B] dark:text-[#5EE094] shadow-xs'
+                      : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
                   }`}
                 >
                   {tab.label}
@@ -1567,18 +1504,18 @@ export function AnnouncementsView({
           {loading ? (
             <div className="space-y-3">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="glc-card h-28 animate-pulse bg-white" />
+                <div key={n} className="glc-card h-28 animate-pulse bg-white dark:bg-[#101C15]" />
               ))}
             </div>
           ) : filteredAnnouncements.length === 0 ? (
             <div className="glc-card p-12 text-center">
-              <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+              <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] dark:bg-[#172B1F] text-[#06602B] dark:text-[#5EE094] flex items-center justify-center">
                 <Megaphone className="h-5 w-5" />
               </div>
-              <h2 className="text-base font-semibold text-[#172B18]">
+              <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                 No {statusFilter === 'active' ? 'published' : statusFilter} announcements
               </h2>
-              <p className="mt-1 text-sm text-[#64748B] max-w-md mx-auto">
+              <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3] max-w-md mx-auto">
                 Publish verified notices for your branch or church-wide to keep leaders aligned.
               </p>
               {canWriteNotice && statusFilter === 'active' && (
@@ -1603,7 +1540,7 @@ export function AnnouncementsView({
                     <div className="space-y-1.5 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                         {item.pinned && (
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#8A6100]">
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#8A6100] dark:text-[#FEBF29]">
                             <Pin className="h-3.5 w-3.5" />
                             Pinned
                           </span>
@@ -1611,31 +1548,31 @@ export function AnnouncementsView({
                         <span
                           className={`font-semibold ${
                             item.priority === 'urgent'
-                              ? 'text-[#B91C1C]'
+                              ? 'text-[#B91C1C] dark:text-[#FCA5A5]'
                               : item.priority === 'important'
-                              ? 'text-[#8A6100]'
-                              : 'text-[#06602B]'
+                              ? 'text-[#8A6100] dark:text-[#FEBF29]'
+                              : 'text-[#06602B] dark:text-[#5EE094]'
                           }`}
                         >
                           {ANNOUNCEMENT_PRIORITY_LABELS[item.priority]}
                         </span>
-                        <span className="text-[#64748B]">{item.category}</span>
-                        <span className="text-[#64748B]">·</span>
-                        <span className="font-medium text-[#172B18]">{branchName(item.branchId)}</span>
+                        <span className="text-[#64748B] dark:text-[#9BB0A3]">{item.category}</span>
+                        <span className="text-[#64748B] dark:text-[#9BB0A3]">·</span>
+                        <span className="font-medium text-[#172B18] dark:text-[#EFF6F1]">{branchName(item.branchId)}</span>
                         {item.departmentName && (
                           <>
-                            <span className="text-[#64748B]">·</span>
-                            <span className="text-[#64748B]">{item.departmentName}</span>
+                            <span className="text-[#64748B] dark:text-[#9BB0A3]">·</span>
+                            <span className="text-[#64748B] dark:text-[#9BB0A3]">{item.departmentName}</span>
                           </>
                         )}
                       </div>
 
-                      <h2 className="text-base font-semibold text-[#172B18]">{item.title}</h2>
-                      <p className="text-sm text-[#64748B] whitespace-pre-line leading-relaxed max-w-4xl">
+                      <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">{item.title}</h2>
+                      <p className="text-sm text-[#64748B] dark:text-[#9BB0A3] whitespace-pre-line leading-relaxed max-w-4xl">
                         {item.body}
                       </p>
 
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 text-xs text-[#64748B]">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 text-xs text-[#64748B] dark:text-[#9BB0A3]">
                         <span className="tabular-nums">
                           Published {formatDateOnly(item.publishDate)}
                           {item.expiresAt ? ` · Expires ${formatDateOnly(item.expiresAt)}` : ''}
@@ -1646,7 +1583,7 @@ export function AnnouncementsView({
                             href={item.attachmentUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-[#06602B] hover:underline"
+                            className="inline-flex items-center gap-1 font-semibold text-[#06602B] dark:text-[#5EE094] hover:underline"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
                             View Attachment
@@ -1661,7 +1598,7 @@ export function AnnouncementsView({
                           type="button"
                           onClick={() => openEdit(item)}
                           title="Edit announcement"
-                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] hover:text-[#06602B] dark:hover:text-[#5EE094] cursor-pointer"
                         >
                           <Edit3 className="h-4 w-4" />
                         </button>
@@ -1669,7 +1606,7 @@ export function AnnouncementsView({
                           type="button"
                           onClick={() => void handleArchiveToggle(item)}
                           title={item.status === 'archived' ? 'Restore notice' : 'Archive notice'}
-                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#F5F7F5] hover:text-[#172B18] cursor-pointer"
+                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B] hover:text-[#172B18] dark:hover:text-[#EFF6F1] cursor-pointer"
                         >
                           <Archive className="h-4 w-4" />
                         </button>
@@ -1708,7 +1645,7 @@ export function AnnouncementsView({
           noValidate
         >
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Target Scope *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Target Scope *</label>
             <select
               disabled={Boolean(editing)}
               value={values.branchId}
@@ -1722,11 +1659,11 @@ export function AnnouncementsView({
                 </option>
               ))}
             </select>
-            {errors.branchId && <p className="mt-1 text-xs text-[#B91C1C]">{errors.branchId}</p>}
+            {errors.branchId && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.branchId}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Department (optional)</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Department (optional)</label>
             <input
               type="text"
               list="glc-dept-suggestions"
@@ -1743,7 +1680,7 @@ export function AnnouncementsView({
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Headline / Title *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Headline / Title *</label>
             <input
               type="text"
               value={values.title}
@@ -1751,11 +1688,11 @@ export function AnnouncementsView({
               placeholder="e.g. Combined Thanksgiving Service Schedule"
               className={inputClass}
             />
-            {errors.title && <p className="mt-1 text-xs text-[#B91C1C]">{errors.title}</p>}
+            {errors.title && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.title}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Category</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Category</label>
             <select
               value={values.category}
               onChange={(e) => setValues((p) => ({ ...p, category: e.target.value }))}
@@ -1770,7 +1707,7 @@ export function AnnouncementsView({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Priority</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Priority</label>
             <select
               value={values.priority}
               onChange={(e) =>
@@ -1785,41 +1722,41 @@ export function AnnouncementsView({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Publish Date *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Publish Date *</label>
             <input
               type="date"
               value={values.publishDate}
               onChange={(e) => setValues((p) => ({ ...p, publishDate: e.target.value }))}
               className={inputClass}
             />
-            {errors.publishDate && <p className="mt-1 text-xs text-[#B91C1C]">{errors.publishDate}</p>}
+            {errors.publishDate && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.publishDate}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Expiry Date (optional)</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Expiry Date (optional)</label>
             <input
               type="date"
               value={values.expiresAt}
               onChange={(e) => setValues((p) => ({ ...p, expiresAt: e.target.value }))}
               className={inputClass}
             />
-            {errors.expiresAt && <p className="mt-1 text-xs text-[#B91C1C]">{errors.expiresAt}</p>}
+            {errors.expiresAt && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.expiresAt}</p>}
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Message Body *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Message Body *</label>
             <textarea
               rows={4}
               value={values.body}
               onChange={(e) => setValues((p) => ({ ...p, body: e.target.value }))}
               placeholder="Write the full announcement details…"
-              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
             />
-            {errors.body && <p className="mt-1 text-xs text-[#B91C1C]">{errors.body}</p>}
+            {errors.body && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.body}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Status</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Status</label>
             <select
               value={values.status}
               onChange={(e) =>
@@ -1834,7 +1771,7 @@ export function AnnouncementsView({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Poster / Document Link (optional)</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Poster / Document Link (optional)</label>
             <input
               type="url"
               value={values.attachmentUrl}
@@ -1842,10 +1779,10 @@ export function AnnouncementsView({
               placeholder="https://…"
               className={inputClass}
             />
-            {errors.attachmentUrl && <p className="mt-1 text-xs text-[#B91C1C]">{errors.attachmentUrl}</p>}
+            {errors.attachmentUrl && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.attachmentUrl}</p>}
           </div>
 
-          <label className="sm:col-span-2 flex items-center gap-2.5 text-sm text-[#172B18] cursor-pointer pt-1">
+          <label className="sm:col-span-2 flex items-center gap-2.5 text-sm text-[#172B18] dark:text-[#EFF6F1] cursor-pointer pt-1">
             <input
               type="checkbox"
               checked={values.pinned}

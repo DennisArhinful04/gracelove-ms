@@ -4,9 +4,10 @@ import {
   BarChart3,
   Calendar,
   CalendarPlus,
-  CheckCircle2,
+  ClipboardCheck,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   Mail,
   Plus,
@@ -37,10 +38,11 @@ import {
   resolveEffectivePublicationStatus,
   resolveEligibleRecipients,
 } from '../../lib/eventAutomationUtils';
+import { isSafeHttpUrl } from '../../lib/googleFormsUtils';
 import { triggerHaptic } from '../../lib/haptics';
 import { EVENT_CATEGORIES } from '../../lib/phase34Utils';
 import { validateEventForm } from '../../lib/phase34Validation';
-import { canManageMembers, isHQAdmin } from '../../lib/rbac';
+import { canManageMembers, isHQAdmin, isSuperAdmin } from '../../lib/rbac';
 import { formatDateOnly } from '../../lib/utils';
 import type { FieldErrors } from '../../lib/validation';
 import {
@@ -55,6 +57,7 @@ import {
   processDeferredEmailQueue,
   upsertMemberNotificationPreference,
 } from '../../services/eventAutomationService';
+import { fetchEventRegistrationSummaries } from '../../services/eventRegistrationService';
 import { createEvent, updateEvent } from '../../services/phase3Service';
 import type {
   Branch,
@@ -69,6 +72,7 @@ import type {
   EventInvitation,
   EventNotificationCampaign,
   EventPublicationStatus,
+  EventRegistrationSummary,
   EventRSVP,
   Member,
   MemberNotificationPreferences,
@@ -81,6 +85,7 @@ import { EventAnalyticsPanel } from './EventAnalyticsPanel';
 import { EventEmailPreviewModal } from './EventEmailPreviewModal';
 import { EventFormModal } from './EventFormModal';
 import { EventPublishConfirmModal } from './EventPublishConfirmModal';
+import { EventRegistrationsPanel } from './EventRegistrationsPanel';
 
 interface EventsViewProps {
   church: Church | null;
@@ -95,7 +100,7 @@ interface EventsViewProps {
   onRefresh: () => Promise<void>;
 }
 
-type EventsTab = 'directory' | 'analytics' | 'preferences' | 'setup';
+type EventsTab = 'directory' | 'registrations' | 'analytics' | 'preferences' | 'setup';
 
 export function EventsView({
   church,
@@ -111,6 +116,7 @@ export function EventsView({
 }: EventsViewProps) {
   const canWrite = canManageMembers(profile);
   const hq = isHQAdmin(profile);
+  const superAdmin = isSuperAdmin(profile);
 
   const [tab, setTab] = useState<EventsTab>('directory');
   const [statusFilter, setStatusFilter] = useState<'all' | EventPublicationStatus>('all');
@@ -128,6 +134,8 @@ export function EventsView({
   const [emailQueue, setEmailQueue] = useState<EmailQueueItem[]>([]);
   const [dailyUsage, setDailyUsage] = useState<EmailUsageDaily | null>(null);
   const [processingQueue, setProcessingQueue] = useState(false);
+  const [regSummaries, setRegSummaries] = useState<Record<string, EventRegistrationSummary>>({});
+  const [selectedRegEventId, setSelectedRegEventId] = useState<string>('');
 
   // Email Preview state
   const [previewEvent, setPreviewEvent] = useState<ChurchEvent | null>(null);
@@ -177,6 +185,10 @@ export function EventsView({
       audienceMemberIds: [],
       scheduledPublishAt: '',
       notificationSettings: { ...DEFAULT_NOTIFICATION_SETTINGS },
+      googleFormUrl: '',
+      googleFormId: '',
+      requiresPayment: false,
+      registrationFeeGHS: '',
     };
   }, [defaultBranch, church?.contactEmail, church?.contactPhone, hq]);
 
@@ -184,7 +196,7 @@ export function EventsView({
 
   const loadAutomationData = useCallback(async () => {
     try {
-      const [statusRes, cmpRes, invRes, rsvpRes, prefRes, queueRes, usageRes] = await Promise.all([
+      const [statusRes, cmpRes, invRes, rsvpRes, prefRes, queueRes, usageRes, summaryRes] = await Promise.all([
         fetchEmailProviderStatus(),
         fetchEventCampaigns(profile),
         fetchEventInvitations(profile),
@@ -192,6 +204,7 @@ export function EventsView({
         fetchMemberNotificationPreferences(profile),
         fetchEmailQueue(profile),
         fetchEmailUsageDaily(getUtcDateKey()),
+        fetchEventRegistrationSummaries().catch(() => ({})),
       ]);
       setProviderStatus(statusRes);
       setCampaigns(cmpRes);
@@ -200,6 +213,7 @@ export function EventsView({
       setPreferences(prefRes);
       setEmailQueue(queueRes);
       setDailyUsage(usageRes);
+      setRegSummaries(summaryRes);
     } catch (err) {
       console.error('Failed loading event automation data:', err);
     }
@@ -281,6 +295,10 @@ export function EventsView({
         ...DEFAULT_NOTIFICATION_SETTINGS,
         ...(ev.notificationSettings || {}),
       },
+      googleFormUrl: ev.googleFormUrl || '',
+      googleFormId: ev.googleFormId || '',
+      requiresPayment: Boolean(ev.requiresPayment),
+      registrationFeeGHS: ev.registrationFeeGHS ? String(ev.registrationFeeGHS) : '',
     });
     setFormOpen(true);
   };
@@ -312,6 +330,10 @@ export function EventsView({
     audienceDepartmentIds: vals.audienceDepartmentIds,
     audienceMemberIds: vals.audienceMemberIds,
     notificationSettings: vals.notificationSettings,
+    googleFormUrl: vals.googleFormUrl.trim(),
+    googleFormId: vals.googleFormId.trim(),
+    requiresPayment: vals.requiresPayment,
+    registrationFeeGHS: vals.requiresPayment && vals.registrationFeeGHS ? Number(vals.registrationFeeGHS) : 0,
     calendarSequence: base?.calendarSequence || 0,
     createdBy: profile.uid,
     createdAt: base?.createdAt || null,
@@ -505,6 +527,10 @@ export function EventsView({
         ...DEFAULT_NOTIFICATION_SETTINGS,
         ...(ev.notificationSettings || {}),
       },
+      googleFormUrl: ev.googleFormUrl || '',
+      googleFormId: ev.googleFormId || '',
+      requiresPayment: Boolean(ev.requiresPayment),
+      registrationFeeGHS: ev.registrationFeeGHS ? String(ev.registrationFeeGHS) : '',
     };
     setPendingAction({ mode: 'publish', values: vals, existing: ev, changeSummary: [] });
   };
@@ -685,7 +711,7 @@ export function EventsView({
           { label: 'Events' },
         ]}
         title="Events"
-        description="Schedule programmes, publish targeted Brevo email invitations, track RSVPs, and share Google Calendar / .ics invites."
+        description="Schedule programmes, publish targeted event invitations, track RSVPs, and share Google Calendar / .ics invites."
         actions={
           canWrite ? (
             <Button onClick={openCreate}>
@@ -696,17 +722,17 @@ export function EventsView({
         }
       />
 
-      {/* Honest Brevo Status Banner */}
-      {providerStatus && !providerStatus.configured && (
-        <div className="rounded-xl border border-[#FEBF29] bg-[#FFF8E3] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Super Admin Only: Brevo Quota & Configuration Banner */}
+      {superAdmin && providerStatus && !providerStatus.configured && (
+        <div className="rounded-xl border border-[#FEBF29] dark:border-[#78590B] bg-[#FFF8E3] dark:bg-[#261E0A] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
-            <AlertTriangle className="h-4 w-4 text-[#8A6100] shrink-0 mt-0.5" />
+            <AlertTriangle className="h-4 w-4 text-[#8A6100] dark:text-[#FEBF29] shrink-0 mt-0.5" />
             <div>
-              <p className="text-xs font-semibold text-[#8A6100]">
-                Brevo Free Email Delivery Is Not Yet Operational
+              <p className="text-xs font-semibold text-[#8A6100] dark:text-[#FEBF29]">
+                Email Delivery Configuration Required
               </p>
-              <p className="text-xs text-[#8A6100]/90 mt-0.5">
-                Events, Google Calendar links, .ics downloads, and RSVPs are active. Configure <code>BREVO_API_KEY</code> and a verified <code>EMAIL_FROM_ADDRESS</code> to enable live sending (max 300/day free plan).
+              <p className="text-xs text-[#8A6100]/90 dark:text-[#FEBF29]/85 mt-0.5">
+                Events, Google Calendar links, .ics downloads, and RSVPs are active. Open Email Configuration to review server settings.
               </p>
             </div>
           </div>
@@ -716,36 +742,40 @@ export function EventsView({
         </div>
       )}
 
-      {/* Compact Brevo Free Quota Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {[
-          { label: 'Daily allowance', value: quotaSummary.dailyLimit, color: 'text-[#172B18]' },
-          { label: 'Emails sent', value: quotaSummary.sentToday, color: 'text-[#06602B]' },
-          {
-            label: 'Emails remaining',
-            value: quotaSummary.remainingToday,
-            color: quotaSummary.quotaExhausted ? 'text-[#B91C1C]' : 'text-[#06602B]',
-          },
-          {
-            label: 'Queued emails',
-            value: quotaSummary.queuedCount,
-            color: quotaSummary.queuedCount > 0 ? 'text-[#8A6100]' : 'text-[#172B18]',
-          },
-        ].map((stat) => (
-          <div key={stat.label} className="glc-card px-4 py-3 flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[#64748B]">{stat.label}</span>
-            <span className={`text-lg font-bold tabular-nums ${stat.color}`}>{stat.value}</span>
-          </div>
-        ))}
-      </div>
+      {superAdmin && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {[
+            { label: 'Daily allowance', value: quotaSummary.dailyLimit, color: 'text-[#172B18] dark:text-[#EFF6F1]' },
+            { label: 'Emails sent', value: quotaSummary.sentToday, color: 'text-[#06602B] dark:text-[#5EE094]' },
+            {
+              label: 'Emails remaining',
+              value: quotaSummary.remainingToday,
+              color: quotaSummary.quotaExhausted ? 'text-[#B91C1C] dark:text-[#FCA5A5]' : 'text-[#06602B] dark:text-[#5EE094]',
+            },
+            {
+              label: 'Queued emails',
+              value: quotaSummary.queuedCount,
+              color: quotaSummary.queuedCount > 0 ? 'text-[#8A6100] dark:text-[#FEBF29]' : 'text-[#172B18] dark:text-[#EFF6F1]',
+            },
+          ].map((stat) => (
+            <div key={stat.label} className="glc-card px-4 py-3 flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3]">{stat.label}</span>
+              <span className={`text-lg font-bold tabular-nums ${stat.color}`}>{stat.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Workspace Tabs */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-[#E2E8E2]">
+      <div className="flex flex-wrap items-center gap-1 border-b border-[#E2E8E2] dark:border-[#20372A]">
         {[
           { id: 'directory' as const, label: 'Events Directory', icon: Calendar },
+          { id: 'registrations' as const, label: 'Form & Payments', icon: ClipboardCheck },
           { id: 'analytics' as const, label: 'Communication Analytics', icon: BarChart3 },
           { id: 'preferences' as const, label: 'Email Preferences', icon: Mail },
-          { id: 'setup' as const, label: 'Email Configuration', icon: Settings2 },
+          ...(superAdmin
+            ? [{ id: 'setup' as const, label: 'Email Configuration', icon: Settings2 }]
+            : []),
         ].map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
@@ -759,8 +789,8 @@ export function EventsView({
               }}
               className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
                 active
-                  ? 'border-[#06602B] text-[#06602B]'
-                  : 'border-transparent text-[#64748B] hover:text-[#172B18]'
+                  ? 'border-[#06602B] dark:border-[#5EE094] text-[#06602B] dark:text-[#5EE094]'
+                  : 'border-transparent text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -783,7 +813,7 @@ export function EventsView({
                   className={`h-8 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                     statusFilter === st
                       ? 'bg-[#06602B] text-white border-[#06602B]'
-                      : 'bg-white text-[#64748B] border-[#E2E8E2] hover:text-[#172B18]'
+                      : 'bg-white dark:bg-[#101C15] text-[#64748B] dark:text-[#9BB0A3] border-[#E2E8E2] dark:border-[#264232] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
                   }`}
                 >
                   {st === 'all' ? 'All Events' : PUBLICATION_STATUS_LABELS[st]}
@@ -795,14 +825,14 @@ export function EventsView({
           {loading ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {[1, 2].map((n) => (
-                <div key={n} className="h-44 rounded-xl bg-white border border-[#E2E8E2] glc-shimmer" />
+                <div key={n} className="h-44 rounded-xl bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] glc-shimmer" />
               ))}
             </div>
           ) : filtered.length === 0 ? (
             <div className="glc-card p-12 text-center">
-              <Calendar className="h-6 w-6 text-[#06602B] mx-auto mb-2" />
-              <h2 className="text-base font-semibold text-[#172B18]">No matching events yet</h2>
-              <p className="mt-1 text-sm text-[#64748B]">
+              <Calendar className="h-6 w-6 text-[#06602B] dark:text-[#5EE094] mx-auto mb-2" />
+              <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">No matching events yet</h2>
+              <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
                 Create a draft or publish an upcoming service, conference, or branch programme.
               </p>
             </div>
@@ -827,56 +857,88 @@ export function EventsView({
                         <img
                           src={ev.posterUrl}
                           alt={ev.title}
-                          className="w-full h-32 object-cover rounded-lg border border-[#E2E8E2] mb-2"
+                          className="w-full h-32 object-cover rounded-lg border border-[#E2E8E2] dark:border-[#20372A] mb-2"
                         />
                       )}
                       <div className="flex items-start justify-between gap-2">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#06602B]">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#06602B] dark:text-[#5EE094]">
                           {ev.category}
                         </p>
                         <span
                           className={`text-xs font-semibold capitalize ${
                             pubStatus === 'published'
-                              ? 'text-[#06602B]'
+                              ? 'text-[#06602B] dark:text-[#5EE094]'
                               : pubStatus === 'cancelled'
-                              ? 'text-[#B91C1C]'
+                              ? 'text-[#B91C1C] dark:text-[#FCA5A5]'
                               : pubStatus === 'scheduled'
-                              ? 'text-[#8A6100]'
-                              : 'text-[#64748B]'
+                              ? 'text-[#8A6100] dark:text-[#FEBF29]'
+                              : 'text-[#64748B] dark:text-[#9BB0A3]'
                           }`}
                         >
                           {PUBLICATION_STATUS_LABELS[pubStatus]}
                         </span>
                       </div>
 
-                      <h2 className="text-base font-semibold text-[#172B18] leading-snug">
+                      <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1] leading-snug">
                         {ev.title}
                       </h2>
 
-                      <p className="text-xs text-[#64748B] tabular-nums">
+                      <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
                         {formatDateOnly(ev.startDate)} ·{' '}
                         {formatEventTimeWindow(ev.startTime, ev.endTime, ev.timezone)}
                       </p>
 
-                      <p className="text-xs text-[#64748B]">
+                      <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
                         {describeAudience(ev)}
                         {ev.venue ? ` · ${ev.venue}` : ''}
                       </p>
 
                       {ev.description && (
-                        <p className="text-xs text-[#172B18]/80 line-clamp-2 pt-0.5">
+                        <p className="text-xs text-[#172B18]/80 dark:text-[#EFF6F1]/80 line-clamp-2 pt-0.5">
                           {ev.description}
                         </p>
                       )}
 
                       {evRsvps.length > 0 && (
-                        <p className="text-[11px] font-medium text-[#06602B] tabular-nums pt-1">
+                        <p className="text-[11px] font-medium text-[#06602B] dark:text-[#5EE094] tabular-nums pt-1">
                           RSVPs: {attending} attending · {maybe} maybe
                         </p>
                       )}
+
+                      {(() => {
+                        const regSum = regSummaries[ev.id];
+                        const hasFormOrFee =
+                          Boolean(ev.googleFormUrl || ev.googleFormId || ev.requiresPayment) ||
+                          Boolean(regSum && regSum.totalCount > 0);
+                        if (!hasFormOrFee) return null;
+                        return (
+                          <div className="pt-1.5 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {(ev.googleFormUrl || ev.googleFormId) && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded bg-[#06602B]/10 dark:bg-[#06602B]/25 text-[#06602B] dark:text-[#5EE094] text-[10px] font-semibold">
+                                  Google Form Attached
+                                </span>
+                              )}
+                              {ev.requiresPayment && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded bg-[#FFF8E3] dark:bg-[#261E0A] text-[#8A6100] dark:text-[#FEBF29] text-[10px] font-semibold tabular-nums">
+                                  Fee: GH₵ {(ev.registrationFeeGHS || 0).toFixed(2)}
+                                </span>
+                              )}
+                            </div>
+                            {regSum && regSum.totalCount > 0 && (
+                              <p className="text-[11px] font-medium text-[#172B18] dark:text-[#EFF6F1] tabular-nums">
+                                {regSum.totalCount} registered ·{' '}
+                                <span className="text-[#06602B] dark:text-[#5EE094]">{regSum.paidCount} paid</span> ·{' '}
+                                <span className="text-[#B91C1C] dark:text-[#FCA5A5]">{regSum.unpaidCount} unpaid</span> ·{' '}
+                                {regSum.verifiedCount} verified
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
 
-                    <div className="pt-3 border-t border-[#E2E8E2] space-y-2">
+                    <div className="pt-3 border-t border-[#E2E8E2] dark:border-[#20372A] space-y-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <a
                           href={calUrl}
@@ -917,6 +979,32 @@ export function EventsView({
                         </Button>
                       </div>
 
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            triggerHaptic('light');
+                            setSelectedRegEventId(ev.id);
+                            setTab('registrations');
+                          }}
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5 text-[#06602B] dark:text-[#5EE094]" />
+                          Form &amp; Payments
+                        </Button>
+                        {ev.googleFormUrl && isSafeHttpUrl(ev.googleFormUrl) && (
+                          <a
+                            href={ev.googleFormUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-[11px] font-semibold text-[#172B18] dark:text-[#EFF6F1] hover:bg-[#F5F7F5] dark:hover:bg-[#182B20] transition-colors"
+                          >
+                            <ExternalLink className="h-3 w-3 text-[#06602B] dark:text-[#5EE094]" />
+                            Open Form
+                          </a>
+                        )}
+                      </div>
+
                       {canWrite && (hq || ev.branchId !== 'all') && (
                         <div className="flex flex-wrap items-center gap-1.5">
                           {(pubStatus === 'draft' || pubStatus === 'scheduled') && (
@@ -944,6 +1032,23 @@ export function EventsView({
         </div>
       )}
 
+      {/* TAB 1B: Google Form Responses, Payments & Verification */}
+      {tab === 'registrations' && (
+        <EventRegistrationsPanel
+          profile={profile}
+          events={events}
+          branches={branches}
+          selectedEventId={selectedRegEventId}
+          onSelectEventId={setSelectedRegEventId}
+          summaries={regSummaries}
+          onSummaryChanged={async () => {
+            const summaryRes = await fetchEventRegistrationSummaries().catch(() => ({}));
+            setRegSummaries(summaryRes);
+          }}
+          onEditEvent={canWrite ? openEdit : undefined}
+        />
+      )}
+
       {/* TAB 2: Communication Analytics */}
       {tab === 'analytics' && (
         <EventAnalyticsPanel
@@ -962,22 +1067,22 @@ export function EventsView({
       {/* TAB 3: Email Notification Preferences */}
       {tab === 'preferences' && (
         <div className="glc-card overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#E2E8E2]">
-            <h2 className="text-sm font-semibold text-[#172B18]">
+          <div className="px-5 py-4 border-b border-[#E2E8E2] dark:border-[#20372A]">
+            <h2 className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">
               Member Email Notification Preferences
             </h2>
-            <p className="text-xs text-[#64748B] mt-0.5">
+            <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5">
               Recipients opted out of a category are automatically excluded before dispatch.
             </p>
           </div>
           {membersWithEmail.length === 0 ? (
-            <p className="p-6 text-xs text-[#64748B]">
+            <p className="p-6 text-xs text-[#64748B] dark:text-[#9BB0A3]">
               No active members with registered email addresses yet. Add email addresses in the Members directory to manage preferences.
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#F5F7F5] text-[#64748B] border-b border-[#E2E8E2]">
+                <thead className="bg-[#F5F7F5] dark:bg-[#15241B] text-[#64748B] dark:text-[#9BB0A3] border-b border-[#E2E8E2] dark:border-[#20372A]">
                   <tr>
                     <th className="px-4 py-2.5 font-semibold">Member</th>
                     <th className="px-4 py-2.5 font-semibold">Email</th>
@@ -988,7 +1093,7 @@ export function EventsView({
                     <th className="px-4 py-2.5 font-semibold text-center">Unsubscribed</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8E2]">
+                <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                   {membersWithEmail.map((m) => {
                     const p = preferences.find((x) => x.memberId === m.id);
                     const vals = {
@@ -999,11 +1104,11 @@ export function EventsView({
                       unsubscribed: p?.unsubscribed ?? false,
                     };
                     return (
-                      <tr key={m.id} className="hover:bg-[#F5F7F5]/50">
-                        <td className="px-4 py-2.5 font-medium text-[#172B18]">
+                      <tr key={m.id} className="hover:bg-[#F5F7F5]/50 dark:hover:bg-[#15241B]/70">
+                        <td className="px-4 py-2.5 font-medium text-[#172B18] dark:text-[#EFF6F1]">
                           {m.firstName} {m.lastName}
                         </td>
-                        <td className="px-4 py-2.5 text-[#64748B]">{m.email}</td>
+                        <td className="px-4 py-2.5 text-[#64748B] dark:text-[#9BB0A3]">{m.email}</td>
                         {(
                           [
                             'eventNotifications',
@@ -1034,8 +1139,8 @@ export function EventsView({
         </div>
       )}
 
-      {/* TAB 4: Brevo Email Configuration & Free Quota Dashboard */}
-      {tab === 'setup' && (
+      {/* TAB 4: Super Admin Only Email Configuration */}
+      {superAdmin && tab === 'setup' && (
         <EmailConfigurationPanel
           church={church}
           profile={profile}

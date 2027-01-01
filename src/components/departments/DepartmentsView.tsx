@@ -61,10 +61,11 @@ interface DepartmentsViewProps {
   loading: boolean;
   onRefresh: () => Promise<void>;
   onOpenScheduler?: () => void;
+  onNavigatePipeline?: () => void;
 }
 
 const inputClass =
-  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5]';
+  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25 focus:border-[#06602B] dark:focus:border-[#5EE094] disabled:bg-[#F5F7F5] dark:disabled:bg-[#15241B]';
 
 export function DepartmentsView({
   profile,
@@ -76,6 +77,7 @@ export function DepartmentsView({
   loading,
   onRefresh,
   onOpenScheduler,
+  onNavigatePipeline,
 }: DepartmentsViewProps) {
   const allowed = canViewDepartments(profile);
   const canWrite = canManageMembers(profile);
@@ -313,13 +315,13 @@ export function DepartmentsView({
           description="Department coordination and ministry rosters."
         />
         <div className="glc-card p-10 text-center max-w-2xl">
-          <div className="mx-auto mb-3 h-11 w-11 rounded-full bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+          <div className="mx-auto mb-3 h-11 w-11 rounded-full bg-[#ECF4EF] dark:bg-[#172B1F] text-[#06602B] dark:text-[#5EE094] flex items-center justify-center">
             <Shield className="h-5 w-5" />
           </div>
-          <h2 className="text-base font-semibold text-[#172B18]">
+          <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
             Restricted Module
           </h2>
-          <p className="mt-1.5 text-sm text-[#64748B] leading-relaxed">
+          <p className="mt-1.5 text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">
             Department coordination is not available for Financial Secretary accounts in accordance with role separation controls.
           </p>
         </div>
@@ -362,14 +364,14 @@ export function DepartmentsView({
         }
       />
 
-      <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2]">
+      <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A]">
         <button
           type="button"
           onClick={() => setActiveTab('roster')}
           className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
             activeTab === 'roster'
-              ? 'bg-white text-[#06602B] shadow-xs'
-              : 'text-[#64748B] hover:text-[#172B18]'
+              ? 'bg-white dark:bg-[#101C15] text-[#06602B] dark:text-[#5EE094] shadow-xs'
+              : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
           }`}
         >
           <Building2 className="h-3.5 w-3.5" />
@@ -380,8 +382,8 @@ export function DepartmentsView({
           onClick={() => setActiveTab('reports')}
           className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
             activeTab === 'reports'
-              ? 'bg-white text-[#06602B] shadow-xs'
-              : 'text-[#64748B] hover:text-[#172B18]'
+              ? 'bg-white dark:bg-[#101C15] text-[#06602B] dark:text-[#5EE094] shadow-xs'
+              : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
           }`}
         >
           <FileText className="h-3.5 w-3.5" />
@@ -399,16 +401,16 @@ export function DepartmentsView({
       ) : loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="h-44 rounded-xl bg-white border border-[#E2E8E2] animate-pulse" />
+            <div key={n} className="h-44 rounded-xl bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] animate-pulse" />
           ))}
         </div>
       ) : filtered.length === 0 ? (
         <div className="glc-card p-12 text-center">
-          <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+          <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] dark:bg-[#172B1F] text-[#06602B] dark:text-[#5EE094] flex items-center justify-center">
             <Building2 className="h-5 w-5" />
           </div>
-          <h2 className="text-base font-semibold text-[#172B18]">No departments configured yet</h2>
-          <p className="mt-1 text-sm text-[#64748B]">
+          <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">No departments configured yet</h2>
+          <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
             Create departments per branch and assign registered members to ministries.
           </p>
         </div>
@@ -421,39 +423,58 @@ export function DepartmentsView({
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-xs text-[#64748B] truncate">
+                      <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] truncate">
                         {dept.category} · {branchName(dept.branchId)}
                       </p>
-                      <h2 className="mt-0.5 text-base font-semibold text-[#172B18] truncate">
+                      <h2 className="mt-0.5 text-base font-semibold text-[#172B18] dark:text-[#EFF6F1] truncate">
                         {dept.name}
                       </h2>
                     </div>
                     <span
                       className={`text-xs font-semibold capitalize shrink-0 ${
-                        dept.status === 'active' ? 'text-[#06602B]' : 'text-[#64748B]'
+                        dept.status === 'active'
+                          ? 'text-[#06602B] dark:text-[#5EE094]'
+                          : 'text-[#64748B] dark:text-[#9BB0A3]'
                       }`}
                     >
                       {dept.status}
                     </span>
                   </div>
 
-                  <dl className="mt-3 pt-3 border-t border-[#E2E8E2] space-y-1.5 text-xs">
+                  <dl className="mt-3 pt-3 border-t border-[#E2E8E2] dark:border-[#20372A] space-y-1.5 text-xs">
                     <div className="flex justify-between gap-2">
-                      <dt className="text-[#64748B]">Leader</dt>
-                      <dd className="text-[#172B18] font-medium truncate">{dept.leaderName || 'Unassigned'}</dd>
+                      <dt className="text-[#64748B] dark:text-[#9BB0A3]">Leader</dt>
+                      <dd className="text-[#172B18] dark:text-[#EFF6F1] font-medium truncate">{dept.leaderName || 'Unassigned'}</dd>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <dt className="text-[#64748B]">Schedule</dt>
-                      <dd className="text-[#172B18] font-medium truncate">{dept.meetingSchedule || 'Not set'}</dd>
+                      <dt className="text-[#64748B] dark:text-[#9BB0A3]">Schedule</dt>
+                      <dd className="text-[#172B18] dark:text-[#EFF6F1] font-medium truncate">{dept.meetingSchedule || 'Not set'}</dd>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <dt className="text-[#64748B]">Assigned Members</dt>
-                      <dd className="text-[#06602B] font-semibold tabular-nums">{deptMembers.length}</dd>
+                      <dt className="text-[#64748B] dark:text-[#9BB0A3]">Assigned Members</dt>
+                      <dd className="text-[#06602B] dark:text-[#5EE094] font-semibold tabular-nums">{deptMembers.length}</dd>
                     </div>
                   </dl>
+
+                  {dept.name.toLowerCase().includes('new convert') && (
+                    <div className="mt-3 p-2.5 rounded-lg bg-[#ECF4EF] dark:bg-[#172B1F] border border-[#06602B]/20 dark:border-[#264232] text-xs space-y-1.5">
+                      <p className="font-semibold text-[#06602B] dark:text-[#5EE094] flex items-center gap-1.5">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Spiritual Growth &amp; Pipeline Hub
+                      </p>
+                      <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
+                        Universal pipeline tracking for new convert intake, water baptism, foundation class, and mentorship.
+                      </p>
+                      {onNavigatePipeline && (
+                        <Button variant="outline" size="sm" className="w-full mt-1 bg-white dark:bg-[#101C15]" onClick={onNavigatePipeline}>
+                          Open Spiritual Pipeline View
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#E2E8E2]">
+                <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#E2E8E2] dark:border-[#20372A]">
                   {canRollCall && (
                     <Button variant="outline" size="sm" onClick={() => openRollCall(dept)}>
                       <ClipboardCheck className="h-3.5 w-3.5" />
@@ -475,7 +496,7 @@ export function DepartmentsView({
                         size="sm"
                         onClick={() => setDeleteTarget(dept)}
                         aria-label={`Delete ${dept.name}`}
-                        className="text-[#B91C1C] hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                        className="text-[#B91C1C] dark:text-[#FCA5A5] hover:bg-[#FEF2F2] dark:hover:bg-[#2A1415] hover:text-[#991B1B] dark:hover:text-[#FECACA]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Delete
@@ -506,7 +527,7 @@ export function DepartmentsView({
       >
         <form id="glc-dept-form" onSubmit={(e) => void handleSave(e)} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Branch *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Branch *</label>
             <select
               disabled={Boolean(editing)}
               value={values.branchId}
@@ -519,7 +540,7 @@ export function DepartmentsView({
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Department Name *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Department Name *</label>
             <input
               type="text"
               value={values.name}
@@ -530,7 +551,7 @@ export function DepartmentsView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Category</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Category</label>
               <select
                 value={values.category}
                 onChange={(e) => setValues((p) => ({ ...p, category: e.target.value }))}
@@ -542,7 +563,7 @@ export function DepartmentsView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Status</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Status</label>
               <select
                 value={values.status}
                 onChange={(e) => setValues((p) => ({ ...p, status: e.target.value as DepartmentStatus }))}
@@ -554,7 +575,7 @@ export function DepartmentsView({
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Leader Name</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Leader Name</label>
             <input
               type="text"
               value={values.leaderName}
@@ -563,7 +584,7 @@ export function DepartmentsView({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Meeting Schedule</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Meeting Schedule</label>
             <input
               type="text"
               value={values.meetingSchedule}
@@ -573,12 +594,12 @@ export function DepartmentsView({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Description</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Description</label>
             <textarea
               rows={2}
               value={values.description}
               onChange={(e) => setValues((p) => ({ ...p, description: e.target.value }))}
-              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] text-sm focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25"
             />
           </div>
         </form>
@@ -622,12 +643,12 @@ export function DepartmentsView({
               Assign Member
             </Button>
 
-            <div className="border-t border-[#E2E8E2] pt-4">
-              <p className="text-xs font-semibold text-[#64748B] mb-2">Current Roster</p>
+            <div className="border-t border-[#E2E8E2] dark:border-[#20372A] pt-4">
+              <p className="text-xs font-semibold text-[#64748B] dark:text-[#9BB0A3] mb-2">Current Roster</p>
               {memberships.filter((mm) => mm.departmentId === assignDept.id).length === 0 ? (
-                <p className="text-xs text-[#64748B]">No members assigned yet.</p>
+                <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">No members assigned yet.</p>
               ) : (
-                <ul className="divide-y divide-[#E2E8E2]">
+                <ul className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                   {memberships
                     .filter((mm) => mm.departmentId === assignDept.id)
                     .map((mm) => {
@@ -642,15 +663,15 @@ export function DepartmentsView({
                               size="sm"
                             />
                             <div className="min-w-0">
-                              <p className="font-medium text-[#172B18] truncate">{mm.memberName}</p>
-                              {mm.roleLabel && <p className="text-xs text-[#64748B] truncate">{mm.roleLabel}</p>}
+                              <p className="font-medium text-[#172B18] dark:text-[#EFF6F1] truncate">{mm.memberName}</p>
+                              {mm.roleLabel && <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] truncate">{mm.roleLabel}</p>}
                             </div>
                           </div>
                           <button
                             type="button"
                             onClick={() => void handleRemoveMembership(mm.id)}
                             aria-label={`Remove ${mm.memberName}`}
-                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#B91C1C] cursor-pointer shrink-0"
+                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#FEF2F2] dark:hover:bg-[#2A1415] hover:text-[#B91C1C] dark:hover:text-[#FCA5A5] cursor-pointer shrink-0"
                           >
                             <UserMinus className="h-4 w-4" />
                           </button>
@@ -689,7 +710,7 @@ export function DepartmentsView({
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-[#172B18] mb-1">Meeting Date</label>
+                <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Meeting Date</label>
                 <input
                   type="date"
                   value={rollCallDate}
@@ -698,7 +719,7 @@ export function DepartmentsView({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#172B18] mb-1">Service / Meeting</label>
+                <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Service / Meeting</label>
                 <input
                   type="text"
                   value={rollCallTitle}
@@ -709,11 +730,11 @@ export function DepartmentsView({
             </div>
 
             {memberships.filter((mm) => mm.departmentId === rollCallDept.id).length === 0 ? (
-              <p className="text-xs text-[#64748B] py-6 text-center">
+              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] py-6 text-center">
                 No members are assigned to this department yet. Add members to take roll call.
               </p>
             ) : (
-              <ul className="divide-y divide-[#E2E8E2] border border-[#E2E8E2] rounded-xl overflow-hidden">
+              <ul className="divide-y divide-[#E2E8E2] dark:divide-[#20372A] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl overflow-hidden">
                 {memberships
                   .filter((mm) => mm.departmentId === rollCallDept.id)
                   .map((mm) => {
@@ -722,7 +743,7 @@ export function DepartmentsView({
                     return (
                       <li
                         key={mm.id}
-                        className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white"
+                        className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white dark:bg-[#101C15]"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <UserAvatar
@@ -732,11 +753,11 @@ export function DepartmentsView({
                             size="sm"
                           />
                           <div className="min-w-0">
-                            <p className="text-sm font-medium text-[#172B18] truncate">{mm.memberName}</p>
-                            {mm.roleLabel && <p className="text-xs text-[#64748B]">{mm.roleLabel}</p>}
+                            <p className="text-sm font-medium text-[#172B18] dark:text-[#EFF6F1] truncate">{mm.memberName}</p>
+                            {mm.roleLabel && <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">{mm.roleLabel}</p>}
                           </div>
                         </div>
-                        <div className="inline-flex rounded-full border border-[#E2E8E2] p-0.5 bg-[#F5F7F5] shrink-0">
+                        <div className="inline-flex rounded-full border border-[#E2E8E2] dark:border-[#20372A] p-0.5 bg-[#F5F7F5] dark:bg-[#15241B] shrink-0">
                           {(['present', 'absent', 'excused'] as const).map((st) => {
                             const active = current === st;
                             const activeStyle =
@@ -753,7 +774,7 @@ export function DepartmentsView({
                                   setRollCallMarks((prev) => ({ ...prev, [mm.memberId]: st }))
                                 }
                                 className={`px-3 py-1 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
-                                  active ? activeStyle : 'text-[#475569] hover:text-[#172B18]'
+                                  active ? activeStyle : 'text-[#475569] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
                                 }`}
                               >
                                 {st}
@@ -802,18 +823,18 @@ export function DepartmentsView({
           const assignedCount = memberships.filter((mm) => mm.departmentId === deleteTarget.id).length;
           return (
             <div className="space-y-3">
-              <div className="flex items-start gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-sm text-[#991B1B]">
+              <div className="flex items-start gap-3 rounded-xl border border-[#FECACA] dark:border-[#5C2022] bg-[#FEF2F2] dark:bg-[#2A1415] p-3.5 text-sm text-[#991B1B] dark:text-[#FCA5A5]">
                 <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <p className="font-semibold">This action permanently removes the department.</p>
-                  <p className="text-xs leading-relaxed text-[#7F1D1D]">
+                  <p className="text-xs leading-relaxed text-[#7F1D1D] dark:text-[#FECACA]/90">
                     <strong>{deleteTarget.name}</strong> ({branchName(deleteTarget.branchId)}) has{' '}
                     <strong>{assignedCount}</strong> assigned member{assignedCount === 1 ? '' : 's'}.
                     Its roster assignments, department reports, and scheduled department emails will be deleted.
                   </p>
                 </div>
               </div>
-              <p className="text-xs text-[#64748B]">
+              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
                 Member profiles themselves remain safely intact in the branch directory.
               </p>
             </div>

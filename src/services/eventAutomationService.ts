@@ -271,7 +271,7 @@ export async function sendTestEventEmail(args: {
     return {
       accepted: false,
       code: data.code,
-      error: data.error || 'Could not send test email via Brevo.',
+      error: data.error || 'Could not send test email.',
     };
   }
   return {
@@ -669,7 +669,7 @@ export async function executeEventCampaign(args: {
       status: 'awaiting_provider',
       provider: 'none',
       queuedCount: args.recipients.length,
-      notes: 'Brevo is not configured yet (BREVO_API_KEY and EMAIL_FROM_ADDRESS missing). All recipients preserved in queue.',
+      notes: 'Email delivery is not configured yet. All recipients preserved in queue.',
       completedAt: new Date().toISOString(),
     });
     for (const m of args.recipients) {
@@ -704,7 +704,7 @@ export async function executeEventCampaign(args: {
         priorityRank,
         status: 'awaiting_provider',
         attempts: 0,
-        lastError: 'Awaiting BREVO_API_KEY and EMAIL_FROM_ADDRESS',
+        lastError: 'Awaiting email configuration',
         changeSummary: args.changeSummary || [],
         scheduledAfter: nowIso,
         queuedAt: nowIso,
@@ -732,7 +732,7 @@ export async function executeEventCampaign(args: {
       queuedCount: args.recipients.length,
       failedCount: 0,
       message:
-        'Event saved and all recipients queued safely as awaiting Brevo configuration. No emails were sent yet.',
+        'Event saved and all recipients queued for delivery once email sending is configured.',
     };
   }
 
@@ -750,7 +750,7 @@ export async function executeEventCampaign(args: {
       acceptedCount: 0,
       queuedCount: 0,
       failedCount: args.recipients.length,
-      message: data.error || 'Failed to dispatch Brevo invitation campaign.',
+      message: data.error || 'Failed to dispatch event invitation campaign.',
     };
   }
 
@@ -778,7 +778,7 @@ export async function executeEventCampaign(args: {
     queuedCount,
     notes:
       queuedCount > 0
-        ? `Brevo 300/day free quota reached. ${queuedCount} recipient(s) preserved in priority queue for ${data.nextResetAt || nextResetAt}.`
+        ? `Daily sending capacity reached. ${queuedCount} recipient(s) preserved in queue for ${data.nextResetAt || nextResetAt}.`
         : '',
     completedAt: new Date().toISOString(),
   });
@@ -864,10 +864,10 @@ export async function executeEventCampaign(args: {
     failedCount,
     message:
       queuedCount > 0
-        ? `Brevo accepted ${acceptedCount} email(s). ${queuedCount} remaining email(s) were safely queued because the 300/day free allowance was reached.`
+        ? `Sent ${acceptedCount} email(s). ${queuedCount} remaining email(s) were queued for scheduled delivery.`
         : failedCount === 0
-        ? `${acceptedCount} message(s) accepted by Brevo. Delivery confirmation updates automatically via webhook.`
-        : `${acceptedCount} accepted by Brevo, ${failedCount} failed. Check the delivery log for details.`,
+        ? `${acceptedCount} invitation email(s) sent.`
+        : `${acceptedCount} sent, ${failedCount} could not be delivered.`,
   };
 }
 

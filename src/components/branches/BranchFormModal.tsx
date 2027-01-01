@@ -30,7 +30,7 @@ const EMPTY_VALUES: BranchFormValues = {
 };
 
 const inputClass =
-  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5] disabled:text-[#64748B] transition-colors';
+  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#15241B] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5] dark:disabled:bg-[#0D1711] disabled:text-[#64748B] dark:disabled:text-[#7D9587] transition-colors';
 
 export function BranchFormModal({
   open,
@@ -164,7 +164,7 @@ export function BranchFormModal({
         {formError && (
           <div
             role="alert"
-            className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]"
+            className="rounded-lg border border-[#FECACA] dark:border-[#5C2022] bg-[#FEF2F2] dark:bg-[#2A1415] px-4 py-3 text-sm text-[#B91C1C] dark:text-[#FCA5A5]"
           >
             {formError}
           </div>
@@ -172,15 +172,15 @@ export function BranchFormModal({
 
         {/* Section 1: Identity & Status */}
         <section className="space-y-4">
-          <div className="border-b border-[#E2E8E2] pb-2">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B]">
+          <div className="border-b border-[#E2E8E2] dark:border-[#20372A] pb-2">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B] dark:text-[#5EE094]">
               1. Identity & Status
             </h3>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="branch-name" className="block text-xs font-medium text-[#172B18] mb-1.5">
-                Branch Name <span className="text-[#B91C1C]">*</span>
+              <label htmlFor="branch-name" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
+                Branch Name <span className="text-[#B91C1C] dark:text-[#FCA5A5]">*</span>
               </label>
               <input
                 id="branch-name"
@@ -192,12 +192,12 @@ export function BranchFormModal({
                 placeholder="e.g. Accra Central Branch"
                 className={inputClass}
               />
-              {errors.name && <p className="mt-1 text-xs text-[#B91C1C]">{errors.name}</p>}
+              {errors.name && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.name}</p>}
             </div>
 
             <div>
-              <label htmlFor="branch-code" className="block text-xs font-medium text-[#172B18] mb-1.5">
-                Branch Code <span className="text-[#B91C1C]">*</span>
+              <label htmlFor="branch-code" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
+                Branch Code <span className="text-[#B91C1C] dark:text-[#FCA5A5]">*</span>
               </label>
               <input
                 id="branch-code"
@@ -213,16 +213,16 @@ export function BranchFormModal({
                 className={inputClass}
               />
               {errors.code ? (
-                <p className="mt-1 text-xs text-[#B91C1C]">{errors.code}</p>
+                <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.code}</p>
               ) : (
-                <p className="mt-1 text-[11px] text-[#64748B]">
+                <p className="mt-1 text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
                   Automatically generated from name or custom uppercase code.
                 </p>
               )}
             </div>
 
             <div>
-              <label htmlFor="branch-status" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-status" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Branch Status
               </label>
               <select
@@ -238,11 +238,11 @@ export function BranchFormModal({
                 <option value="inactive">Inactive</option>
                 <option value="archived">Archived</option>
               </select>
-              {errors.status && <p className="mt-1 text-xs text-[#B91C1C]">{errors.status}</p>}
+              {errors.status && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.status}</p>}
             </div>
 
             <div>
-              <label htmlFor="branch-opening-date" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-opening-date" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Opening Date
               </label>
               <input
@@ -254,7 +254,7 @@ export function BranchFormModal({
                 className={inputClass}
               />
               {errors.openingDate && (
-                <p className="mt-1 text-xs text-[#B91C1C]">{errors.openingDate}</p>
+                <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.openingDate}</p>
               )}
             </div>
           </div>
@@ -262,14 +262,14 @@ export function BranchFormModal({
 
         {/* Section 2: Location & Contact */}
         <section className="space-y-4">
-          <div className="border-b border-[#E2E8E2] pb-2">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B]">
+          <div className="border-b border-[#E2E8E2] dark:border-[#20372A] pb-2">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B] dark:text-[#5EE094]">
               2. Location & Contact
             </h3>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="branch-location" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-location" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Branch Location / Area
               </label>
               <input
@@ -280,11 +280,11 @@ export function BranchFormModal({
                 placeholder="City or neighbourhood (optional)"
                 className={inputClass}
               />
-              {errors.location && <p className="mt-1 text-xs text-[#B91C1C]">{errors.location}</p>}
+              {errors.location && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.location}</p>}
             </div>
 
             <div>
-              <label htmlFor="branch-address" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-address" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Physical Address
               </label>
               <input
@@ -295,11 +295,11 @@ export function BranchFormModal({
                 placeholder="Street, landmark, or digital address"
                 className={inputClass}
               />
-              {errors.address && <p className="mt-1 text-xs text-[#B91C1C]">{errors.address}</p>}
+              {errors.address && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.address}</p>}
             </div>
 
             <div>
-              <label htmlFor="branch-phone" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-phone" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Contact Telephone
               </label>
               <input
@@ -311,12 +311,12 @@ export function BranchFormModal({
                 className={inputClass}
               />
               {errors.contactNumber && (
-                <p className="mt-1 text-xs text-[#B91C1C]">{errors.contactNumber}</p>
+                <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.contactNumber}</p>
               )}
             </div>
 
             <div>
-              <label htmlFor="branch-email" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-email" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Branch Email
               </label>
               <input
@@ -327,21 +327,21 @@ export function BranchFormModal({
                 placeholder="branch@example.org"
                 className={inputClass}
               />
-              {errors.email && <p className="mt-1 text-xs text-[#B91C1C]">{errors.email}</p>}
+              {errors.email && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.email}</p>}
             </div>
           </div>
         </section>
 
         {/* Section 3: Leadership & Notes */}
         <section className="space-y-4">
-          <div className="border-b border-[#E2E8E2] pb-2">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B]">
+          <div className="border-b border-[#E2E8E2] dark:border-[#20372A] pb-2">
+            <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B] dark:text-[#5EE094]">
               3. Leadership & Notes
             </h3>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="branch-pastor" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-pastor" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Branch Pastor
               </label>
               <input
@@ -353,12 +353,12 @@ export function BranchFormModal({
                 className={inputClass}
               />
               {errors.pastorName && (
-                <p className="mt-1 text-xs text-[#B91C1C]">{errors.pastorName}</p>
+                <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.pastorName}</p>
               )}
             </div>
 
             <div>
-              <label htmlFor="branch-admin" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-admin" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Branch Administrator
               </label>
               <input
@@ -370,12 +370,12 @@ export function BranchFormModal({
                 className={inputClass}
               />
               {errors.adminName && (
-                <p className="mt-1 text-xs text-[#B91C1C]">{errors.adminName}</p>
+                <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.adminName}</p>
               )}
             </div>
 
             <div className="sm:col-span-2">
-              <label htmlFor="branch-logo-url" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-logo-url" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Optional Branch Image URL
               </label>
               <input
@@ -387,11 +387,11 @@ export function BranchFormModal({
                 placeholder="https://... (optional)"
                 className={inputClass}
               />
-              {errors.logoUrl && <p className="mt-1 text-xs text-[#B91C1C]">{errors.logoUrl}</p>}
+              {errors.logoUrl && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.logoUrl}</p>}
             </div>
 
             <div className="sm:col-span-2">
-              <label htmlFor="branch-notes" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="branch-notes" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Administrative Notes
               </label>
               <textarea
@@ -400,9 +400,9 @@ export function BranchFormModal({
                 value={values.notes}
                 onChange={(e) => setValues((p) => ({ ...p, notes: e.target.value }))}
                 placeholder="Optional service notes or administrative instructions…"
-                className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                className="w-full px-3 py-2.5 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#15241B] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
               />
-              {errors.notes && <p className="mt-1 text-xs text-[#B91C1C]">{errors.notes}</p>}
+              {errors.notes && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.notes}</p>}
             </div>
           </div>
         </section>

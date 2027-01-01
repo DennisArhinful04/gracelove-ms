@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -11,8 +12,14 @@ import {
 } from 'firebase/firestore';
 import { CHURCH_ID } from '../lib/constants';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { computeAttendanceTotal, generateMemberCode } from '../lib/phase34Utils';
-import { isActiveAccount, isHQViewer } from '../lib/rbac';
+import {
+  computeAttendanceTotal,
+  generateMemberCode,
+  isNewConvertsDepartment,
+  makeNewConvertsDepartmentId,
+  NEW_CONVERTS_DEPARTMENT_NAME,
+} from '../lib/phase34Utils';
+import { canViewDepartments, isActiveAccount, isHQViewer } from '../lib/rbac';
 import type {
   AttendanceSession,
   AttendanceSessionFormValues,
@@ -378,6 +385,25 @@ export async function fetchMemberTransfers(user: UserProfile): Promise<MemberTra
 // ------------------------------------------------------------------
 
 export async function fetchDepartments(user: UserProfile): Promise<Department[]> {
+  if (!isActiveAccount(user)) return [];
+  if (!canViewDepartments(user)) {
+    const branchIds = Array.from(new Set(user.branchIds.filter(Boolean))).slice(0, 30);
+    if (branchIds.length === 0) return [];
+    const results: Department[] = [];
+    for (const branchId of branchIds) {
+      const deptId = makeNewConvertsDepartmentId(branchId);
+      try {
+        const snap = await getDoc(doc(db, 'departments', deptId));
+        if (snap.exists()) {
+          results.push(snap.data() as Department);
+        }
+      } catch {
+        // Virtual fallback handled in DepartmentsView if document is not yet seeded or accessible
+      }
+    }
+    return results.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   const q = buildBranchScopedQuery('departments', user, 150);
   if (!q) return [];
   try {
@@ -452,6 +478,9 @@ export async function deleteDepartment(
   dept: Department,
   memberships: DepartmentMembership[] = []
 ): Promise<void> {
+  if (isNewConvertsDepartment(dept)) {
+    throw new Error(`The default ${NEW_CONVERTS_DEPARTMENT_NAME} department cannot be deleted.`);
+  }
   // 1. Cascade delete department rows (reports, memberships, scheduled emails, department) from Cloud SQL
   const token = await auth.currentUser?.getIdToken();
   const resp = await fetch(
@@ -500,6 +529,29 @@ export async function deleteDepartment(
 export async function fetchDepartmentMemberships(
   user: UserProfile
 ): Promise<DepartmentMembership[]> {
+  if (!isActiveAccount(user)) return [];
+  if (!canViewDepartments(user)) {
+    const branchIds = Array.from(new Set(user.branchIds.filter(Boolean))).slice(0, 30);
+    if (branchIds.length === 0) return [];
+    const results: DepartmentMembership[] = [];
+    for (const branchId of branchIds) {
+      const newConvertsId = makeNewConvertsDepartmentId(branchId);
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'departmentMemberships'),
+            where('departmentId', '==', newConvertsId),
+            limit(250)
+          )
+        );
+        results.push(...snap.docs.map((d) => d.data() as DepartmentMembership));
+      } catch {
+        // Ignore if branch has not seeded New Converts memberships yet
+      }
+    }
+    return results;
+  }
+
   const q = buildBranchScopedQuery('departmentMemberships', user, 300);
   if (!q) return [];
   try {
@@ -851,8 +903,22 @@ export async function convertVisitorToMember(
     updatedAt: serverTimestamp(),
   };
 
+  const newConvertsDeptId = makeNewConvertsDepartmentId(visitor.branchId);
+  const newConvertMembershipId = `${newConvertsDeptId}_${memberId}`;
+
   const batch = writeBatch(db);
   batch.set(doc(db, 'members', memberId), memberPayload);
+  batch.set(doc(db, 'departmentMemberships', newConvertMembershipId), {
+    id: newConvertMembershipId,
+    churchId: CHURCH_ID,
+    branchId: visitor.branchId,
+    departmentId: newConvertsDeptId,
+    memberId,
+    memberName: `${firstName} ${lastName}`.trim().slice(0, 120),
+    roleLabel: 'New Convert',
+    createdBy: actor.uid,
+    createdAt: serverTimestamp(),
+  });
   batch.update(doc(db, 'visitors', visitor.id), {
     status: 'converted',
     convertedMemberId: memberId,
@@ -866,7 +932,7 @@ export async function convertVisitorToMember(
       'visitor_converted',
       'visitor',
       visitor.id,
-      `Converted visitor ${visitor.fullName} into member ${memberCode}.`
+      `Converted visitor ${visitor.fullName} into member ${memberCode} and enrolled in ${NEW_CONVERTS_DEPARTMENT_NAME}.`
     )
   );
   try {
@@ -973,6 +1039,12 @@ export async function createEvent(
       rsvpDeadline: (values.notificationSettings.rsvpDeadline || '').trim(),
       replyToEmail: (values.notificationSettings.replyToEmail || '').trim(),
     },
+    googleFormUrl: (values.googleFormUrl || '').trim().slice(0, 500),
+    googleFormId: (values.googleFormId || '').trim().slice(0, 120),
+    requiresPayment: Boolean(values.requiresPayment),
+    registrationFeeGHS: values.requiresPayment
+      ? Math.max(0, Math.round((Number(values.registrationFeeGHS || 0) + Number.EPSILON) * 100) / 100)
+      : 0,
     calendarSequence: 0,
     createdBy: actor.uid,
     createdAt: serverTimestamp(),
@@ -1051,6 +1123,12 @@ export async function updateEvent(
       rsvpDeadline: (values.notificationSettings.rsvpDeadline || '').trim(),
       replyToEmail: (values.notificationSettings.replyToEmail || '').trim(),
     },
+    googleFormUrl: (values.googleFormUrl || '').trim().slice(0, 500),
+    googleFormId: (values.googleFormId || '').trim().slice(0, 120),
+    requiresPayment: Boolean(values.requiresPayment),
+    registrationFeeGHS: values.requiresPayment
+      ? Math.max(0, Math.round((Number(values.registrationFeeGHS || 0) + Number.EPSILON) * 100) / 100)
+      : 0,
     calendarSequence: nextSequence,
     lastChangeSummary: options?.changeSummary || event.lastChangeSummary || [],
     updatedAt: serverTimestamp(),

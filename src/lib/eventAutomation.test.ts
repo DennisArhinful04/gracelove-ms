@@ -421,6 +421,10 @@ test('detectSignificantEventChanges ignores minor tweaks and flags date/time/ven
       notifyOnUpdate: true,
       rsvpRequired: false,
     },
+    googleFormUrl: '',
+    googleFormId: '',
+    requiresPayment: false,
+    registrationFeeGHS: '',
   };
   assert.deepEqual(detectSignificantEventChanges(prev, baseNext), []);
   const changed = detectSignificantEventChanges(prev, {
@@ -518,6 +522,10 @@ test('validateEventForm rejects unsafe poster URLs and invalid single-day time r
       notifyOnUpdate: true,
       rsvpRequired: false,
     },
+    googleFormUrl: '',
+    googleFormId: '',
+    requiresPayment: false,
+    registrationFeeGHS: '',
   });
   assert.ok(errs.posterUrl);
   assert.ok(errs.endTime);

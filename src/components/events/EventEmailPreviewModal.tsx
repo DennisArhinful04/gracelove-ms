@@ -8,6 +8,7 @@ import {
   generateIcsContent,
 } from '../../lib/calendarUtils';
 import { buildEventEmailHtml } from '../../lib/eventEmailTemplate';
+import { isSuperAdmin } from '../../lib/rbac';
 import { sendTestEventEmail } from '../../services/eventAutomationService';
 import type {
   Church,
@@ -85,9 +86,9 @@ export function EventEmailPreviewModal({
         branchName,
       });
       if (result.accepted) {
-        toast.success(`Test preview accepted by Brevo for ${testEmail.trim()}.`);
+        toast.success(`Test preview email sent to ${testEmail.trim()}.`);
       } else {
-        toast.error(result.error || 'Could not send test email via Brevo.');
+        toast.error(result.error || 'Could not send test email.');
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Test email request failed.');
@@ -129,27 +130,29 @@ export function EventEmailPreviewModal({
     >
       <div className="space-y-4">
         {providerStatus && !providerStatus.configured && (
-          <div className="rounded-lg border border-[#FEBF29] bg-[#FFF8E3] px-3.5 py-2.5 flex items-start gap-2.5">
-            <AlertTriangle className="h-4 w-4 text-[#8A6100] shrink-0 mt-0.5" />
-            <p className="text-xs text-[#8A6100] leading-relaxed">
-              {providerStatus.message}
+          <div className="rounded-lg border border-[#FEBF29] dark:border-[#78590B] bg-[#FFF8E3] dark:bg-[#261E0A] px-3.5 py-2.5 flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 text-[#8A6100] dark:text-[#FEBF29] shrink-0 mt-0.5" />
+            <p className="text-xs text-[#8A6100] dark:text-[#FEBF29] leading-relaxed">
+              {isSuperAdmin(profile)
+                ? providerStatus.message
+                : 'Email sending is not enabled on the server yet.'}
             </p>
           </div>
         )}
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F5F7F5] border border-[#E2E8E2] rounded-lg px-3.5 py-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-lg px-3.5 py-2.5">
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[#64748B] uppercase tracking-wider">Subject</p>
-            <p className="text-sm font-semibold text-[#172B18] truncate">{rendered.subject}</p>
+            <p className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3] uppercase tracking-wider">Subject</p>
+            <p className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1] truncate">{rendered.subject}</p>
           </div>
-          <div className="flex items-center gap-1 shrink-0 bg-white border border-[#E2E8E2] rounded-lg p-0.5">
+          <div className="flex items-center gap-1 shrink-0 bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#264232] rounded-lg p-0.5">
             <button
               type="button"
               onClick={() => setViewport('desktop')}
               className={`h-7 px-2.5 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
                 viewport === 'desktop'
                   ? 'bg-[#06602B] text-white'
-                  : 'text-[#64748B] hover:text-[#172B18]'
+                  : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
               }`}
             >
               <Monitor className="h-3.5 w-3.5" />
@@ -161,7 +164,7 @@ export function EventEmailPreviewModal({
               className={`h-7 px-2.5 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
                 viewport === 'mobile'
                   ? 'bg-[#06602B] text-white'
-                  : 'text-[#64748B] hover:text-[#172B18]'
+                  : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
               }`}
             >
               <Smartphone className="h-3.5 w-3.5" />
@@ -170,18 +173,18 @@ export function EventEmailPreviewModal({
           </div>
         </div>
 
-        <div className="bg-[#E2E8E2]/60 rounded-xl p-3 flex justify-center overflow-x-auto">
+        <div className="bg-[#E2E8E2]/60 dark:bg-[#15241B] rounded-xl p-3 flex justify-center overflow-x-auto">
           <iframe
             title="GraceLove Chapel event invitation email preview"
             srcDoc={rendered.html}
             sandbox=""
-            className={`bg-white rounded-lg border border-[#E2E8E2] transition-[width] duration-200 ${
+            className={`bg-white rounded-lg border border-[#E2E8E2] dark:border-[#20372A] transition-[width] duration-200 ${
               viewport === 'mobile' ? 'w-[375px]' : 'w-full max-w-[660px]'
             } h-[500px]`}
           />
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-[#E2E8E2]">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-[#E2E8E2] dark:border-[#20372A]">
           <label htmlFor="glc-test-email-input" className="sr-only">
             Test email recipient address
           </label>
@@ -191,7 +194,7 @@ export function EventEmailPreviewModal({
             value={testEmail}
             onChange={(e) => setTestEmail(e.target.value)}
             placeholder="name@example.com"
-            className="flex-1 h-9 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+            className="flex-1 h-9 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
           />
           <Button
             size="sm"

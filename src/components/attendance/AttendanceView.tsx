@@ -10,6 +10,7 @@ import {
   YAxis,
 } from 'recharts';
 import { toast } from 'sonner';
+import { useInteractionPreferences } from '../../contexts/InteractionPreferencesContext';
 import { ALL_BRANCHES_ID } from '../../lib/constants';
 import {
   computeAttendanceSummary,
@@ -46,7 +47,7 @@ interface AttendanceViewProps {
 }
 
 const inputClass =
-  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]';
+  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]';
 
 export function AttendanceView({
   profile,
@@ -58,6 +59,7 @@ export function AttendanceView({
   loading,
   onRefresh,
 }: AttendanceViewProps) {
+  const { isDark } = useInteractionPreferences();
   const canWrite = canRecordAttendance(profile);
   const allowExport = canExportData(profile);
   const [formOpen, setFormOpen] = useState(false);
@@ -266,8 +268,8 @@ export function AttendanceView({
           { label: 'Total Visitors Logged', value: summary.totalVisitors },
         ].map((kpi) => (
           <div key={kpi.label} className="glc-card p-5">
-            <p className="text-xs font-medium text-[#64748B]">{kpi.label}</p>
-            <p className="mt-2 text-2xl font-bold text-[#172B18] tabular-nums">{kpi.value}</p>
+            <p className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3]">{kpi.label}</p>
+            <p className="mt-2 text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">{kpi.value}</p>
           </div>
         ))}
       </div>
@@ -275,18 +277,27 @@ export function AttendanceView({
       {/* Attendance Trend Chart */}
       {chartData.length > 0 && (
         <div className="glc-card p-6">
-          <h2 className="text-base font-semibold text-[#172B18] mb-4">
+          <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1] mb-4">
             Recent Service Attendance Trend
           </h2>
           <div className="h-[240px] w-full">
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={chartData} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
-                <XAxis dataKey="date" tick={{ fill: '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fill: '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={{ fontFamily: '"Plus Jakarta Sans"', fontSize: 12, borderRadius: 10, border: '1px solid #E2E8E2' }} />
-                <Bar dataKey="adults" name="Adults" stackId="a" fill="#06602B" maxBarSize={42} />
-                <Bar dataKey="children" name="Children" stackId="a" fill="#3B875A" maxBarSize={42} />
+                <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#20372A' : '#E2E8E2'} vertical={false} />
+                <XAxis dataKey="date" tick={{ fill: isDark ? '#EFF6F1' : '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: isDark ? '#20372A' : '#E2E8E2' }} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fill: isDark ? '#9BB0A3' : '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  contentStyle={{
+                    fontFamily: '"Plus Jakarta Sans"',
+                    fontSize: 12,
+                    borderRadius: 10,
+                    border: isDark ? '1px solid #20372A' : '1px solid #E2E8E2',
+                    backgroundColor: isDark ? '#101C15' : '#FFFFFF',
+                    color: isDark ? '#EFF6F1' : '#172B18',
+                  }}
+                />
+                <Bar dataKey="adults" name="Adults" stackId="a" fill={isDark ? '#22C55E' : '#06602B'} maxBarSize={42} />
+                <Bar dataKey="children" name="Children" stackId="a" fill={isDark ? '#4ADE80' : '#3B875A'} maxBarSize={42} />
                 <Bar dataKey="visitors" name="Visitors" stackId="a" fill="#FEBF29" radius={[4, 4, 0, 0]} maxBarSize={42} />
               </BarChart>
             </ResponsiveContainer>
@@ -299,14 +310,14 @@ export function AttendanceView({
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2, 3].map((n) => (
-              <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />
+              <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
             ))}
           </div>
         ) : filtered.length === 0 ? (
           <div className="p-12 text-center">
-            <ClipboardCheck className="h-6 w-6 text-[#06602B] mx-auto mb-2" />
-            <h2 className="text-base font-semibold text-[#172B18]">No attendance records yet</h2>
-            <p className="mt-1 text-sm text-[#64748B]">
+            <ClipboardCheck className="h-6 w-6 text-[#06602B] dark:text-[#5EE094] mx-auto mb-2" />
+            <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">No attendance records yet</h2>
+            <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
               Record Sunday or midweek service counts to track growth across every branch.
             </p>
           </div>
@@ -314,7 +325,7 @@ export function AttendanceView({
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                   <th className="px-5 py-3.5">Date</th>
                   <th className="px-4 py-3.5">Service</th>
                   <th className="px-4 py-3.5">Branch</th>
@@ -325,27 +336,27 @@ export function AttendanceView({
                   <th className="px-5 py-3.5 text-right">Total</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8E2]">
+              <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                 {filtered.map((s) => (
-                  <tr key={s.id} className="hover:bg-[#F5F7F5]/75">
-                    <td className="px-5 py-3.5 text-xs text-[#64748B] tabular-nums whitespace-nowrap">
+                  <tr key={s.id} className="hover:bg-[#F5F7F5]/75 dark:hover:bg-[#15241B]/70">
+                    <td className="px-5 py-3.5 text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums whitespace-nowrap">
                       {formatDateOnly(s.sessionDate)}
                     </td>
                     <td className="px-4 py-3.5">
-                      <p className="font-semibold text-[#172B18] whitespace-nowrap">{s.title}</p>
-                      <p className="text-xs text-[#64748B]">
+                      <p className="font-semibold text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">{s.title}</p>
+                      <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
                         {SERVICE_TYPE_LABELS[s.serviceType]}
                         {s.departmentName ? ` · ${s.departmentName}` : ''}
                       </p>
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-[#172B18] whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-xs text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">
                       {branchName(s.branchId)}
                     </td>
-                    <td className="px-3 py-3.5 text-right tabular-nums text-[#64748B]">{s.menCount}</td>
-                    <td className="px-3 py-3.5 text-right tabular-nums text-[#64748B]">{s.womenCount}</td>
-                    <td className="px-3 py-3.5 text-right tabular-nums text-[#64748B]">{s.childrenCount}</td>
-                    <td className="px-3 py-3.5 text-right tabular-nums text-[#8A6100] font-medium">{s.visitorsCount}</td>
-                    <td className="px-5 py-3.5 text-right tabular-nums font-bold text-[#06602B]">{s.totalCount}</td>
+                    <td className="px-3 py-3.5 text-right tabular-nums text-[#64748B] dark:text-[#9BB0A3]">{s.menCount}</td>
+                    <td className="px-3 py-3.5 text-right tabular-nums text-[#64748B] dark:text-[#9BB0A3]">{s.womenCount}</td>
+                    <td className="px-3 py-3.5 text-right tabular-nums text-[#64748B] dark:text-[#9BB0A3]">{s.childrenCount}</td>
+                    <td className="px-3 py-3.5 text-right tabular-nums text-[#8A6100] dark:text-[#FEBF29] font-medium">{s.visitorsCount}</td>
+                    <td className="px-5 py-3.5 text-right tabular-nums font-bold text-[#06602B] dark:text-[#5EE094]">{s.totalCount}</td>
                   </tr>
                 ))}
               </tbody>
@@ -373,7 +384,7 @@ export function AttendanceView({
         <form id="glc-attendance-form" onSubmit={(e) => void handleSave(e)} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Branch *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Branch *</label>
               <select
                 value={values.branchId}
                 onChange={(e) => setValues((p) => ({ ...p, branchId: e.target.value }))}
@@ -385,7 +396,7 @@ export function AttendanceView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Date *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Date *</label>
               <input
                 type="date"
                 value={values.sessionDate}
@@ -396,7 +407,7 @@ export function AttendanceView({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Service Type</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Service Type</label>
               <select
                 value={values.serviceType}
                 onChange={(e) => setValues((p) => ({ ...p, serviceType: e.target.value as ServiceType }))}
@@ -408,7 +419,7 @@ export function AttendanceView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Title *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Title *</label>
               <input
                 type="text"
                 value={values.title}
@@ -421,7 +432,7 @@ export function AttendanceView({
             (d) => d.branchId === values.branchId && canAccessDepartment(profile, d.id)
           ).length > 0 && (
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Department (optional)
               </label>
               <select
@@ -458,7 +469,7 @@ export function AttendanceView({
               { key: 'visitorsCount' as const, label: 'Visitors' },
             ].map((field) => (
               <div key={field.key}>
-                <label className="block text-xs font-medium text-[#172B18] mb-1.5">{field.label}</label>
+                <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">{field.label}</label>
                 <input
                   type="number"
                   min={0}
@@ -469,17 +480,17 @@ export function AttendanceView({
               </div>
             ))}
           </div>
-          <div className="rounded-lg bg-[#ECF4EF] px-4 py-2.5 flex items-center justify-between text-sm">
-            <span className="font-medium text-[#172B18]">Total Attendance</span>
-            <span className="text-lg font-bold text-[#06602B] tabular-nums">{liveTotal}</span>
+          <div className="rounded-lg bg-[#ECF4EF] dark:bg-[#172B1F] px-4 py-2.5 flex items-center justify-between text-sm">
+            <span className="font-medium text-[#172B18] dark:text-[#EFF6F1]">Total Attendance</span>
+            <span className="text-lg font-bold text-[#06602B] dark:text-[#5EE094] tabular-nums">{liveTotal}</span>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Notes</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Notes</label>
             <textarea
               rows={2}
               value={values.notes}
               onChange={(e) => setValues((p) => ({ ...p, notes: e.target.value }))}
-              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] text-sm focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
             />
           </div>
         </form>
@@ -509,7 +520,7 @@ export function AttendanceView({
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1">Branch *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Branch *</label>
               <select
                 value={checkInBranchId}
                 onChange={(e) => {
@@ -526,7 +537,7 @@ export function AttendanceView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1">Service Date *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Service Date *</label>
               <input
                 type="date"
                 value={checkInDate}
@@ -535,7 +546,7 @@ export function AttendanceView({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1">Service Title *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Service Title *</label>
               <input
                 type="text"
                 value={checkInTitle}
@@ -547,13 +558,13 @@ export function AttendanceView({
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="relative flex-1">
-              <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="h-4 w-4 text-[#64748B] dark:text-[#9BB0A3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={checkInSearch}
                 onChange={(e) => setCheckInSearch(e.target.value)}
                 placeholder="Search member name, code, or phone…"
-                className="w-full h-9 pl-9 pr-3 rounded-lg border border-[#E2E8E2] bg-[#F5F7F5] text-sm text-[#172B18] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+                className="w-full h-9 pl-9 pr-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-[#F5F7F5] dark:bg-[#15241B] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:bg-white dark:focus:bg-[#101C15] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
               />
             </div>
             <div className="flex items-center gap-2 text-xs">
@@ -562,23 +573,23 @@ export function AttendanceView({
                 onClick={() =>
                   setSelectedMemberIds(checkInBranchCandidates.map((m) => m.id))
                 }
-                className="px-2.5 py-1.5 rounded-lg border border-[#E2E8E2] text-[#06602B] font-medium hover:bg-[#ECF4EF] cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg border border-[#E2E8E2] dark:border-[#264232] text-[#06602B] dark:text-[#5EE094] font-medium hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] cursor-pointer"
               >
                 Select Visible
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedMemberIds([])}
-                className="px-2.5 py-1.5 rounded-lg border border-[#E2E8E2] text-[#64748B] hover:bg-[#F5F7F5] cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg border border-[#E2E8E2] dark:border-[#264232] text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B] cursor-pointer"
               >
                 Clear
               </button>
             </div>
           </div>
 
-          <div className="max-h-72 overflow-y-auto border border-[#E2E8E2] rounded-xl divide-y divide-[#E2E8E2]">
+          <div className="max-h-72 overflow-y-auto border border-[#E2E8E2] dark:border-[#20372A] rounded-xl divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
             {checkInBranchCandidates.length === 0 ? (
-              <p className="p-6 text-center text-xs text-[#64748B]">
+              <p className="p-6 text-center text-xs text-[#64748B] dark:text-[#9BB0A3]">
                 No eligible members found for this branch.
               </p>
             ) : (
@@ -588,7 +599,9 @@ export function AttendanceView({
                   <label
                     key={m.id}
                     className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm cursor-pointer transition-colors ${
-                      checked ? 'bg-[#ECF4EF]' : 'bg-white hover:bg-[#F5F7F5]'
+                      checked
+                        ? 'bg-[#ECF4EF] dark:bg-[#172B1F]'
+                        : 'bg-white dark:bg-[#101C15] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B]'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -605,10 +618,10 @@ export function AttendanceView({
                         size="sm"
                       />
                       <div className="min-w-0">
-                        <p className="font-medium text-[#172B18] truncate">
+                        <p className="font-medium text-[#172B18] dark:text-[#EFF6F1] truncate">
                           {m.firstName} {m.lastName}
                         </p>
-                        <p className="text-xs text-[#64748B] tabular-nums">
+                        <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
                           {m.memberCode}
                           {m.lastAttendedAt
                             ? ` · Last attended ${formatDateOnly(m.lastAttendedAt)}`
@@ -618,7 +631,9 @@ export function AttendanceView({
                     </div>
                     <span
                       className={`text-[11px] font-semibold capitalize shrink-0 ${
-                        m.status === 'inactive' ? 'text-[#8A6100]' : 'text-[#06602B]'
+                        m.status === 'inactive'
+                          ? 'text-[#8A6100] dark:text-[#FEBF29]'
+                          : 'text-[#06602B] dark:text-[#5EE094]'
                       }`}
                     >
                       {m.status === 'inactive' ? 'Inactive (will reactivate)' : 'Active'}

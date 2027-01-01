@@ -5,6 +5,10 @@ import {
   canViewMemberFinancialCommitment,
   clampWorkerEvaluationScore,
   computePipelineProgress,
+  createEmptySpiritualPipeline,
+  getMemberPipelineCategory,
+  getNextActionLabel,
+  getNextRequiredStage,
   normalizeSpiritualPipeline,
   validateDepartmentReportInput,
 } from './growthPipelineUtils';
@@ -111,4 +115,34 @@ test('validateDepartmentReportInput enforces YYYY-MM and narrative requirements 
     }).valid,
     true
   );
+});
+
+test('getNextRequiredStage, getMemberPipelineCategory, and getNextActionLabel derive clear guidance', () => {
+  const empty = createEmptySpiritualPipeline();
+  assert.equal(getNextRequiredStage(empty)?.id, 'new_converts_classes');
+  assert.equal(getMemberPipelineCategory(empty, 0, 5), 'NEEDS_ATTENTION');
+  assert.equal(getMemberPipelineCategory(empty, 2, 5), 'AWAITING_FOLLOW_UP');
+  assert.match(getNextActionLabel(empty, 0), /Schedule outreach/);
+
+  const active = normalizeSpiritualPipeline({
+    new_converts_classes: { status: 'COMPLETED', completedDate: '2026-01-10' },
+    water_baptism: { status: 'IN_PROGRESS' },
+  });
+  assert.equal(getNextRequiredStage(active)?.id, 'water_baptism');
+  assert.equal(getMemberPipelineCategory(active, 1, 4), 'IN_PROGRESS');
+  assert.equal(getMemberPipelineCategory(active, 1, 2), 'NEEDS_ATTENTION');
+  assert.equal(getNextActionLabel(active, 1), 'Complete Water Baptism');
+
+  const completedAll = normalizeSpiritualPipeline({
+    new_converts_classes: { status: 'COMPLETED', completedDate: '2026-01-01' },
+    membership_orientation: { status: 'COMPLETED', completedDate: '2026-01-02' },
+    water_baptism: { status: 'COMPLETED', completedDate: '2026-01-03' },
+    discipleship: { status: 'COMPLETED', completedDate: '2026-01-04' },
+    workers_training: { status: 'COMPLETED', completedDate: '2026-01-05' },
+    leadership_development: { status: 'COMPLETED', completedDate: '2026-01-06' },
+    ministry_placement: { status: 'COMPLETED', completedDate: '2026-01-07' },
+  });
+  assert.equal(getNextRequiredStage(completedAll), null);
+  assert.equal(getMemberPipelineCategory(completedAll, 0, 5), 'COMPLETED_ALL');
+  assert.match(getNextActionLabel(completedAll, 0), /All 7 stages completed/);
 });

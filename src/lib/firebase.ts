@@ -11,7 +11,7 @@ const resolvedFirebaseConfig = {
   authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN || firebaseConfig.authDomain || '').trim(),
   firestoreDatabaseId: (
     env.VITE_FIREBASE_DATABASE_ID ||
-    firebaseConfig.firestoreDatabaseId ||
+    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
     '(default)'
   ).trim(),
   messagingSenderId: (
@@ -37,18 +37,6 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const firebaseProjectId = resolvedFirebaseConfig.projectId;
-
-export async function getMessagingIfSupported() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const { getMessaging, isSupported } = await import('firebase/messaging');
-    const supported = await isSupported();
-    if (!supported) return null;
-    return getMessaging(app);
-  } catch {
-    return null;
-  }
-}
 
 export enum OperationType {
   CREATE = 'create',

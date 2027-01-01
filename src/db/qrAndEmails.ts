@@ -71,9 +71,16 @@ function generateReferenceCode(branchCode: string): string {
 export async function ensureSqlUser(uid: string, email: string, displayName = ''): Promise<void> {
   if (!uid) return;
   try {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const insertRole = normalizedEmail === 'dennisarhinful04@gmail.com' ? 'super_admin' : 'general_member';
     await db
       .insert(users)
-      .values({ uid, email: email || `${uid}@gracelove.local`, displayName: displayName || '' })
+      .values({
+        uid,
+        email: email || `${uid}@gracelove.local`,
+        displayName: displayName || '',
+        role: insertRole,
+      })
       .onConflictDoUpdate({
         target: users.uid,
         set: {

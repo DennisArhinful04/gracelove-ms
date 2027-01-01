@@ -878,6 +878,8 @@ export async function dispatchCommunicationCampaign(args: {
   nextRunAt: string;
   sendNow: boolean;
   alsoPostNoticeboard?: boolean;
+  publishDate?: string;
+  expiresAt?: string;
   members: Member[];
   memberships: DepartmentMembership[];
   users: UserProfile[];
@@ -1016,7 +1018,8 @@ export async function dispatchCommunicationCampaign(args: {
       category: args.audienceType === 'department' ? 'Department' : 'General',
       priority: 'normal',
       status: 'published',
-      publishDate: new Date().toISOString().slice(0, 10),
+      publishDate: (args.publishDate || '').trim() || new Date().toISOString().slice(0, 10),
+      expiresAt: (args.expiresAt || '').trim(),
       pinned: false,
       createdBy: args.actor.uid,
       createdByName: args.actor.displayName.slice(0, 120),
@@ -1520,11 +1523,12 @@ export async function triggerDueDepartmentEmailsCron(args: {
 // ------------------------------------------------------------------
 
 const STANDARD_MINISTRY_SEEDS = [
-  { name: 'Choir', category: 'Worship & Music', schedule: 'Saturdays at 4:00 PM' },
-  { name: 'Ushers', category: 'Hospitality', schedule: 'Sundays at 7:00 AM' },
-  { name: 'Youth', category: 'Generational Ministry', schedule: 'Fridays at 6:00 PM' },
-  { name: 'Media', category: 'Technical & Broadcast', schedule: 'Saturdays at 5:30 PM' },
-  { name: 'Protocol', category: 'Administration', schedule: 'Sundays at 7:15 AM' },
+  { name: 'New Converts', slug: 'new-converts', category: 'Evangelism & Missions', schedule: 'Sundays after First Service' },
+  { name: 'Choir', slug: 'choir', category: 'Worship & Music', schedule: 'Saturdays at 4:00 PM' },
+  { name: 'Ushers', slug: 'ushers', category: 'Hospitality', schedule: 'Sundays at 7:00 AM' },
+  { name: 'Youth', slug: 'youth', category: 'Generational Ministry', schedule: 'Fridays at 6:00 PM' },
+  { name: 'Media', slug: 'media', category: 'Technical & Broadcast', schedule: 'Saturdays at 5:30 PM' },
+  { name: 'Protocol', slug: 'protocol', category: 'Administration', schedule: 'Sundays at 7:15 AM' },
 ] as const;
 
 export async function seedStandardDepartmentsForBranch(
@@ -1545,7 +1549,7 @@ export async function seedStandardDepartmentsForBranch(
 
   const batch = writeBatch(db);
   for (const seed of toCreate) {
-    const id = `dept-${branch.branchId}-${seed.name.toLowerCase()}`;
+    const id = `dept-${branch.branchId}-${seed.slug}`;
     batch.set(doc(db, 'departments', id), {
       id,
       churchId: CHURCH_ID,
@@ -1554,7 +1558,10 @@ export async function seedStandardDepartmentsForBranch(
       category: seed.category,
       leaderName: '',
       meetingSchedule: seed.schedule,
-      description: `${seed.name} ministry serving ${branch.name}.`,
+      description:
+        seed.slug === 'new-converts'
+          ? `Default assimilation ministry & 7-Stage Spiritual Discipline Pipeline for ${branch.name}.`
+          : `${seed.name} ministry serving ${branch.name}.`,
       status: 'active',
       createdBy: actor.uid,
       createdAt: serverTimestamp(),
@@ -1580,7 +1587,7 @@ export async function seedStandardDepartmentsForBranch(
   const updatedDepts = [
     ...existingDepartments,
     ...toCreate.map((s) => ({
-      id: `dept-${branch.branchId}-${s.name.toLowerCase()}`,
+      id: `dept-${branch.branchId}-${s.slug}`,
       churchId: CHURCH_ID,
       branchId: branch.branchId,
       name: s.name,

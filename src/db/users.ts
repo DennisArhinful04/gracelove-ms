@@ -1,11 +1,14 @@
 import { db } from './index.ts';
 import { users } from './schema.ts';
 
-export async function getOrCreateUser(uid: string, email: string, displayName = '') {
+export async function getOrCreateUser(uid: string, email: string, displayName = '', initialRole?: string) {
   try {
+    const normalizedEmail = email.trim().toLowerCase();
+    const insertRole =
+      initialRole || (normalizedEmail === 'dennisarhinful04@gmail.com' ? 'super_admin' : 'general_member');
     const result = await db
       .insert(users)
-      .values({ uid, email, displayName })
+      .values({ uid, email, displayName, role: insertRole })
       .onConflictDoUpdate({
         target: users.uid,
         set: { email, displayName, updatedAt: new Date() },

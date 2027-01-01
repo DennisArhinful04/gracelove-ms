@@ -153,6 +153,83 @@ export function computePipelineProgress(pipeline: SpiritualPipelineMap): {
   };
 }
 
+export type PipelineStatusBucket =
+  | 'IN_PROGRESS'
+  | 'COMPLETED_ALL'
+  | 'AWAITING_FOLLOW_UP'
+  | 'NEEDS_ATTENTION';
+
+export const PIPELINE_STATUS_BUCKET_LABELS: Record<PipelineStatusBucket, string> = {
+  IN_PROGRESS: 'In Progress',
+  COMPLETED_ALL: 'Completed All',
+  AWAITING_FOLLOW_UP: 'Awaiting Follow-Up',
+  NEEDS_ATTENTION: 'Needs Attention',
+};
+
+/**
+ * Returns the first stage in order that is not yet COMPLETED (prioritizing IN_PROGRESS if present).
+ */
+export function getNextRequiredStage(pipeline: SpiritualPipelineMap): {
+  id: string;
+  label: string;
+  index: number;
+  status: SpiritualStageStatus;
+} | null {
+  let firstNotStarted: { id: string; label: string; index: number; status: SpiritualStageStatus } | null = null;
+  for (let i = 0; i < SPIRITUAL_PIPELINE_STAGES.length; i++) {
+    const stage = SPIRITUAL_PIPELINE_STAGES[i];
+    const st = pipeline[stage.id]?.status || 'NOT_STARTED';
+    if (st === 'IN_PROGRESS') {
+      return { id: stage.id, label: stage.label, index: i, status: st };
+    }
+    if (st === 'NOT_STARTED' && !firstNotStarted) {
+      firstNotStarted = { id: stage.id, label: stage.label, index: i, status: st };
+    }
+  }
+  return firstNotStarted;
+}
+
+/**
+ * Derives a high-level pastoral attention bucket for filtering the Spiritual Development Pipeline.
+ */
+export function getMemberPipelineCategory(
+  pipeline: SpiritualPipelineMap,
+  followUpCount: number,
+  workerEvaluationScore?: number
+): PipelineStatusBucket {
+  const { completedCount, inProgressCount, totalStages } = computePipelineProgress(pipeline);
+  if (completedCount >= totalStages && totalStages > 0) {
+    return 'COMPLETED_ALL';
+  }
+  if (typeof workerEvaluationScore === 'number' && workerEvaluationScore <= 2) {
+    return 'NEEDS_ATTENTION';
+  }
+  if (completedCount === 0 && inProgressCount === 0) {
+    return followUpCount === 0 ? 'NEEDS_ATTENTION' : 'AWAITING_FOLLOW_UP';
+  }
+  if (inProgressCount > 0) {
+    return 'IN_PROGRESS';
+  }
+  return followUpCount === 0 ? 'AWAITING_FOLLOW_UP' : 'IN_PROGRESS';
+}
+
+export function getNextActionLabel(
+  pipeline: SpiritualPipelineMap,
+  followUpCount: number
+): string {
+  const next = getNextRequiredStage(pipeline);
+  if (!next) {
+    return 'All 7 stages completed — affirm & mentor';
+  }
+  if (next.status === 'IN_PROGRESS') {
+    return `Complete ${next.label}`;
+  }
+  if (followUpCount === 0 && next.index === 0) {
+    return `Schedule outreach & enroll in ${next.label}`;
+  }
+  return `Start ${next.label}`;
+}
+
 export function clampWorkerEvaluationScore(score: unknown): number {
   const n = Number(score);
   if (!Number.isFinite(n)) return 5;
@@ -196,7 +273,12 @@ export function normalizeTitheCommitmentStatus(val: unknown): TitheCommitmentSta
 }
 
 export function canViewMemberFinancialCommitment(role: string | null | undefined): boolean {
-  return role === 'super_admin' || role === 'branch_pastor' || role === 'financial_secretary';
+  return (
+    role === 'super_admin' ||
+    role === 'head_pastor' ||
+    role === 'branch_pastor' ||
+    role === 'financial_secretary'
+  );
 }
 
 export function canEditMemberGrowthAccess(role: string | null | undefined): {
@@ -207,12 +289,16 @@ export function canEditMemberGrowthAccess(role: string | null | undefined): {
   return {
     canEditGrowth:
       role === 'super_admin' ||
+      role === 'head_pastor' ||
       role === 'branch_pastor' ||
       role === 'general_secretary' ||
       role === 'department_head',
     canEditTitheCommitment: role === 'super_admin' || role === 'branch_pastor',
     canReviewDepartmentReport:
-      role === 'super_admin' || role === 'branch_pastor' || role === 'general_secretary',
+      role === 'super_admin' ||
+      role === 'head_pastor' ||
+      role === 'branch_pastor' ||
+      role === 'general_secretary',
   };
 }
 

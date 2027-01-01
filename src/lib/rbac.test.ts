@@ -2,22 +2,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canApproveUser,
+  canBypassAdminAccessPassword,
   canChangeBranchStatus,
+  canConfigureAdminAccess,
   canCreateBranch,
   canEditBranch,
+  canEditChurchSettings,
   canManageAnnouncements,
   canManageCommunications,
   canManageDepartmentEmails,
   canManageUsers,
   canRecordAttendance,
+  canViewAdminAccessAuditLogs,
   canViewAllBranches,
   canViewDepartments,
+  canViewExecutiveReports,
   canViewFinance,
+  canVoidFinanceEntry,
   getAccessibleBranches,
   getAssignableRoles,
   getSelectableHeaderBranches,
   isActiveAccount,
   isApprovedStatus,
+  isHeadPastor,
+  isSuperAdmin,
 } from './rbac';
 import type { Branch, UserProfile } from '../types/chms';
 
@@ -45,8 +53,13 @@ const baseUser: UserProfile = {
   updatedAt: null,
 };
 
-test('Head Pastor (super_admin) has full church-wide authority across all branches', () => {
+test('Super Administrator (super_admin) has full church-wide authority across all branches', () => {
   const admin: UserProfile = { ...baseUser, role: 'super_admin', accountStatus: 'active' };
+  assert.equal(isSuperAdmin(admin), true);
+  assert.equal(isHeadPastor(admin), false);
+  assert.equal(canBypassAdminAccessPassword(admin), true);
+  assert.equal(canConfigureAdminAccess(admin), true);
+  assert.equal(canViewAdminAccessAuditLogs(admin), true);
   assert.equal(canCreateBranch(admin), true);
   assert.equal(canChangeBranchStatus(admin), true);
   assert.equal(canManageUsers(admin), true);
@@ -55,12 +68,50 @@ test('Head Pastor (super_admin) has full church-wide authority across all branch
   assert.equal(getSelectableHeaderBranches(admin, branches).length, 2);
   assert.deepEqual(getAssignableRoles(admin), [
     'super_admin',
+    'head_pastor',
     'branch_pastor',
     'financial_secretary',
     'general_secretary',
     'department_head',
     'general_member',
   ]);
+});
+
+test('Head Pastor (head_pastor) has church-wide oversight without Super Administrator system privileges', () => {
+  const headPastor: UserProfile = {
+    ...baseUser,
+    uid: 'hp-1',
+    role: 'head_pastor',
+    accountStatus: 'active',
+    canView: true,
+    canCreate: true,
+    canEdit: true,
+    canApprove: true,
+    canExport: true,
+  };
+  assert.equal(isHeadPastor(headPastor), true);
+  assert.equal(isSuperAdmin(headPastor), false);
+  assert.equal(canBypassAdminAccessPassword(headPastor), true);
+  assert.equal(canViewAllBranches(headPastor), true);
+  assert.equal(getAccessibleBranches(headPastor, branches).length, 3);
+  assert.equal(canViewDepartments(headPastor), true);
+  assert.equal(canViewFinance(headPastor), true);
+  assert.equal(canViewExecutiveReports(headPastor), true);
+  assert.equal(canManageAnnouncements(headPastor), true);
+
+  // Strictly blocked from Super Administrator-only authority
+  assert.equal(canConfigureAdminAccess(headPastor), false);
+  assert.equal(canViewAdminAccessAuditLogs(headPastor), false);
+  assert.equal(canEditChurchSettings(headPastor), false);
+  assert.equal(canCreateBranch(headPastor), false);
+  assert.equal(canChangeBranchStatus(headPastor), false);
+  assert.equal(canManageUsers(headPastor), false);
+  assert.equal(canVoidFinanceEntry(headPastor), false);
+  assert.deepEqual(getAssignableRoles(headPastor), []);
+
+  // Branch Pastor cannot approve or modify Head Pastor accounts
+  const branchPastor: UserProfile = { ...baseUser, uid: 'bp-1', role: 'branch_pastor', accountStatus: 'active', branchIds: ['duase'] };
+  assert.equal(canApproveUser(branchPastor, headPastor), false);
 });
 
 test('Branch Pastor only sees and edits assigned non-archived branches and assigns local roles', () => {

@@ -23,6 +23,7 @@ import {
   YAxis,
 } from 'recharts';
 import { toast } from 'sonner';
+import { useInteractionPreferences } from '../../contexts/InteractionPreferencesContext';
 import { ALL_BRANCHES_ID, CHURCH_NAME, CHURCH_TAGLINE } from '../../lib/constants';
 import {
   computeBudgetVariance,
@@ -110,7 +111,7 @@ interface FinanceWorkspaceViewProps {
 }
 
 const inputClass =
-  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]';
+  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:ring-[#5EE094]/25 dark:focus:border-[#5EE094]';
 
 export function FinanceWorkspaceView({
   mode,
@@ -125,6 +126,7 @@ export function FinanceWorkspaceView({
   loading,
   onRefresh,
 }: FinanceWorkspaceViewProps) {
+  const { isDark } = useInteractionPreferences();
   const allowed = canViewFinance(profile);
   const canCreate = canCreateFinanceEntry(profile);
   const canVoid = canVoidFinanceEntry(profile);
@@ -242,11 +244,11 @@ export function FinanceWorkspaceView({
   if (!allowed) {
     return (
       <div className="glc-card p-10 text-center max-w-2xl">
-        <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+        <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] dark:bg-[#172B1F] text-[#06602B] dark:text-[#5EE094] flex items-center justify-center">
           <Shield className="h-5 w-5" />
         </div>
-        <h1 className="text-lg font-bold text-[#172B18]">Restricted Financial Module</h1>
-        <p className="mt-1.5 text-sm text-[#64748B]">
+        <h1 className="text-lg font-bold text-[#172B18] dark:text-[#EFF6F1]">Restricted Financial Module</h1>
+        <p className="mt-1.5 text-sm text-[#64748B] dark:text-[#9BB0A3]">
           Ghana Cedi (GH₵) financial ledgers are strictly limited to authorized Treasurers,
           Branch Pastors, Branch Administrators, and Headquarters leadership.
         </p>
@@ -519,7 +521,7 @@ export function FinanceWorkspaceView({
                 className={`h-9 px-4 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-[#06602B] text-white shadow-sm'
-                    : 'text-[#475569] hover:text-[#172B18] hover:bg-[#F5F7F5]'
+                    : 'text-[#475569] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B]'
                 }`}
               >
                 {tab.label}
@@ -548,12 +550,12 @@ export function FinanceWorkspaceView({
 
           <div className="glc-card p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#64748B]">Approved Offerings</p>
-              <HandCoins className="h-4 w-4 text-[#06602B]" />
+              <p className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3]">Approved Offerings</p>
+              <HandCoins className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
             </div>
             <div>
-              <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.approvedOfferings)}</p>
-              <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+              <p className="text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">{formatGHS(summary.approvedOfferings)}</p>
+              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5 tabular-nums">
                 {summary.offeringCount} {summary.offeringCount === 1 ? 'entry' : 'entries'}
                 {summary.pendingOfferings > 0 ? ` · ${formatGHS(summary.pendingOfferings)} pending` : ''}
               </p>
@@ -562,14 +564,14 @@ export function FinanceWorkspaceView({
 
           <div className="glc-card p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#64748B]">Pending Verification</p>
-              <TrendingUp className="h-4 w-4 text-[#8A6100]" />
+              <p className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3]">Pending Verification</p>
+              <TrendingUp className="h-4 w-4 text-[#8A6100] dark:text-[#FEBF29]" />
             </div>
             <div>
-              <p className="text-2xl font-bold text-[#8A6100] tabular-nums">
+              <p className="text-2xl font-bold text-[#8A6100] dark:text-[#FEBF29] tabular-nums">
                 {formatGHS(summary.pendingTithes + summary.pendingOfferings)}
               </p>
-              <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5 tabular-nums">
                 Tithes {formatGHS(summary.pendingTithes)} · Offerings {formatGHS(summary.pendingOfferings)}
               </p>
             </div>
@@ -577,10 +579,10 @@ export function FinanceWorkspaceView({
 
           <div className="glc-card p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#64748B]">Combined Tithes & Offerings</p>
-              <Wallet className="h-4 w-4 text-[#06602B]" />
+              <p className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3]">Combined Tithes & Offerings</p>
+              <Wallet className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
             </div>
-            <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.tithesAndOfferings)}</p>
+            <p className="text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">{formatGHS(summary.tithesAndOfferings)}</p>
           </div>
         </div>
       ) : (
@@ -595,38 +597,38 @@ export function FinanceWorkspaceView({
 
           <div className="glc-card p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#64748B]">Approved Income</p>
-              <TrendingUp className="h-4 w-4 text-[#06602B]" />
+              <p className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3]">Approved Income</p>
+              <TrendingUp className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
             </div>
-            <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.approvedIncome)}</p>
+            <p className="text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">{formatGHS(summary.approvedIncome)}</p>
           </div>
 
           <div className="glc-card p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#64748B]">Approved Expenditure</p>
-              <TrendingDown className="h-4 w-4 text-[#8A6100]" />
+              <p className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3]">Approved Expenditure</p>
+              <TrendingDown className="h-4 w-4 text-[#8A6100] dark:text-[#FEBF29]" />
             </div>
-            <p className="text-2xl font-bold text-[#172B18] tabular-nums">{formatGHS(summary.approvedExpenditure)}</p>
+            <p className="text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">{formatGHS(summary.approvedExpenditure)}</p>
           </div>
 
           <div className="glc-card p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#64748B]">
+              <p className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3]">
                 {mode === 'finance-pledges' ? 'Outstanding Pledges' : 'Tithes & Offerings'}
               </p>
-              <Coins className="h-4 w-4 text-[#06602B]" />
+              <Coins className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
             </div>
             <div>
-              <p className="text-2xl font-bold text-[#172B18] tabular-nums">
+              <p className="text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">
                 {formatGHS(mode === 'finance-pledges' ? pledgeSummary.outstanding : summary.tithesAndOfferings)}
               </p>
               {mode !== 'finance-pledges' && (
-                <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+                <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5 tabular-nums">
                   Tithes {formatGHS(summary.approvedTithes)} · Offerings {formatGHS(summary.approvedOfferings)}
                 </p>
               )}
               {summary.pendingCount > 0 && mode !== 'finance-pledges' && (
-                <p className="text-xs text-[#8A6100] mt-0.5 tabular-nums">
+                <p className="text-xs text-[#8A6100] dark:text-[#FEBF29] mt-0.5 tabular-nums">
                   {summary.pendingCount} pending approval
                 </p>
               )}
@@ -638,20 +640,36 @@ export function FinanceWorkspaceView({
       {/* Overview Chart */}
       {(mode === 'finance' || mode === 'finance-reports') && chartData.length > 0 && (
         <div className="glc-card p-6 print-surface">
-          <h2 className="text-base font-semibold text-[#172B18] mb-4">
+          <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1] mb-4">
             Monthly Approved Income vs. Expenditure (GH₵)
           </h2>
           <div className="h-[260px] w-full">
             <ResponsiveContainer width="100%" height={260}>
               <BarChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
-                <XAxis dataKey="name" tick={{ fill: '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
-                <YAxis tick={{ fill: '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#20372A' : '#E2E8E2'} vertical={false} />
+                <XAxis
+                  dataKey="name"
+                  tick={{ fill: isDark ? '#EFF6F1' : '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }}
+                  axisLine={{ stroke: isDark ? '#20372A' : '#E2E8E2' }}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fill: isDark ? '#9BB0A3' : '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
                 <Tooltip
                   formatter={(value) => formatGHS(Number(value))}
-                  contentStyle={{ fontFamily: '"Plus Jakarta Sans"', fontSize: 12, borderRadius: 10, border: '1px solid #E2E8E2' }}
+                  contentStyle={{
+                    fontFamily: '"Plus Jakarta Sans"',
+                    fontSize: 12,
+                    borderRadius: 10,
+                    border: isDark ? '1px solid #264232' : '1px solid #E2E8E2',
+                    backgroundColor: isDark ? '#101C15' : '#FFFFFF',
+                    color: isDark ? '#EFF6F1' : '#172B18',
+                  }}
                 />
-                <Bar dataKey="income" name="Income (GH₵)" fill="#06602B" radius={[4, 4, 0, 0]} maxBarSize={42} />
+                <Bar dataKey="income" name="Income (GH₵)" fill={isDark ? '#22C55E' : '#06602B'} radius={[4, 4, 0, 0]} maxBarSize={42} />
                 <Bar dataKey="expenditure" name="Expenditure (GH₵)" fill="#FEBF29" radius={[4, 4, 0, 0]} maxBarSize={42} />
               </BarChart>
             </ResponsiveContainer>
@@ -664,19 +682,19 @@ export function FinanceWorkspaceView({
         <div className="glc-card overflow-hidden">
           {loading ? (
             <div className="p-6 space-y-3">
-              {[1, 2, 3].map((n) => <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />)}
+              {[1, 2, 3].map((n) => <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />)}
             </div>
           ) : scopedPledges.length === 0 ? (
             <div className="p-12 text-center">
-              <HandCoins className="h-6 w-6 text-[#06602B] mx-auto mb-2" />
-              <h2 className="text-base font-semibold text-[#172B18]">No pledges recorded yet</h2>
-              <p className="mt-1 text-sm text-[#64748B]">Track building projects, harvest pledges, and installment balances in GH₵.</p>
+              <HandCoins className="h-6 w-6 text-[#06602B] dark:text-[#5EE094] mx-auto mb-2" />
+              <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">No pledges recorded yet</h2>
+              <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">Track building projects, harvest pledges, and installment balances in GH₵.</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                  <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                     <th className="px-5 py-3.5">Donor</th>
                     <th className="px-4 py-3.5">Campaign</th>
                     <th className="px-4 py-3.5">Branch</th>
@@ -687,22 +705,22 @@ export function FinanceWorkspaceView({
                     <th className="px-5 py-3.5 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8E2]">
+                <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                   {scopedPledges.map((p) => {
                     const pct = p.pledgedAmountGHS > 0 ? Math.min(100, Math.round((p.paidAmountGHS / p.pledgedAmountGHS) * 100)) : 0;
                     return (
-                      <tr key={p.id} className="hover:bg-[#F5F7F5]/75">
-                        <td className="px-5 py-3.5 font-semibold text-[#172B18] whitespace-nowrap">{p.donorName}</td>
-                        <td className="px-4 py-3.5 text-[#172B18]">{p.campaign}</td>
-                        <td className="px-4 py-3.5 text-xs text-[#64748B] whitespace-nowrap">{branchName(p.branchId)}</td>
+                      <tr key={p.id} className="hover:bg-[#F5F7F5]/75 dark:hover:bg-[#15241B]/70">
+                        <td className="px-5 py-3.5 font-semibold text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">{p.donorName}</td>
+                        <td className="px-4 py-3.5 text-[#172B18] dark:text-[#EFF6F1]">{p.campaign}</td>
+                        <td className="px-4 py-3.5 text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">{branchName(p.branchId)}</td>
                         <td className="px-4 py-3.5 min-w-[110px]">
-                          <div className="h-1.5 rounded-full bg-[#E2E8E2] overflow-hidden">
-                            <div className="h-full bg-[#06602B]" style={{ width: `${pct}%` }} />
+                          <div className="h-1.5 rounded-full bg-[#E2E8E2] dark:bg-[#20372A] overflow-hidden">
+                            <div className="h-full bg-[#06602B] dark:bg-[#22C55E]" style={{ width: `${pct}%` }} />
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-right tabular-nums whitespace-nowrap">{formatGHS(p.pledgedAmountGHS)}</td>
-                        <td className="px-4 py-3.5 text-right tabular-nums text-[#06602B] font-semibold whitespace-nowrap">{formatGHS(p.paidAmountGHS)}</td>
-                        <td className="px-4 py-3.5 text-xs font-semibold capitalize whitespace-nowrap">{p.status.replace('_', ' ')}</td>
+                        <td className="px-4 py-3.5 text-right tabular-nums text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">{formatGHS(p.pledgedAmountGHS)}</td>
+                        <td className="px-4 py-3.5 text-right tabular-nums text-[#06602B] dark:text-[#5EE094] font-semibold whitespace-nowrap">{formatGHS(p.paidAmountGHS)}</td>
+                        <td className="px-4 py-3.5 text-xs font-semibold capitalize text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">{p.status.replace('_', ' ')}</td>
                         <td className="px-5 py-3.5 text-right whitespace-nowrap">
                           {canCreate && p.status !== 'fulfilled' && p.status !== 'cancelled' && (
                             <Button size="sm" variant="outline" onClick={() => setPaymentTarget(p)}>
@@ -723,21 +741,21 @@ export function FinanceWorkspaceView({
       {/* Budgets & Reports Mode */}
       {mode === 'finance-reports' && (
         <div className="glc-card overflow-hidden print-surface">
-          <div className="px-6 py-4 border-b border-[#E2E8E2] flex items-center justify-between">
+          <div className="px-6 py-4 border-b border-[#E2E8E2] dark:border-[#20372A] flex items-center justify-between">
             <div>
-              <h2 className="text-base font-semibold text-[#172B18]">Budget vs. Actual Expenditure (GH₵)</h2>
-              <p className="text-xs text-[#64748B]">Approved expenses compared against allocated branch budgets</p>
+              <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">Budget vs. Actual Expenditure (GH₵)</h2>
+              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">Approved expenses compared against allocated branch budgets</p>
             </div>
           </div>
           {budgetVariance.length === 0 ? (
-            <div className="p-10 text-center text-sm text-[#64748B]">
+            <div className="p-10 text-center text-sm text-[#64748B] dark:text-[#9BB0A3]">
               No budget allocations configured yet. Use “Set Budget” to start tracking variances.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                  <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                     <th className="px-6 py-3">Category</th>
                     <th className="px-4 py-3 text-right">Allocated</th>
                     <th className="px-4 py-3 text-right">Actual Spent</th>
@@ -745,16 +763,16 @@ export function FinanceWorkspaceView({
                     <th className="px-6 py-3 text-right">Utilization</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8E2]">
+                <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                   {budgetVariance.map((row) => (
-                    <tr key={row.category}>
-                      <td className="px-6 py-3.5 font-semibold text-[#172B18]">{row.label}</td>
-                      <td className="px-4 py-3.5 text-right tabular-nums">{formatGHS(row.allocated)}</td>
-                      <td className="px-4 py-3.5 text-right tabular-nums">{formatGHS(row.actual)}</td>
-                      <td className={`px-4 py-3.5 text-right tabular-nums font-medium ${row.remaining < 0 ? 'text-[#B91C1C]' : 'text-[#06602B]'}`}>
+                    <tr key={row.category} className="hover:bg-[#F5F7F5]/75 dark:hover:bg-[#15241B]/70">
+                      <td className="px-6 py-3.5 font-semibold text-[#172B18] dark:text-[#EFF6F1]">{row.label}</td>
+                      <td className="px-4 py-3.5 text-right tabular-nums text-[#172B18] dark:text-[#EFF6F1]">{formatGHS(row.allocated)}</td>
+                      <td className="px-4 py-3.5 text-right tabular-nums text-[#172B18] dark:text-[#EFF6F1]">{formatGHS(row.actual)}</td>
+                      <td className={`px-4 py-3.5 text-right tabular-nums font-medium ${row.remaining < 0 ? 'text-[#B91C1C] dark:text-[#FCA5A5]' : 'text-[#06602B] dark:text-[#5EE094]'}`}>
                         {formatGHS(row.remaining)}
                       </td>
-                      <td className="px-6 py-3.5 text-right tabular-nums font-semibold">{row.pct}%</td>
+                      <td className="px-6 py-3.5 text-right tabular-nums font-semibold text-[#172B18] dark:text-[#EFF6F1]">{row.pct}%</td>
                     </tr>
                   ))}
                 </tbody>
@@ -769,7 +787,7 @@ export function FinanceWorkspaceView({
         <div className="space-y-5">
           {/* Sub-filter switcher */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-full border border-[#E2E8E2] bg-white p-1 gap-1 shadow-xs">
+            <div className="inline-flex rounded-full border border-[#E2E8E2] dark:border-[#20372A] bg-white dark:bg-[#101C15] p-1 gap-1 shadow-xs">
               {[
                 { id: 'separated' as const, label: 'All (Separated)' },
                 { id: 'tithe' as const, label: `Tithes (${titheTransactions.length})` },
@@ -782,14 +800,14 @@ export function FinanceWorkspaceView({
                   className={`h-8 px-3.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                     titheOfferingFilter === opt.id
                       ? 'bg-[#06602B] text-white'
-                      : 'text-[#475569] hover:text-[#172B18] hover:bg-[#F5F7F5]'
+                      : 'text-[#475569] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B]'
                   }`}
                 >
                   {opt.label}
                 </button>
               ))}
             </div>
-            <p className="text-xs text-[#64748B]">
+            <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
               Tithes and offerings are tracked in separate ledgers with independent totals and receipts.
             </p>
           </div>
@@ -804,15 +822,15 @@ export function FinanceWorkspaceView({
               category: 'tithe' | 'offering'
             ) => (
               <div className="glc-card overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E2E8E2] bg-[#FAFBFA] flex flex-wrap items-center justify-between gap-3">
+                <div className="px-5 py-4 border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2.5">
-                      <h2 className="text-base font-semibold text-[#172B18]">{sectionTitle}</h2>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#ECF4EF] text-[#06602B] tabular-nums">
+                      <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">{sectionTitle}</h2>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#ECF4EF] dark:bg-[#172B1F] text-[#06602B] dark:text-[#5EE094] tabular-nums">
                         {formatGHS(approvedTotal)}
                       </span>
                     </div>
-                    <p className="text-xs text-[#64748B] mt-0.5">{sectionSubtitle}</p>
+                    <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5">{sectionSubtitle}</p>
                   </div>
                   <div className="flex items-center gap-2">
                     {allowExport && rows.length > 0 && (
@@ -840,14 +858,14 @@ export function FinanceWorkspaceView({
                 {loading ? (
                   <div className="p-6 space-y-3">
                     {[1, 2, 3].map((n) => (
-                      <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />
+                      <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
                     ))}
                   </div>
                 ) : rows.length === 0 ? (
                   <div className="p-10 text-center">
-                    <Coins className="h-6 w-6 text-[#06602B] mx-auto mb-2 opacity-80" />
-                    <h3 className="text-sm font-semibold text-[#172B18]">{emptyTitle}</h3>
-                    <p className="mt-1 text-xs text-[#64748B]">
+                    <Coins className="h-6 w-6 text-[#06602B] dark:text-[#5EE094] mx-auto mb-2 opacity-80" />
+                    <h3 className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">{emptyTitle}</h3>
+                    <p className="mt-1 text-xs text-[#64748B] dark:text-[#9BB0A3]">
                       Entries begin as pending until reviewed by an authorized approver.
                     </p>
                   </div>
@@ -855,7 +873,7 @@ export function FinanceWorkspaceView({
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm text-left border-collapse">
                       <thead>
-                        <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                        <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                           <th className="px-5 py-3">Receipt / Date</th>
                           <th className="px-4 py-3">Member / Source</th>
                           <th className="px-4 py-3">Branch</th>
@@ -864,36 +882,36 @@ export function FinanceWorkspaceView({
                           <th className="px-5 py-3 text-right">Actions</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#E2E8E2]">
+                      <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                         {rows.map((t) => {
                           const allowApprove = canApproveFinanceEntry(profile, t.createdBy);
                           return (
-                            <tr key={t.id} className="hover:bg-[#F5F7F5]/75">
+                            <tr key={t.id} className="hover:bg-[#F5F7F5]/75 dark:hover:bg-[#15241B]/70">
                               <td className="px-5 py-3.5 whitespace-nowrap">
-                                <p className="text-xs font-semibold text-[#172B18] tabular-nums">{t.receiptNo}</p>
-                                <p className="text-[11px] text-[#64748B] tabular-nums">{formatDateOnly(t.transactionDate)}</p>
+                                <p className="text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">{t.receiptNo}</p>
+                                <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3] tabular-nums">{formatDateOnly(t.transactionDate)}</p>
                               </td>
                               <td className="px-4 py-3.5">
-                                <p className="text-[#172B18] font-medium max-w-xs truncate">
+                                <p className="text-[#172B18] dark:text-[#EFF6F1] font-medium max-w-xs truncate">
                                   {t.donorOrPayee || t.description}
                                 </p>
-                                <p className="text-[11px] text-[#64748B] truncate max-w-xs">
+                                <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3] truncate max-w-xs">
                                   {PAYMENT_METHOD_LABELS[t.paymentMethod]}
                                   {t.donorOrPayee && t.description ? ` · ${t.description}` : ''}
                                 </p>
                               </td>
-                              <td className="px-4 py-3.5 text-xs text-[#64748B] whitespace-nowrap">{branchName(t.branchId)}</td>
-                              <td className="px-4 py-3.5 text-right font-semibold tabular-nums whitespace-nowrap text-[#06602B]">
+                              <td className="px-4 py-3.5 text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">{branchName(t.branchId)}</td>
+                              <td className="px-4 py-3.5 text-right font-semibold tabular-nums whitespace-nowrap text-[#06602B] dark:text-[#5EE094]">
                                 + {formatGHS(t.amountGHS)}
                               </td>
                               <td className="px-4 py-3.5 whitespace-nowrap">
                                 <span
                                   className={`text-xs font-semibold capitalize ${
                                     t.status === 'approved'
-                                      ? 'text-[#06602B]'
+                                      ? 'text-[#06602B] dark:text-[#5EE094]'
                                       : t.status === 'pending'
-                                      ? 'text-[#8A6100]'
-                                      : 'text-[#B91C1C]'
+                                      ? 'text-[#8A6100] dark:text-[#FEBF29]'
+                                      : 'text-[#B91C1C] dark:text-[#FCA5A5]'
                                   }`}
                                 >
                                   {t.status}
@@ -905,7 +923,7 @@ export function FinanceWorkspaceView({
                                     type="button"
                                     onClick={() => setReceiptTxn(t)}
                                     title="Print official receipt"
-                                    className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                                    className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] hover:text-[#06602B] dark:hover:text-[#5EE094] cursor-pointer"
                                   >
                                     <Printer className="h-4 w-4" />
                                   </button>
@@ -916,7 +934,7 @@ export function FinanceWorkspaceView({
                                         disabled={saving}
                                         onClick={() => void handleReview(t, 'approved')}
                                         title="Approve transaction"
-                                        className="h-8 w-8 rounded-md flex items-center justify-center text-[#06602B] hover:bg-[#ECF4EF] cursor-pointer"
+                                        className="h-8 w-8 rounded-md flex items-center justify-center text-[#06602B] dark:text-[#5EE094] hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] cursor-pointer"
                                       >
                                         <CheckCircle2 className="h-4 w-4" />
                                       </button>
@@ -925,7 +943,7 @@ export function FinanceWorkspaceView({
                                         disabled={saving}
                                         onClick={() => void handleReview(t, 'rejected')}
                                         title="Reject transaction"
-                                        className="h-8 w-8 rounded-md flex items-center justify-center text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                                        className="h-8 w-8 rounded-md flex items-center justify-center text-[#B91C1C] dark:text-[#FCA5A5] hover:bg-[#FEF2F2] dark:hover:bg-[#2A1415] cursor-pointer"
                                       >
                                         <XCircle className="h-4 w-4" />
                                       </button>
@@ -936,7 +954,7 @@ export function FinanceWorkspaceView({
                                       type="button"
                                       onClick={() => setVoidTarget(t)}
                                       title="Void entry (HQ only)"
-                                      className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#B91C1C] cursor-pointer"
+                                      className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#FEF2F2] dark:hover:bg-[#2A1415] hover:text-[#B91C1C] dark:hover:text-[#FCA5A5] cursor-pointer"
                                     >
                                       <Ban className="h-4 w-4" />
                                     </button>
@@ -985,13 +1003,13 @@ export function FinanceWorkspaceView({
         <div className="glc-card overflow-hidden">
           {loading ? (
             <div className="p-6 space-y-3">
-              {[1, 2, 3].map((n) => <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />)}
+              {[1, 2, 3].map((n) => <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />)}
             </div>
           ) : visibleTransactions.length === 0 ? (
             <div className="p-12 text-center">
-              <Wallet className="h-6 w-6 text-[#06602B] mx-auto mb-2" />
-              <h2 className="text-base font-semibold text-[#172B18]">No transactions recorded yet</h2>
-              <p className="mt-1 text-sm text-[#64748B]">
+              <Wallet className="h-6 w-6 text-[#06602B] dark:text-[#5EE094] mx-auto mb-2" />
+              <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">No transactions recorded yet</h2>
+              <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
                 Entries begin as pending until reviewed by an authorized approver. Approved records become immutable.
               </p>
             </div>
@@ -999,7 +1017,7 @@ export function FinanceWorkspaceView({
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                  <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                     <th className="px-5 py-3.5">Receipt / Date</th>
                     <th className="px-4 py-3.5">Description</th>
                     <th className="px-4 py-3.5">Branch</th>
@@ -1009,29 +1027,29 @@ export function FinanceWorkspaceView({
                     <th className="px-5 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8E2]">
+                <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                   {visibleTransactions.map((t) => {
                     const allowApprove = canApproveFinanceEntry(profile, t.createdBy);
                     return (
-                      <tr key={t.id} className="hover:bg-[#F5F7F5]/75">
+                      <tr key={t.id} className="hover:bg-[#F5F7F5]/75 dark:hover:bg-[#15241B]/70">
                         <td className="px-5 py-3.5 whitespace-nowrap">
-                          <p className="text-xs font-semibold text-[#172B18] tabular-nums">{t.receiptNo}</p>
-                          <p className="text-[11px] text-[#64748B] tabular-nums">{formatDateOnly(t.transactionDate)}</p>
+                          <p className="text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">{t.receiptNo}</p>
+                          <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3] tabular-nums">{formatDateOnly(t.transactionDate)}</p>
                         </td>
                         <td className="px-4 py-3.5">
-                          <p className="text-[#172B18] font-medium max-w-xs truncate">{t.description}</p>
-                          <p className="text-[11px] text-[#64748B]">
+                          <p className="text-[#172B18] dark:text-[#EFF6F1] font-medium max-w-xs truncate">{t.description}</p>
+                          <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
                             {PAYMENT_METHOD_LABELS[t.paymentMethod]}
                             {t.donorOrPayee ? ` · ${t.donorOrPayee}` : ''}
                           </p>
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-[#64748B] whitespace-nowrap">{branchName(t.branchId)}</td>
-                        <td className="px-4 py-3.5 text-xs text-[#172B18] whitespace-nowrap">
+                        <td className="px-4 py-3.5 text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">{branchName(t.branchId)}</td>
+                        <td className="px-4 py-3.5 text-xs text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">
                           {TRANSACTION_CATEGORY_LABELS[t.category]}
                         </td>
                         <td
                           className={`px-4 py-3.5 text-right font-semibold tabular-nums whitespace-nowrap ${
-                            t.type === 'income' ? 'text-[#06602B]' : 'text-[#8A6100]'
+                            t.type === 'income' ? 'text-[#06602B] dark:text-[#5EE094]' : 'text-[#8A6100] dark:text-[#FEBF29]'
                           }`}
                         >
                           {t.type === 'income' ? '+' : '−'} {formatGHS(t.amountGHS)}
@@ -1040,10 +1058,10 @@ export function FinanceWorkspaceView({
                           <span
                             className={`text-xs font-semibold capitalize ${
                               t.status === 'approved'
-                                ? 'text-[#06602B]'
+                                ? 'text-[#06602B] dark:text-[#5EE094]'
                                 : t.status === 'pending'
-                                ? 'text-[#8A6100]'
-                                : 'text-[#B91C1C]'
+                                ? 'text-[#8A6100] dark:text-[#FEBF29]'
+                                : 'text-[#B91C1C] dark:text-[#FCA5A5]'
                             }`}
                           >
                             {t.status}
@@ -1055,7 +1073,7 @@ export function FinanceWorkspaceView({
                               type="button"
                               onClick={() => setReceiptTxn(t)}
                               title="Print official receipt"
-                              className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                              className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] hover:text-[#06602B] dark:hover:text-[#5EE094] cursor-pointer"
                             >
                               <Printer className="h-4 w-4" />
                             </button>
@@ -1066,7 +1084,7 @@ export function FinanceWorkspaceView({
                                   disabled={saving}
                                   onClick={() => void handleReview(t, 'approved')}
                                   title="Approve transaction"
-                                  className="h-8 w-8 rounded-md flex items-center justify-center text-[#06602B] hover:bg-[#ECF4EF] cursor-pointer"
+                                  className="h-8 w-8 rounded-md flex items-center justify-center text-[#06602B] dark:text-[#5EE094] hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] cursor-pointer"
                                 >
                                   <CheckCircle2 className="h-4 w-4" />
                                 </button>
@@ -1075,7 +1093,7 @@ export function FinanceWorkspaceView({
                                   disabled={saving}
                                   onClick={() => void handleReview(t, 'rejected')}
                                   title="Reject transaction"
-                                  className="h-8 w-8 rounded-md flex items-center justify-center text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                                  className="h-8 w-8 rounded-md flex items-center justify-center text-[#B91C1C] dark:text-[#FCA5A5] hover:bg-[#FEF2F2] dark:hover:bg-[#2A1415] cursor-pointer"
                                 >
                                   <XCircle className="h-4 w-4" />
                                 </button>
@@ -1086,7 +1104,7 @@ export function FinanceWorkspaceView({
                                 type="button"
                                 onClick={() => setVoidTarget(t)}
                                 title="Void entry (HQ only)"
-                                className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#B91C1C] cursor-pointer"
+                                className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#FEF2F2] dark:hover:bg-[#2A1415] hover:text-[#B91C1C] dark:hover:text-[#FCA5A5] cursor-pointer"
                               >
                                 <Ban className="h-4 w-4" />
                               </button>
@@ -1122,13 +1140,13 @@ export function FinanceWorkspaceView({
         <form id="glc-txn-form" onSubmit={(e) => void handleSaveTxn(e)} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Branch *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Branch *</label>
               <select value={txnValues.branchId} onChange={(e) => setTxnValues((p) => ({ ...p, branchId: e.target.value }))} className={inputClass}>
                 {branches.map((b) => <option key={b.branchId} value={b.branchId}>{b.name}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Type *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Type *</label>
               <select
                 value={txnValues.type}
                 onChange={(e) => {
@@ -1148,7 +1166,7 @@ export function FinanceWorkspaceView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Category</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Category</label>
               <select
                 value={txnValues.category}
                 onChange={(e) => setTxnValues((p) => ({ ...p, category: e.target.value as TransactionCategory }))}
@@ -1158,7 +1176,7 @@ export function FinanceWorkspaceView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Amount (GH₵) *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Amount (GH₵) *</label>
               <input
                 type="number"
                 step="0.01"
@@ -1172,7 +1190,7 @@ export function FinanceWorkspaceView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Payment Method</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Payment Method</label>
               <select
                 value={txnValues.paymentMethod}
                 onChange={(e) => setTxnValues((p) => ({ ...p, paymentMethod: e.target.value as PaymentMethod }))}
@@ -1182,7 +1200,7 @@ export function FinanceWorkspaceView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Date *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Date *</label>
               <input
                 type="date"
                 value={txnValues.transactionDate}
@@ -1193,7 +1211,7 @@ export function FinanceWorkspaceView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 {txnValues.type === 'income' ? 'Donor / Source' : 'Payee'}
               </label>
               <input
@@ -1204,7 +1222,7 @@ export function FinanceWorkspaceView({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Reference No.</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Reference No.</label>
               <input
                 type="text"
                 value={txnValues.reference}
@@ -1215,13 +1233,13 @@ export function FinanceWorkspaceView({
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Description *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Description *</label>
             <textarea
               rows={2}
               value={txnValues.description}
               onChange={(e) => setTxnValues((p) => ({ ...p, description: e.target.value }))}
               placeholder="Concise summary of this transaction…"
-              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] text-sm"
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:ring-[#5EE094]/25 dark:focus:border-[#5EE094]"
             />
           </div>
         </form>
@@ -1244,26 +1262,26 @@ export function FinanceWorkspaceView({
       >
         <form id="glc-pledge-form" onSubmit={(e) => void handleSavePledge(e)} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Branch *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Branch *</label>
             <select value={pledgeValues.branchId} onChange={(e) => setPledgeValues((p) => ({ ...p, branchId: e.target.value }))} className={inputClass}>
               {branches.map((b) => <option key={b.branchId} value={b.branchId}>{b.name}</option>)}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Donor / Member Name *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Donor / Member Name *</label>
             <input type="text" value={pledgeValues.donorName} onChange={(e) => setPledgeValues((p) => ({ ...p, donorName: e.target.value }))} className={inputClass} />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Campaign / Purpose *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Campaign / Purpose *</label>
             <input type="text" value={pledgeValues.campaign} onChange={(e) => setPledgeValues((p) => ({ ...p, campaign: e.target.value }))} placeholder="e.g. Sanctuary Building Fund" className={inputClass} />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Pledged Amount (GH₵) *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Pledged Amount (GH₵) *</label>
               <input type="number" step="0.01" min="0.01" value={pledgeValues.pledgedAmountGHS} onChange={(e) => setPledgeValues((p) => ({ ...p, pledgedAmountGHS: e.target.value }))} className={inputClass} />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Target Date</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Target Date</label>
               <input type="date" value={pledgeValues.dueDate} onChange={(e) => setPledgeValues((p) => ({ ...p, dueDate: e.target.value }))} className={inputClass} />
             </div>
           </div>
@@ -1288,17 +1306,17 @@ export function FinanceWorkspaceView({
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Payment Amount (GH₵)</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Payment Amount (GH₵)</label>
             <input type="number" step="0.01" min="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className={inputClass} />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Payment Method</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Payment Method</label>
             <select value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)} className={inputClass}>
               {Object.entries(PAYMENT_METHOD_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Reference</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Reference</label>
             <input type="text" value={payRef} onChange={(e) => setPayRef(e.target.value)} className={inputClass} />
           </div>
         </div>
@@ -1322,25 +1340,25 @@ export function FinanceWorkspaceView({
         <form id="glc-budget-form" onSubmit={(e) => void handleSaveBudget(e)} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Branch</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Branch</label>
               <select value={budgetValues.branchId} onChange={(e) => setBudgetValues((p) => ({ ...p, branchId: e.target.value }))} className={inputClass}>
                 {branches.map((b) => <option key={b.branchId} value={b.branchId}>{b.name}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Fiscal Year</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Fiscal Year</label>
               <input type="number" value={budgetValues.fiscalYear} onChange={(e) => setBudgetValues((p) => ({ ...p, fiscalYear: e.target.value }))} className={inputClass} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Expense Category</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Expense Category</label>
               <select value={budgetValues.category} onChange={(e) => setBudgetValues((p) => ({ ...p, category: e.target.value as TransactionCategory }))} className={inputClass}>
                 {EXPENDITURE_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Allocated (GH₵)</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Allocated (GH₵)</label>
               <input type="number" step="0.01" min="0.01" value={budgetValues.allocatedAmountGHS} onChange={(e) => setBudgetValues((p) => ({ ...p, allocatedAmountGHS: e.target.value }))} className={inputClass} />
             </div>
           </div>
@@ -1368,7 +1386,7 @@ export function FinanceWorkspaceView({
           value={voidReason}
           onChange={(e) => setVoidReason(e.target.value)}
           placeholder="Required reason for voiding this entry…"
-          className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] text-sm"
+          className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:ring-[#5EE094]/25 dark:focus:border-[#5EE094]"
         />
       </Modal>
 

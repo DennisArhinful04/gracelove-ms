@@ -55,7 +55,6 @@ import { ProfilePhotoUploader } from '../ui/ProfilePhotoUploader';
 import { SaasPageHeader } from '../ui/SaasPrimitives';
 import { UserAvatar } from '../ui/UserAvatar';
 import { MemberGrowthDrawerModal } from './MemberGrowthDrawerModal';
-import { SpiritualGrowthWorkspace } from './SpiritualGrowthWorkspace';
 
 interface MembersViewProps {
   church: Church | null;
@@ -72,7 +71,7 @@ interface MembersViewProps {
 }
 
 const inputClass =
-  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5] disabled:text-[#64748B]';
+  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25 focus:border-[#06602B] dark:focus:border-[#5EE094] disabled:bg-[#F5F7F5] dark:disabled:bg-[#15241B] disabled:text-[#64748B] dark:disabled:text-[#9BB0A3]';
 
 const STATUS_FILTERS: Array<{ id: 'all' | MemberStatus; label: string }> = [
   { id: 'all', label: 'All' },
@@ -94,7 +93,6 @@ export function MembersView({
   initialMemberId,
   onClearInitialMemberId,
 }: MembersViewProps) {
-  const [activeTab, setActiveTab] = useState<'directory' | 'growth'>('directory');
   const [growthTarget, setGrowthTarget] = useState<{
     member: Member;
     initialGrowth?: MemberGrowthProfile | null;
@@ -394,95 +392,52 @@ export function MembersView({
         title="Members"
         description={`${filtered.length} records · ${activeCount} active members across your authorized branch scope.`}
         actions={
-          activeTab === 'directory' ? (
-            <>
-              {allowExport && filtered.length > 0 && (
-                <Button variant="outline" onClick={handleExport}>
-                  <Download className="h-4 w-4" />
-                  Export CSV
-                </Button>
-              )}
-              {canWrite && branches.length > 0 && (
-                <Button
-                  variant="outline"
-                  onClick={() => void handleRunAttendanceCheck()}
-                  disabled={runningAutomation}
-                  title="Evaluate 30-day missed-you follow-ups and 90-day inactivity rules"
-                >
-                  <Clock className="h-4 w-4" />
-                  {runningAutomation ? 'Checking…' : 'Run Attendance Check'}
-                </Button>
-              )}
-              {canQr && onOpenRegistrationCenter && branches.length > 0 && (
-                <Button variant="outline" onClick={() => onOpenRegistrationCenter('batch')}>
-                  <QrCode className="h-4 w-4" />
-                  QR Registration
-                </Button>
-              )}
-              {canWrite && branches.length > 0 && (
-                <Button onClick={openCreate}>
-                  <Plus className="h-4 w-4" />
-                  Add Member
-                </Button>
-              )}
-            </>
-          ) : undefined
+          <>
+            {allowExport && filtered.length > 0 && (
+              <Button variant="outline" onClick={handleExport}>
+                <Download className="h-4 w-4" />
+                Export CSV
+              </Button>
+            )}
+            {canWrite && branches.length > 0 && (
+              <Button
+                variant="outline"
+                onClick={() => void handleRunAttendanceCheck()}
+                disabled={runningAutomation}
+                title="Evaluate 30-day missed-you follow-ups and 90-day inactivity rules"
+              >
+                <Clock className="h-4 w-4" />
+                {runningAutomation ? 'Checking…' : 'Run Attendance Check'}
+              </Button>
+            )}
+            {canQr && onOpenRegistrationCenter && branches.length > 0 && (
+              <Button variant="outline" onClick={() => onOpenRegistrationCenter('batch')}>
+                <QrCode className="h-4 w-4" />
+                QR Registration
+              </Button>
+            )}
+            {canWrite && branches.length > 0 && (
+              <Button onClick={openCreate}>
+                <Plus className="h-4 w-4" />
+                Add Member
+              </Button>
+            )}
+          </>
         }
       />
-
-      <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2]">
-        <button
-          type="button"
-          onClick={() => setActiveTab('directory')}
-          className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
-            activeTab === 'directory'
-              ? 'bg-white text-[#06602B] shadow-xs'
-              : 'text-[#64748B] hover:text-[#172B18]'
-          }`}
-        >
-          <UsersRound className="h-3.5 w-3.5" />
-          Member Directory
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('growth')}
-          className={`inline-flex items-center gap-1.5 px-3.5 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
-            activeTab === 'growth'
-              ? 'bg-white text-[#06602B] shadow-xs'
-              : 'text-[#64748B] hover:text-[#172B18]'
-          }`}
-        >
-          <Compass className="h-3.5 w-3.5" />
-          Spiritual Pipeline &amp; Workers
-        </button>
-      </div>
-
-      {activeTab === 'growth' ? (
-        <SpiritualGrowthWorkspace
-          profile={profile}
-          branches={branches}
-          selectedBranchId={selectedBranchId}
-          members={members}
-          onOpenMemberGrowth={(member, currentGrowth) =>
-            setGrowthTarget({ member, initialGrowth: currentGrowth })
-          }
-          refreshSignal={growthRefreshSignal}
-        />
-      ) : (
-        <>
           {/* Filter Toolbar */}
           <div className="glc-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-md">
-              <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="h-4 w-4 text-[#64748B] dark:text-[#9BB0A3] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search name, member ID, phone, or email…"
-            className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#E2E8E2] bg-[#F5F7F5] focus:bg-white text-sm text-[#172B18] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+            className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-[#F5F7F5] dark:bg-[#15241B] focus:bg-white dark:focus:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
           />
         </div>
-        <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] self-start md:self-auto">
+        <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] self-start md:self-auto">
           {STATUS_FILTERS.map((f) => (
             <button
               key={f.id}
@@ -490,8 +445,8 @@ export function MembersView({
               onClick={() => setStatusFilter(f.id)}
               className={`px-3 h-8 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                 statusFilter === f.id
-                  ? 'bg-white text-[#06602B] shadow-xs'
-                  : 'text-[#64748B] hover:text-[#172B18]'
+                  ? 'bg-white dark:bg-[#101C15] text-[#06602B] dark:text-[#5EE094] shadow-xs'
+                  : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
               }`}
             >
               {f.label}
@@ -505,16 +460,16 @@ export function MembersView({
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />
+              <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
             ))}
           </div>
         ) : filtered.length === 0 ? (
           <div className="p-12 text-center">
-            <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+            <div className="mx-auto mb-3 h-11 w-11 rounded-xl bg-[#ECF4EF] dark:bg-[#172B1F] text-[#06602B] dark:text-[#5EE094] flex items-center justify-center">
               <UsersRound className="h-5 w-5" />
             </div>
-            <h2 className="text-base font-semibold text-[#172B18]">No members recorded yet</h2>
-            <p className="mt-1 text-sm text-[#64748B] max-w-md mx-auto">
+            <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">No members recorded yet</h2>
+            <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3] max-w-md mx-auto">
               Register church members directly to start tracking ministries, attendance, and branch transfers.
             </p>
             {canWrite && branches.length > 0 && (
@@ -530,7 +485,7 @@ export function MembersView({
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                   <th className="px-5 py-3.5">Member</th>
                   <th className="px-4 py-3.5">Member ID</th>
                   <th className="px-4 py-3.5">Branch</th>
@@ -540,9 +495,9 @@ export function MembersView({
                   <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8E2]">
+              <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                 {filtered.map((m) => (
-                  <tr key={m.id} className="hover:bg-[#F5F7F5]/75 transition-colors">
+                  <tr key={m.id} className="hover:bg-[#F5F7F5]/75 dark:hover:bg-[#15241B]/70 transition-colors">
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-3 min-w-[200px]">
                         <UserAvatar
@@ -552,10 +507,10 @@ export function MembersView({
                           size="sm"
                         />
                         <div className="min-w-0">
-                          <p className="font-semibold text-[#172B18] whitespace-nowrap truncate">
+                          <p className="font-semibold text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap truncate">
                             {m.firstName} {m.lastName}
                           </p>
-                          <p className="text-xs text-[#64748B] capitalize truncate">
+                          <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] capitalize truncate">
                             {m.gender}
                             {m.familyGroup ? ` · ${m.familyGroup}` : ''}
                             {m.registrationSource ? ` · ${m.registrationSource.replace('_', ' ')}` : ''}
@@ -563,21 +518,21 @@ export function MembersView({
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 text-xs font-medium text-[#172B18] tabular-nums whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] tabular-nums whitespace-nowrap">
                       {m.memberCode}
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-[#172B18] whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-xs text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">
                       {branchName(m.branchId)}
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-[#64748B] whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">
                       {m.phone || m.email || 'Not provided'}
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap">
-                      <p className="text-xs text-[#172B18] tabular-nums">
+                      <p className="text-xs text-[#172B18] dark:text-[#EFF6F1] tabular-nums">
                         {m.lastAttendedAt ? formatDateOnly(m.lastAttendedAt) : 'Not recorded'}
                       </p>
                       {m.oneMonthFollowupSentAt && (
-                        <p className="text-[11px] text-[#8A6100]">
+                        <p className="text-[11px] text-[#8A6100] dark:text-[#FEBF29]">
                           1m follow-up sent {formatDateOnly(m.oneMonthFollowupSentAt)}
                         </p>
                       )}
@@ -586,10 +541,10 @@ export function MembersView({
                       <span
                         className={`text-xs font-semibold capitalize ${
                           m.status === 'active'
-                            ? 'text-[#06602B]'
+                            ? 'text-[#06602B] dark:text-[#5EE094]'
                             : m.status === 'inactive'
-                            ? 'text-[#8A6100]'
-                            : 'text-[#64748B]'
+                            ? 'text-[#8A6100] dark:text-[#FEBF29]'
+                            : 'text-[#64748B] dark:text-[#9BB0A3]'
                         }`}
                       >
                         {m.status}
@@ -601,7 +556,7 @@ export function MembersView({
                           type="button"
                           onClick={() => setPrintingMember(m)}
                           title="Print member record"
-                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] hover:text-[#06602B] dark:hover:text-[#5EE094] cursor-pointer"
                         >
                           <Printer className="h-4 w-4" />
                         </button>
@@ -610,7 +565,7 @@ export function MembersView({
                           onClick={() => setGrowthTarget({ member: m })}
                           title="Spiritual pipeline, worker evaluation & follow-up logs"
                           aria-label={`Growth profile for ${m.firstName} ${m.lastName}`}
-                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                          className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] hover:text-[#06602B] dark:hover:text-[#5EE094] cursor-pointer"
                         >
                           <Compass className="h-4 w-4" />
                         </button>
@@ -619,7 +574,7 @@ export function MembersView({
                             type="button"
                             onClick={() => openEdit(m)}
                             title="Edit member"
-                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#ECF4EF] hover:text-[#06602B] cursor-pointer"
+                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#ECF4EF] dark:hover:bg-[#172B1F] hover:text-[#06602B] dark:hover:text-[#5EE094] cursor-pointer"
                           >
                             <Edit3 className="h-4 w-4" />
                           </button>
@@ -633,7 +588,7 @@ export function MembersView({
                               setTransferBranchId(other?.branchId || '');
                             }}
                             title="Transfer branch"
-                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#FFF8E3] hover:text-[#8A6100] cursor-pointer"
+                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#FFF8E3] dark:hover:bg-[#261E0A] hover:text-[#8A6100] dark:hover:text-[#FEBF29] cursor-pointer"
                           >
                             <ArrowLeftRight className="h-4 w-4" />
                           </button>
@@ -643,7 +598,7 @@ export function MembersView({
                             type="button"
                             onClick={() => void handleArchive(m)}
                             title={m.status === 'archived' ? 'Restore member' : 'Archive member'}
-                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] hover:bg-[#F5F7F5] hover:text-[#172B18] cursor-pointer"
+                            className="h-8 w-8 rounded-md flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B] hover:text-[#172B18] dark:hover:text-[#EFF6F1] cursor-pointer"
                           >
                             <Archive className="h-4 w-4" />
                           </button>
@@ -657,8 +612,6 @@ export function MembersView({
           </div>
         )}
       </div>
-        </>
-      )}
 
       {/* Spiritual Growth, Worker Evaluation & Pastoral Follow-Up Modal */}
       <MemberGrowthDrawerModal
@@ -692,8 +645,8 @@ export function MembersView({
         }
       >
         <form id="glc-member-form" onSubmit={(e) => void handleSubmit(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-4" noValidate>
-          <div className="sm:col-span-2 rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-4">
-            <p className="text-xs font-semibold text-[#172B18] mb-3">
+          <div className="sm:col-span-2 rounded-xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#FBFCFB] dark:bg-[#15241B] p-4">
+            <p className="text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] mb-3">
               Member Profile Photograph
             </p>
             <ProfilePhotoUploader
@@ -752,7 +705,7 @@ export function MembersView({
           </div>
 
           {duplicateMatch && duplicateMatch.matchedMember && (
-            <div className="sm:col-span-2 flex items-start gap-2.5 rounded-xl border border-[#FEBF29]/60 bg-[#FFF8E3] px-3.5 py-2.5 text-xs text-[#8A6100]">
+            <div className="sm:col-span-2 flex items-start gap-2.5 rounded-xl border border-[#FEBF29]/60 bg-[#FFF8E3] dark:bg-[#261E0A] px-3.5 py-2.5 text-xs text-[#8A6100] dark:text-[#FEBF29]">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
               <div>
                 <p className="font-semibold">Possible duplicate in this branch</p>
@@ -764,7 +717,7 @@ export function MembersView({
             </div>
           )}
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Branch *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Branch *</label>
             <select
               disabled={Boolean(editing)}
               value={values.branchId}
@@ -775,33 +728,33 @@ export function MembersView({
                 <option key={b.branchId} value={b.branchId}>{b.name}</option>
               ))}
             </select>
-            {errors.branchId && <p className="mt-1 text-xs text-[#B91C1C]">{errors.branchId}</p>}
+            {errors.branchId && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.branchId}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">First Name *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">First Name *</label>
             <input
               type="text"
               value={values.firstName}
               onChange={(e) => setValues((p) => ({ ...p, firstName: e.target.value }))}
               className={inputClass}
             />
-            {errors.firstName && <p className="mt-1 text-xs text-[#B91C1C]">{errors.firstName}</p>}
+            {errors.firstName && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.firstName}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Last Name *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Last Name *</label>
             <input
               type="text"
               value={values.lastName}
               onChange={(e) => setValues((p) => ({ ...p, lastName: e.target.value }))}
               className={inputClass}
             />
-            {errors.lastName && <p className="mt-1 text-xs text-[#B91C1C]">{errors.lastName}</p>}
+            {errors.lastName && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.lastName}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Gender</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Gender</label>
             <select
               value={values.gender}
               onChange={(e) => setValues((p) => ({ ...p, gender: e.target.value as MemberGender }))}
@@ -814,7 +767,7 @@ export function MembersView({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Membership Status</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Membership Status</label>
             <select
               value={values.status}
               onChange={(e) => setValues((p) => ({ ...p, status: e.target.value as MemberStatus }))}
@@ -827,7 +780,7 @@ export function MembersView({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Telephone</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Telephone</label>
             <input
               type="tel"
               value={values.phone}
@@ -835,11 +788,11 @@ export function MembersView({
               placeholder="+233 ..."
               className={inputClass}
             />
-            {errors.phone && <p className="mt-1 text-xs text-[#B91C1C]">{errors.phone}</p>}
+            {errors.phone && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.phone}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Email</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Email</label>
             <input
               type="email"
               value={values.email}
@@ -847,11 +800,11 @@ export function MembersView({
               placeholder="member@example.org"
               className={inputClass}
             />
-            {errors.email && <p className="mt-1 text-xs text-[#B91C1C]">{errors.email}</p>}
+            {errors.email && <p className="mt-1 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">{errors.email}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Date of Birth</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Date of Birth</label>
             <input
               type="date"
               value={values.dateOfBirth}
@@ -861,7 +814,7 @@ export function MembersView({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Join Date</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Join Date</label>
             <input
               type="date"
               value={values.joinDate}
@@ -871,7 +824,7 @@ export function MembersView({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
               Last Attended Date
             </label>
             <input
@@ -883,7 +836,7 @@ export function MembersView({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Household / Family Group</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Household / Family Group</label>
             <input
               type="text"
               value={values.familyGroup}
@@ -893,7 +846,7 @@ export function MembersView({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Occupation</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Occupation</label>
             <input
               type="text"
               value={values.occupation}
@@ -903,7 +856,7 @@ export function MembersView({
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Residential Address</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Residential Address</label>
             <input
               type="text"
               value={values.address}
@@ -913,7 +866,7 @@ export function MembersView({
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Emergency Contact</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Emergency Contact</label>
             <input
               type="text"
               value={values.emergencyContact}
@@ -925,12 +878,12 @@ export function MembersView({
 
           {showPastoralNotes && (
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Pastoral / Administrative Notes</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Pastoral / Administrative Notes</label>
               <textarea
                 rows={2}
                 value={values.notes}
                 onChange={(e) => setValues((p) => ({ ...p, notes: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
               />
             </div>
           )}
@@ -954,11 +907,11 @@ export function MembersView({
         }
       >
         <div className="space-y-4">
-          <p className="text-xs text-[#64748B]">
-            Current branch: <strong className="text-[#172B18]">{transferTarget ? branchName(transferTarget.branchId) : ''}</strong>
+          <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
+            Current branch: <strong className="text-[#172B18] dark:text-[#EFF6F1]">{transferTarget ? branchName(transferTarget.branchId) : ''}</strong>
           </p>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Destination Branch</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Destination Branch</label>
             <select
               value={transferBranchId}
               onChange={(e) => setTransferBranchId(e.target.value)}
@@ -973,13 +926,13 @@ export function MembersView({
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1.5">Transfer Reason (optional)</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Transfer Reason (optional)</label>
             <textarea
               rows={2}
               value={transferReason}
               onChange={(e) => setTransferReason(e.target.value)}
               placeholder="e.g. Relocation, campus graduation…"
-              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] text-sm focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25"
             />
           </div>
         </div>

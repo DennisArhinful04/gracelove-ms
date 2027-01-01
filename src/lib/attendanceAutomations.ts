@@ -14,8 +14,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const LEGACY_ROLE_MIGRATION_MAP: Record<string, UserRole> = {
   super_admin: 'super_admin',
+  super_administrator: 'super_admin',
   head_office_admin: 'super_admin',
   general_overseer: 'super_admin',
+  head_pastor: 'head_pastor',
   branch_pastor: 'branch_pastor',
   branch_admin: 'branch_pastor',
   financial_secretary: 'financial_secretary',
@@ -27,8 +29,8 @@ const LEGACY_ROLE_MIGRATION_MAP: Record<string, UserRole> = {
 };
 
 /**
- * Cleanly maps legacy or removed role identifiers onto the canonical 5 leadership roles
- * (plus 'general_member' for unassigned/revoked users).
+ * Cleanly maps legacy or removed role identifiers onto canonical roles
+ * while preserving the separation between super_admin and head_pastor.
  */
 export function normalizeUserRole(rawRole: string | undefined | null): UserRole {
   const key = String(rawRole || '').trim().toLowerCase();
@@ -436,6 +438,8 @@ export function buildCommunicationEmailHtml(args: {
   const safeSubject = args.subject.trim().slice(0, 140);
   const safeBody = escapeHtml(args.message).replace(/\n/g, '<br/>');
   const safeName = escapeHtml(args.recipientName.split(' ')[0] || 'Member');
+  const hasTimeOrVenue = Boolean(args.meetingTime?.trim() || args.venue?.trim());
+  const dateLabel = hasTimeOrVenue ? 'Date' : 'Announcement Timeline';
   const hasMeetingMeta = Boolean(args.meetingDate?.trim() || args.venue?.trim());
   const logoHtml = args.logoAbsoluteUrl
     ? `<img src="${escapeHtml(args.logoAbsoluteUrl)}" alt="GraceLove Chapel" style="height:40px;width:auto;display:block;" />`
@@ -445,7 +449,7 @@ export function buildCommunicationEmailHtml(args: {
     ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F5F7F5;border:1px solid #E2E8E2;border-radius:12px;margin-top:16px;">
         <tr>
           <td style="padding:14px 16px;font-size:13px;line-height:1.7;color:#172B18;">
-            ${args.meetingDate ? `<strong>Date:</strong> ${escapeHtml(args.meetingDate)}<br/>` : ''}
+            ${args.meetingDate ? `<strong>${dateLabel}:</strong> ${escapeHtml(args.meetingDate)}<br/>` : ''}
             ${args.meetingTime ? `<strong>Time:</strong> ${escapeHtml(args.meetingTime)} (GMT / Africa/Accra)<br/>` : ''}
             ${args.venue ? `<strong>Venue:</strong> ${escapeHtml(args.venue)}` : ''}
           </td>
@@ -484,7 +488,7 @@ export function buildCommunicationEmailHtml(args: {
 </html>`;
 
   const textMeta = [
-    args.meetingDate ? `Date: ${args.meetingDate}` : '',
+    args.meetingDate ? `${dateLabel}: ${args.meetingDate}` : '',
     args.meetingTime ? `Time: ${args.meetingTime} (GMT)` : '',
     args.venue ? `Venue: ${args.venue}` : '',
   ]

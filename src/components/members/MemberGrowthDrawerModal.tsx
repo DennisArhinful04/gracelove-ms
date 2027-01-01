@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Award, CheckCircle2, Compass, MessageSquarePlus } from 'lucide-react';
+import { ArrowRight, Award, CheckCircle2, Compass, MessageSquarePlus } from 'lucide-react';
 import { toast } from 'sonner';
+import { useInteractionPreferences } from '../../contexts/InteractionPreferencesContext';
 import {
   canEditMemberGrowthAccess,
   canViewMemberFinancialCommitment,
@@ -10,6 +11,7 @@ import {
   ENTRY_CATEGORY_LABELS,
   FOLLOWUP_CHANNEL_LABELS,
   FOLLOWUP_OUTCOME_LABELS,
+  getNextActionLabel,
   MEMBERSHIP_STAGE_LABELS,
   normalizeSpiritualPipeline,
   TITHE_COMMITMENT_LABELS,
@@ -48,7 +50,7 @@ interface MemberGrowthDrawerModalProps {
 }
 
 const inputClass =
-  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5]';
+  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25 focus:border-[#06602B] dark:focus:border-[#5EE094] disabled:bg-[#F5F7F5] dark:disabled:bg-[#15241B]';
 
 export function MemberGrowthDrawerModal({
   open,
@@ -58,6 +60,7 @@ export function MemberGrowthDrawerModal({
   initialGrowth,
   onSaved,
 }: MemberGrowthDrawerModalProps) {
+  const { haptic } = useInteractionPreferences();
   const [activeTab, setActiveTab] = useState<'pipeline' | 'worker' | 'followup'>('pipeline');
   const [saving, setSaving] = useState(false);
 
@@ -128,8 +131,14 @@ export function MemberGrowthDrawerModal({
   if (!member) return null;
 
   const progress = computePipelineProgress(spiritualPipeline);
+  const nextAction = getNextActionLabel(spiritualPipeline, logs.length);
 
-  const handleStageChange = (stageId: string, status: SpiritualStageStatus) => {
+  const handleStageChange = (
+    stageId: string,
+    status: SpiritualStageStatus,
+    target?: HTMLElement | null
+  ) => {
+    haptic(status === 'COMPLETED' ? 'success' : 'light', target);
     setSpiritualPipeline((prev) => {
       const current = prev[stageId] || { status: 'NOT_STARTED', completedDate: '', notes: '' };
       return {
@@ -148,6 +157,7 @@ export function MemberGrowthDrawerModal({
 
   const handleSaveGrowth = async (e?: FormEvent) => {
     if (e) e.preventDefault();
+    haptic('light');
     setSaving(true);
     try {
       const saved = await saveMemberGrowthProfile(member.id, {
@@ -221,7 +231,7 @@ export function MemberGrowthDrawerModal({
       }
     >
       <div className="space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2E8E2]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2E8E2] dark:border-[#20372A]">
           <div className="flex items-center gap-3">
             <UserAvatar
               src={member.photoURL}
@@ -230,25 +240,28 @@ export function MemberGrowthDrawerModal({
               size="md"
             />
             <div>
-              <p className="text-sm font-semibold text-[#172B18]">
+              <p className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                 {MEMBERSHIP_STAGE_LABELS[membershipStage]} · Worker Score{' '}
                 <span className="tabular-nums">{workerEvaluationScore}/5</span>
               </p>
-              <p className="text-xs text-[#64748B] tabular-nums">
+              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
                 Pipeline Progress: {progress.completedCount} of {progress.totalStages} stages completed (
                 {progress.percentage}%)
               </p>
             </div>
           </div>
 
-          <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2] self-start">
+          <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] self-start overflow-x-auto max-w-full">
             <button
               type="button"
-              onClick={() => setActiveTab('pipeline')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              onClick={(e) => {
+                haptic('light', e.currentTarget);
+                setActiveTab('pipeline');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'pipeline'
-                  ? 'bg-white text-[#172B18] shadow-xs'
-                  : 'text-[#64748B] hover:text-[#172B18]'
+                  ? 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] shadow-xs'
+                  : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
               }`}
             >
               <Compass className="h-3.5 w-3.5" />
@@ -256,11 +269,14 @@ export function MemberGrowthDrawerModal({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('worker')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              onClick={(e) => {
+                haptic('light', e.currentTarget);
+                setActiveTab('worker');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'worker'
-                  ? 'bg-white text-[#172B18] shadow-xs'
-                  : 'text-[#64748B] hover:text-[#172B18]'
+                  ? 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] shadow-xs'
+                  : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
               }`}
             >
               <Award className="h-3.5 w-3.5" />
@@ -268,11 +284,14 @@ export function MemberGrowthDrawerModal({
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('followup')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              onClick={(e) => {
+                haptic('light', e.currentTarget);
+                setActiveTab('followup');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'followup'
-                  ? 'bg-white text-[#172B18] shadow-xs'
-                  : 'text-[#64748B] hover:text-[#172B18]'
+                  ? 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] shadow-xs'
+                  : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
               }`}
             >
               <MessageSquarePlus className="h-3.5 w-3.5" />
@@ -282,15 +301,46 @@ export function MemberGrowthDrawerModal({
         </div>
 
         {activeTab === 'pipeline' && (
-          <div className="space-y-3">
-            <div className="h-2 w-full rounded-full bg-[#F5F7F5] overflow-hidden border border-[#E2E8E2]">
-              <div
-                className="h-full bg-[#06602B] transition-all duration-200"
-                style={{ width: `${progress.percentage}%` }}
-              />
+          <div className="space-y-4">
+            {/* 7-Segment Stepper + Next Action Callout */}
+            <div className="rounded-xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#FBFCFB] dark:bg-[#15241B] p-3.5 space-y-2.5">
+              <div className="grid grid-cols-7 gap-1.5" aria-hidden="true">
+                {SPIRITUAL_PIPELINE_STAGES.map((st, idx) => {
+                  const stStatus = spiritualPipeline[st.id]?.status || 'NOT_STARTED';
+                  return (
+                    <div key={st.id} className="space-y-1">
+                      <div
+                        className={`h-2 rounded-xs transition-colors ${
+                          stStatus === 'COMPLETED'
+                            ? 'bg-[#06602B] dark:bg-[#22C55E]'
+                            : stStatus === 'IN_PROGRESS'
+                            ? 'bg-[#FEBF29]'
+                            : 'bg-[#E2E8E2] dark:bg-[#20372A]'
+                        }`}
+                      />
+                      <span className="block text-center text-[10px] font-mono text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
+                        0{idx + 1}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#E2E8E2]/80 dark:border-[#20372A] text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#172B18] dark:text-[#EFF6F1]">
+                  {progress.completedCount === progress.totalStages ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[#06602B] dark:text-[#5EE094] shrink-0" />
+                  ) : (
+                    <ArrowRight className="h-3.5 w-3.5 text-[#06602B] dark:text-[#5EE094] shrink-0" />
+                  )}
+                  <span className="text-[#64748B] dark:text-[#9BB0A3] font-normal">Next step:</span> {nextAction}
+                </span>
+                <span className="font-semibold text-[#06602B] dark:text-[#5EE094] tabular-nums">
+                  {progress.percentage}% complete
+                </span>
+              </div>
             </div>
 
-            <div className="divide-y divide-[#E2E8E2] border border-[#E2E8E2] rounded-xl overflow-hidden">
+            <div className="divide-y divide-[#E2E8E2] dark:divide-[#20372A] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl overflow-hidden">
               {SPIRITUAL_PIPELINE_STAGES.map((stage, index) => {
                 const entry = spiritualPipeline[stage.id] || {
                   status: 'NOT_STARTED',
@@ -300,38 +350,77 @@ export function MemberGrowthDrawerModal({
                 return (
                   <div
                     key={stage.id}
-                    className="p-3.5 bg-white flex flex-col lg:flex-row lg:items-center gap-3"
+                    className={`p-3.5 space-y-2.5 transition-colors ${
+                      entry.status === 'COMPLETED'
+                        ? 'bg-[#F8FCF9] dark:bg-[#13261B]'
+                        : entry.status === 'IN_PROGRESS'
+                        ? 'bg-[#FFFDF5] dark:bg-[#231D0E]'
+                        : 'bg-white dark:bg-[#101C15]'
+                    }`}
                   >
-                    <div className="flex items-center gap-2.5 lg:w-64 shrink-0">
-                      <span className="text-xs font-mono text-[#64748B] tabular-nums w-5">
-                        0{index + 1}.
-                      </span>
-                      <div>
-                        <p className="text-sm font-medium text-[#172B18]">{stage.label}</p>
-                        {entry.status === 'COMPLETED' && (
-                          <p className="text-[11px] text-[#06602B] inline-flex items-center gap-1 mt-0.5">
-                            <CheckCircle2 className="h-3 w-3" />
-                            Completed
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums shrink-0 ${
+                            entry.status === 'COMPLETED'
+                              ? 'bg-[#06602B] text-white'
+                              : entry.status === 'IN_PROGRESS'
+                              ? 'bg-[#FEBF29] text-[#172B18]'
+                              : 'bg-[#F1F5F1] dark:bg-[#1A2D22] text-[#64748B] dark:text-[#9BB0A3]'
+                          }`}
+                        >
+                          {index + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1] leading-tight">
+                            {stage.label}
                           </p>
-                        )}
+                          {entry.status === 'COMPLETED' && entry.completedDate && (
+                            <p className="text-[11px] text-[#06602B] dark:text-[#5EE094] mt-0.5 tabular-nums">
+                              Completed {formatDateOnly(entry.completedDate)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#F1F5F1] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] shrink-0"
+                        role="group"
+                        aria-label={`${stage.label} status`}
+                      >
+                        {(
+                          [
+                            { id: 'NOT_STARTED', label: 'Not Started' },
+                            { id: 'IN_PROGRESS', label: 'In Progress' },
+                            { id: 'COMPLETED', label: 'Completed' },
+                          ] as Array<{ id: SpiritualStageStatus; label: string }>
+                        ).map((opt) => {
+                          const active = entry.status === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={!access.canEditGrowth}
+                              aria-pressed={active}
+                              onClick={(e) => handleStageChange(stage.id, opt.id, e.currentTarget)}
+                              className={`min-h-[36px] px-2.5 rounded-md text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                                active
+                                  ? opt.id === 'COMPLETED'
+                                    ? 'bg-[#06602B] text-white shadow-xs'
+                                    : opt.id === 'IN_PROGRESS'
+                                    ? 'bg-[#FEBF29] text-[#172B18] shadow-xs'
+                                    : 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] shadow-xs'
+                                  : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1">
-                      <select
-                        aria-label={`${stage.label} status`}
-                        disabled={!access.canEditGrowth}
-                        value={entry.status}
-                        onChange={(e) =>
-                          handleStageChange(stage.id, e.target.value as SpiritualStageStatus)
-                        }
-                        className="h-9 px-2.5 rounded-lg border border-[#E2E8E2] bg-white text-xs text-[#172B18] shrink-0"
-                      >
-                        <option value="NOT_STARTED">Not Started</option>
-                        <option value="IN_PROGRESS">In Progress</option>
-                        <option value="COMPLETED">Completed</option>
-                      </select>
-
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                       {entry.status === 'COMPLETED' && (
                         <input
                           type="date"
@@ -344,7 +433,7 @@ export function MemberGrowthDrawerModal({
                               [stage.id]: { ...entry, completedDate: e.target.value },
                             }))
                           }
-                          className="h-9 px-2.5 rounded-lg border border-[#E2E8E2] bg-white text-xs text-[#172B18] tabular-nums shrink-0"
+                          className="h-9 px-2.5 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-xs text-[#172B18] dark:text-[#EFF6F1] tabular-nums shrink-0"
                         />
                       )}
 
@@ -360,7 +449,7 @@ export function MemberGrowthDrawerModal({
                           }))
                         }
                         placeholder="Mentor or class remarks (optional)"
-                        className="h-9 px-3 rounded-lg border border-[#E2E8E2] bg-white text-xs text-[#172B18] flex-1 min-w-[160px]"
+                        className="h-9 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-xs text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] flex-1 min-w-[160px]"
                       />
                     </div>
                   </div>
@@ -373,7 +462,7 @@ export function MemberGrowthDrawerModal({
         {activeTab === 'worker' && (
           <form onSubmit={(e) => void handleSaveGrowth(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Entry Category</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Entry Category</label>
               <select
                 disabled={!access.canEditGrowth}
                 value={entryCategory}
@@ -389,7 +478,7 @@ export function MemberGrowthDrawerModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Current Membership Stage
               </label>
               <select
@@ -407,7 +496,7 @@ export function MemberGrowthDrawerModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Conversion / Decision Date
               </label>
               <input
@@ -420,7 +509,7 @@ export function MemberGrowthDrawerModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Soul-Winner / Invited By
               </label>
               <input
@@ -434,7 +523,7 @@ export function MemberGrowthDrawerModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Discipleship Sessions Attended
               </label>
               <input
@@ -449,7 +538,7 @@ export function MemberGrowthDrawerModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Workers Training Sessions Completed
               </label>
               <input
@@ -464,7 +553,7 @@ export function MemberGrowthDrawerModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Worker Commitment Evaluation Score (1–5)
               </label>
               <select
@@ -483,7 +572,7 @@ export function MemberGrowthDrawerModal({
 
             {canSeeTithe && (
               <div>
-                <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+                <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                   Tithe Commitment Indicator (Leadership Private)
                 </label>
                 <select
@@ -504,7 +593,7 @@ export function MemberGrowthDrawerModal({
             )}
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Worker Evaluation Notes
               </label>
               <textarea
@@ -513,7 +602,7 @@ export function MemberGrowthDrawerModal({
                 value={workerEvaluationNotes}
                 onChange={(e) => setWorkerEvaluationNotes(e.target.value)}
                 placeholder="Stewardship remarks, punctuality, department readiness..."
-                className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+                className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25"
               />
             </div>
           </form>
@@ -522,10 +611,10 @@ export function MemberGrowthDrawerModal({
         {activeTab === 'followup' && (
           <div className="space-y-4">
             {access.canEditGrowth && (
-            <div className="p-4 rounded-xl border border-[#E2E8E2] bg-[#FAFBFA] space-y-3">
+            <div className="p-4 rounded-xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-medium text-[#64748B] mb-1">Channel</label>
+                  <label className="block text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3] mb-1">Channel</label>
                   <select
                     value={logChannel}
                     onChange={(e) => setLogChannel(e.target.value as FollowUpLogChannel)}
@@ -539,7 +628,7 @@ export function MemberGrowthDrawerModal({
                   </select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-medium text-[#64748B] mb-1">Outcome</label>
+                  <label className="block text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3] mb-1">Outcome</label>
                   <select
                     value={logOutcome}
                     onChange={(e) => setLogOutcome(e.target.value as FollowUpLogOutcome)}
@@ -553,7 +642,7 @@ export function MemberGrowthDrawerModal({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-medium text-[#64748B] mb-1">Contact Date</label>
+                  <label className="block text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3] mb-1">Contact Date</label>
                   <input
                     type="date"
                     value={logDate}
@@ -591,27 +680,27 @@ export function MemberGrowthDrawerModal({
             </div>
             )}
 
-            <div className="divide-y divide-[#E2E8E2] border border-[#E2E8E2] rounded-xl overflow-hidden bg-white">
+            <div className="divide-y divide-[#E2E8E2] dark:divide-[#20372A] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl overflow-hidden bg-white dark:bg-[#101C15]">
               {loadingLogs ? (
-                <div className="p-4 text-xs text-[#64748B]">Loading follow-up logs…</div>
+                <div className="p-4 text-xs text-[#64748B] dark:text-[#9BB0A3]">Loading follow-up logs…</div>
               ) : logs.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[#64748B]">
+                <div className="p-6 text-center text-xs text-[#64748B] dark:text-[#9BB0A3]">
                   No member follow-up logs recorded yet.
                 </div>
               ) : (
                 logs.map((item) => (
                   <div key={item.logId || item.id} className="p-3.5 text-xs flex flex-col gap-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-[#172B18]">
+                      <span className="font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                         {FOLLOWUP_OUTCOME_LABELS[item.outcome] || item.outcome}
                       </span>
-                      <span className="text-[#64748B] tabular-nums">
+                      <span className="text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
                         {FOLLOWUP_CHANNEL_LABELS[item.channel as FollowUpLogChannel] || item.channel} ·{' '}
                         {formatDateOnly(item.contactDate)}
                       </span>
                     </div>
-                    {item.notes && <p className="text-[#334155]">{item.notes}</p>}
-                    <p className="text-[11px] text-[#64748B]">
+                    {item.notes && <p className="text-[#334155] dark:text-[#CBD5E1]">{item.notes}</p>}
+                    <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
                       Officer: {item.officerName || 'Ministry Staff'}
                       {item.nextActionDate ? ` · Next action: ${formatDateOnly(item.nextActionDate)}` : ''}
                     </p>

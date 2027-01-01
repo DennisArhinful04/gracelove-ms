@@ -93,8 +93,12 @@ service cloud.firestore {
         || (isActiveUser() && currentUserData().role == 'super_admin');
     }
 
+    function isHeadPastor() {
+      return isActiveUser() && currentUserData().role == 'head_pastor';
+    }
+
     function isHQViewer() {
-      return isHQAdmin();
+      return isHQAdmin() || isHeadPastor();
     }
 
     function isAssignedToBranch(branchId) {
@@ -288,7 +292,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'suspendedByUid', 128)
         && isValidOptionalString(data, 'suspendedByName', 120)
         && data.role in [
-          'super_admin', 'branch_pastor', 'financial_secretary',
+          'super_admin', 'head_pastor', 'branch_pastor', 'financial_secretary',
           'general_secretary', 'department_head', 'general_member'
         ]
         && data.accountStatus in ['active', 'approved', 'pending', 'rejected', 'suspended']
@@ -526,13 +530,13 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (
         request.auth.uid == userId
-        || isHQAdmin()
+        || isHQViewer()
         || (isActiveUser()
           && currentUserData().role == 'branch_pastor'
           && (existing().role == 'general_member' || existing().branchIds.hasAny(currentUserData().branchIds)))
       );
       allow list: if isSignedIn() && resource.data.churchId == 'gracelove-chapel' && (
-        isHQAdmin()
+        isHQViewer()
         || (isActiveUser()
           && currentUserData().role == 'branch_pastor'
           && (resource.data.role == 'general_member' || resource.data.branchIds.hasAny(currentUserData().branchIds)))
@@ -585,7 +589,7 @@ service cloud.firestore {
           (isActiveUser()
             && request.auth.uid != userId
             && currentUserData().role == 'branch_pastor'
-            && !(existing().role in ['super_admin', 'branch_pastor'])
+            && !(existing().role in ['super_admin', 'head_pastor', 'branch_pastor'])
             && incoming().role in ['financial_secretary', 'general_secretary', 'department_head', 'general_member']
             && incoming().branchIds.size() <= 1
             && (incoming().branchIds.size() == 0 || incoming().branchIds[0] in currentUserData().branchIds)
@@ -1769,12 +1773,12 @@ service cloud.firestore {
     // Birthday notification ledger (idempotent tracking per member, year, type, recipient)
     match /birthdayNotifications/{logId} {
       allow get: if isActiveUser() && isValidId(logId) && (
-        isHQAdmin()
+        isHQViewer()
         || existing().recipientUid == request.auth.uid
         || (currentUserData().role == 'general_secretary' && canReadBranch(existing().branchId))
       );
       allow list: if isActiveUser() && (
-        isHQAdmin()
+        isHQViewer()
         || currentUserData().role == 'general_secretary'
         || resource.data.recipientUid == request.auth.uid
       );

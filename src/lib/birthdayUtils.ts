@@ -20,7 +20,7 @@ export const DEFAULT_BIRTHDAY_SETTINGS: BirthdaySettings = {
   churchId: 'gracelove-chapel',
   enabled: true,
   reminderDaysBefore: [7, 3, 0],
-  sendHourAccra: 7,
+  sendHourAccra: 6,
   includeAge: false,
   updatedAt: '',
 };

@@ -1,5 +1,4 @@
 import {
-  deleteDoc,
   doc,
   getDoc,
   serverTimestamp,
@@ -8,8 +7,15 @@ import {
 } from 'firebase/firestore';
 import { DEFAULT_BIRTHDAY_SETTINGS, normalizeReminderDays } from '../lib/birthdayUtils';
 import { CHURCH_ID } from '../lib/constants';
-import { auth, db, getMessagingIfSupported, handleFirestoreError, OperationType } from '../lib/firebase';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  DEFAULT_ONESIGNAL_APP_ID,
+  detectPushPlatformGuide,
+  getClientOneSignalPlatformLabel,
+  subscribeOneSignalDevice,
+  unsubscribeOneSignalDevice,
+  type PushPlatformGuide,
+} from '../lib/onesignalClient';
 import type {
   BirthdayNotificationLog,
   BirthdaySettings,
@@ -21,6 +27,50 @@ import type {
   UserProfile,
 } from '../types/chms';
 
+export type NotificationCategory =
+  | 'birthday'
+  | 'church_announcement'
+  | 'department_announcement'
+  | 'meeting_reminder'
+  | 'event_reminder'
+  | 'admin_alert'
+  | 'member_admin';
+
+export interface NotificationPublicConfig {
+  provider: 'onesignal';
+  configured: boolean;
+  brevoConfigured: boolean;
+  appId: string;
+  sdkReady: boolean;
+  missingPublicConfig: boolean;
+  scheduleTimezone: 'Africa/Accra';
+  defaultSendHourAccra: number;
+}
+
+export interface NotificationHistoryItem {
+  id: number;
+  category: string;
+  title: string;
+  message: string;
+  recipientUid: string;
+  recipientRole: string;
+  branchId: string;
+  provider: string;
+  providerMessageId: string;
+  status: string;
+  errorMessage: string;
+  createdAt: string;
+}
+
+export interface DeviceSubscriptionRecord {
+  id: number;
+  deviceLabel: string;
+  platform: string;
+  active: boolean;
+  lastSeenAt: string;
+  tokenPreview: string;
+}
+
 async function authedFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const token = await auth.currentUser?.getIdToken();
   const headers = new Headers(init.headers || {});
@@ -31,6 +81,41 @@ async function authedFetch(url: string, init: RequestInit = {}): Promise<Respons
     headers.set('Authorization', `Bearer ${token}`);
   }
   return fetch(url, { ...init, headers });
+}
+
+export async function fetchNotificationPublicConfig(): Promise<NotificationPublicConfig> {
+  const fallbackAppId = (import.meta.env.VITE_ONESIGNAL_APP_ID || DEFAULT_ONESIGNAL_APP_ID).trim();
+  try {
+    const resp = await fetch('/api/notifications/config');
+    if (resp.ok) {
+      const data = (await resp.json()) as Partial<NotificationPublicConfig>;
+      const resolvedAppId = String(data.appId || fallbackAppId || '').trim();
+      return {
+        provider: 'onesignal',
+        configured: Boolean(data.configured),
+        brevoConfigured: Boolean(data.brevoConfigured),
+        appId: resolvedAppId,
+        sdkReady: Boolean(resolvedAppId),
+        missingPublicConfig: !resolvedAppId,
+        scheduleTimezone: 'Africa/Accra',
+        defaultSendHourAccra: Number.isFinite(Number(data.defaultSendHourAccra))
+          ? Number(data.defaultSendHourAccra)
+          : 6,
+      };
+    }
+  } catch {
+    // Fall back to public env value
+  }
+  return {
+    provider: 'onesignal',
+    configured: false,
+    brevoConfigured: false,
+    appId: fallbackAppId,
+    sdkReady: Boolean(fallbackAppId),
+    missingPublicConfig: !fallbackAppId,
+    scheduleTimezone: 'Africa/Accra',
+    defaultSendHourAccra: 6,
+  };
 }
 
 export async function fetchBirthdaySettings(): Promise<BirthdaySettings> {
@@ -54,7 +139,7 @@ export async function fetchBirthdaySettings(): Promise<BirthdaySettings> {
         reminderDaysBefore: Array.isArray(d.reminderDaysBefore)
           ? normalizeReminderDays(d.reminderDaysBefore)
           : DEFAULT_BIRTHDAY_SETTINGS.reminderDaysBefore,
-        sendHourAccra: Number.isFinite(Number(d.sendHourAccra)) ? Number(d.sendHourAccra) : 7,
+        sendHourAccra: Number.isFinite(Number(d.sendHourAccra)) ? Number(d.sendHourAccra) : 6,
         includeAge: Boolean(d.includeAge),
         updatedByUid: d.updatedByUid || '',
         updatedByName: d.updatedByName || '',
@@ -90,7 +175,7 @@ export async function saveBirthdaySettings(
     throw new Error(body.error || 'Unable to save birthday reminder settings.');
   }
 
-  // Mirror to Firestore so Cloud Functions scheduled job uses the exact same settings
+  // Mirror to Firestore so client views & rules stay consistent
   const payload = {
     churchId: CHURCH_ID,
     enabled: Boolean(settings.enabled),
@@ -141,9 +226,12 @@ export interface RunBirthdayCheckResult {
   ok: boolean;
   checkedMembers: number;
   created: number;
+  pushSent: number;
+  emailsSent: number;
   skippedDuplicate: number;
   failed: number;
-  fcmConfigured: boolean;
+  onesignalConfigured: boolean;
+  brevoConfigured: boolean;
   inAppNotifications: Array<{
     docId: string;
     branchId: string;
@@ -158,8 +246,8 @@ export interface RunBirthdayCheckResult {
 
 /**
  * Triggers the server-side idempotent birthday reminder runner (Africa/Accra timezone)
- * and mirrors newly generated in-app birthday notifications into Firestore `notifications`
- * so every General Secretary and relevant Departmental Head sees them in real time.
+ * via OneSignal Web Push and mirrors newly generated in-app birthday notifications
+ * into Firestore `notifications` so leaders see them live inside the bell panel.
  */
 export async function runBirthdayCheckNow(args: {
   actor: UserProfile;
@@ -179,6 +267,7 @@ export async function runBirthdayCheckNow(args: {
         branchId: m.branchId,
         firstName: m.firstName,
         lastName: m.lastName,
+        email: m.email || '',
         dateOfBirth: m.dateOfBirth || '',
         photoURL: m.photoURL || '',
         status: m.status,
@@ -219,7 +308,6 @@ export async function runBirthdayCheckNow(args: {
 
   const inAppItems = Array.isArray(data.inAppNotifications) ? data.inAppNotifications : [];
 
-  // Write idempotent in-app notifications to Firestore so the bell & Notifications panel update live
   if (inAppItems.length > 0) {
     const chunkSize = 20;
     for (let i = 0; i < inAppItems.length; i += chunkSize) {
@@ -250,7 +338,6 @@ export async function runBirthdayCheckNow(args: {
       try {
         await batch.commit();
       } catch (err) {
-        // Ignore duplicate-doc collisions gracefully; idempotent ledger already tracked it
         console.warn('In-app birthday notification sync note:', err);
       }
     }
@@ -260,11 +347,28 @@ export async function runBirthdayCheckNow(args: {
     ok: true,
     checkedMembers: data.checkedMembers || 0,
     created: data.created || 0,
+    pushSent: data.pushSent || 0,
+    emailsSent: data.emailsSent || 0,
     skippedDuplicate: data.skippedDuplicate || 0,
     failed: data.failed || 0,
-    fcmConfigured: Boolean(data.fcmConfigured),
+    onesignalConfigured: Boolean(data.onesignalConfigured),
+    brevoConfigured: Boolean(data.brevoConfigured),
     inAppNotifications: inAppItems,
     message: data.message,
+  };
+}
+
+export function defaultNotificationPreferences(): UserNotificationPreferences {
+  return {
+    birthdayRemindersEnabled: true,
+    pushNotificationsEnabled: true,
+    inAppRemindersEnabled: true,
+    churchAnnouncementsEnabled: true,
+    departmentAnnouncementsEnabled: true,
+    meetingRemindersEnabled: true,
+    eventRemindersEnabled: true,
+    adminAlertsEnabled: true,
+    memberAdminAlertsEnabled: true,
   };
 }
 
@@ -272,17 +376,18 @@ export async function fetchMyNotificationPreferences(): Promise<UserNotification
   try {
     const resp = await authedFetch('/api/notifications/preferences');
     if (resp.ok) {
-      const data = (await resp.json()) as { preferences?: UserNotificationPreferences };
-      if (data.preferences) return data.preferences;
+      const data = (await resp.json()) as { preferences?: Partial<UserNotificationPreferences> };
+      if (data.preferences) {
+        return {
+          ...defaultNotificationPreferences(),
+          ...data.preferences,
+        };
+      }
     }
   } catch {
     // Fall back to defaults
   }
-  return {
-    birthdayRemindersEnabled: true,
-    pushNotificationsEnabled: true,
-    inAppRemindersEnabled: true,
-  };
+  return defaultNotificationPreferences();
 }
 
 export async function saveMyNotificationPreferences(
@@ -290,9 +395,15 @@ export async function saveMyNotificationPreferences(
   prefs: UserNotificationPreferences
 ): Promise<UserNotificationPreferences> {
   const payload: UserNotificationPreferences = {
-    birthdayRemindersEnabled: Boolean(prefs.birthdayRemindersEnabled),
-    pushNotificationsEnabled: Boolean(prefs.pushNotificationsEnabled),
-    inAppRemindersEnabled: Boolean(prefs.inAppRemindersEnabled),
+    birthdayRemindersEnabled: prefs.birthdayRemindersEnabled !== false,
+    pushNotificationsEnabled: prefs.pushNotificationsEnabled !== false,
+    inAppRemindersEnabled: prefs.inAppRemindersEnabled !== false,
+    churchAnnouncementsEnabled: prefs.churchAnnouncementsEnabled !== false,
+    departmentAnnouncementsEnabled: prefs.departmentAnnouncementsEnabled !== false,
+    meetingRemindersEnabled: prefs.meetingRemindersEnabled !== false,
+    eventRemindersEnabled: prefs.eventRemindersEnabled !== false,
+    adminAlertsEnabled: prefs.adminAlertsEnabled !== false,
+    memberAdminAlertsEnabled: prefs.memberAdminAlertsEnabled !== false,
     updatedAt: new Date().toISOString(),
   };
 
@@ -305,7 +416,6 @@ export async function saveMyNotificationPreferences(
     throw new Error(body.error || 'Could not update notification preferences.');
   }
 
-  // Mirror onto own user profile in Firestore (permitted self-update field only)
   try {
     await setDoc(
       doc(db, 'users', actor.uid),
@@ -327,186 +437,235 @@ export interface PushRegistrationStatus {
   configured: boolean;
   permission: NotificationPermission | 'unsupported';
   tokenRegistered: boolean;
+  subscriptionId?: string | null;
+  platformGuide: PushPlatformGuide;
   message: string;
 }
 
-function getDeviceLabel(): string {
-  if (typeof navigator === 'undefined') return 'Web Browser';
-  const ua = navigator.userAgent || '';
-  if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS Mobile Browser';
-  if (/Android/i.test(ua)) return 'Android Mobile Browser';
-  if (/Mac/i.test(ua)) return 'macOS Desktop Browser';
-  if (/Win/i.test(ua)) return 'Windows Desktop Browser';
-  return 'Web Browser';
-}
-
-function simpleTokenDocId(token: string): string {
-  let hash = 2166136261;
-  for (let i = 0; i < token.length; i++) {
-    hash ^= token.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `fcm-${(hash >>> 0).toString(36)}-${token.slice(-10).replace(/[^a-zA-Z0-9]/g, '')}`;
-}
-
 /**
- * Checks whether Web Push / Firebase Cloud Messaging is configured and permitted on this device.
+ * Evaluates current OneSignal Web Push capability and platform guidance (no FCM).
  */
-export function getPushConfigurationStatus(): PushRegistrationStatus {
-  const hasWindow = typeof window !== 'undefined';
-  const supported = hasWindow && 'Notification' in window && 'serviceWorker' in navigator;
-  const vapidKey = (import.meta.env.VITE_FIREBASE_VAPID_KEY || '').trim();
-  const permission: NotificationPermission | 'unsupported' = supported
-    ? Notification.permission
-    : 'unsupported';
+export function getPushConfigurationStatus(
+  publicConfig?: Pick<NotificationPublicConfig, 'appId' | 'configured'> | null
+): PushRegistrationStatus {
+  const guide = detectPushPlatformGuide();
+  const envAppId = (import.meta.env.VITE_ONESIGNAL_APP_ID || DEFAULT_ONESIGNAL_APP_ID).trim();
+  const hasAppId = Boolean(publicConfig?.appId || envAppId);
+  const serverReady = Boolean(publicConfig?.configured && hasAppId);
 
-  if (!supported) {
+  if (!guide.supportsWebPush) {
     return {
       supported: false,
-      configured: Boolean(vapidKey),
-      permission,
+      configured: hasAppId,
+      permission: guide.browserPermission,
       tokenRegistered: false,
-      message: 'This browser does not support background Web Push notifications. In-app notifications remain active.',
+      platformGuide: guide,
+      message: guide.guidanceMessage,
     };
   }
-  if (!vapidKey) {
+
+  if (!hasAppId) {
     return {
       supported: true,
       configured: false,
-      permission,
+      permission: guide.browserPermission,
       tokenRegistered: false,
-      message: 'Set VITE_FIREBASE_VAPID_KEY from Firebase Console to enable device push alerts. In-app reminders are active.',
+      platformGuide: guide,
+      message:
+        'Push notifications are not enabled on the server yet. In-app reminders remain active.',
     };
   }
+
+  if (!serverReady && publicConfig) {
+    return {
+      supported: true,
+      configured: hasAppId,
+      permission: guide.browserPermission,
+      tokenRegistered: false,
+      platformGuide: guide,
+      message:
+        'You can enable push notifications for this browser right now. In-app reminders remain active.',
+    };
+  }
+
   return {
     supported: true,
-    configured: true,
-    permission,
+    configured: hasAppId,
+    permission: guide.browserPermission,
     tokenRegistered: false,
-    message:
-      permission === 'granted'
-        ? 'Push permission granted on this device.'
-        : permission === 'denied'
-        ? 'Browser notifications are blocked for this site. Re-enable them in browser settings.'
-        : 'Click Enable Push Notifications to register this device.',
+    platformGuide: guide,
+    message: guide.guidanceMessage,
   };
 }
 
 /**
- * Requests notification permission, registers the service worker, retrieves an FCM device token,
- * and saves it securely to both Cloud SQL and Firestore under the signed-in user's UID.
+ * Explicitly registers the current device via OneSignal Web SDK v16 and saves
+ * the subscription ID in Cloud SQL under the signed-in user's UID.
  */
 export async function registerCurrentDevicePushToken(
-  actor: UserProfile
+  actor: UserProfile,
+  publicConfig?: Pick<NotificationPublicConfig, 'appId' | 'configured'> | null
 ): Promise<PushRegistrationStatus> {
-  const base = getPushConfigurationStatus();
-  if (!base.supported || !base.configured) {
+  const base = getPushConfigurationStatus(publicConfig);
+  const appId = (
+    publicConfig?.appId ||
+    import.meta.env.VITE_ONESIGNAL_APP_ID ||
+    DEFAULT_ONESIGNAL_APP_ID
+  ).trim();
+
+  if (!base.supported || !appId) {
     return base;
   }
 
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') {
-    return {
-      ...base,
-      permission,
-      tokenRegistered: false,
-      message: 'Notification permission was not granted. In-app birthday reminders will still appear.',
-    };
-  }
-
-  const messaging = await getMessagingIfSupported();
-  if (!messaging) {
-    return {
-      ...base,
-      permission,
-      tokenRegistered: false,
-      message: 'Firebase Cloud Messaging is unavailable in this browser context.',
-    };
-  }
-
-  const swReg = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
-  swReg.active?.postMessage({ type: 'INIT_FIREBASE', config: firebaseConfig });
-
-  const { getToken } = await import('firebase/messaging');
-  const vapidKey = (import.meta.env.VITE_FIREBASE_VAPID_KEY || '').trim();
-  const token = await getToken(messaging, {
-    vapidKey,
-    serviceWorkerRegistration: swReg,
+  const subResult = await subscribeOneSignalDevice({
+    appId,
+    userUid: actor.uid,
   });
 
-  if (!token) {
+  if (!subResult.ok || !subResult.subscriptionId) {
     return {
       ...base,
-      permission,
+      permission: subResult.permission,
       tokenRegistered: false,
-      message: 'Could not obtain a push notification token from Firebase Cloud Messaging.',
+      subscriptionId: subResult.subscriptionId,
+      message: subResult.message,
     };
   }
 
-  const deviceLabel = getDeviceLabel();
-  const resp = await authedFetch('/api/notifications/device-tokens', {
+  const { deviceLabel, platform } = getClientOneSignalPlatformLabel();
+  const resp = await authedFetch('/api/notifications/subscriptions', {
     method: 'POST',
     body: JSON.stringify({
-      token,
+      subscriptionId: subResult.subscriptionId,
       deviceLabel,
-      platform: 'web',
+      platform,
     }),
   });
   if (!resp.ok) {
-    throw new Error('Could not register device notification token.');
+    throw new Error('Could not save your OneSignal device subscription.');
   }
 
-  const tokenDocId = simpleTokenDocId(token);
-  await setDoc(doc(db, 'userDeviceTokens', tokenDocId), {
-    id: tokenDocId,
-    uid: actor.uid,
-    token,
-    deviceLabel,
-    platform: 'web',
-    active: true,
-    lastSeenAt: new Date().toISOString(),
-  });
-
   return {
+    ...base,
     supported: true,
     configured: true,
     permission: 'granted',
     tokenRegistered: true,
-    message: `Registered ${deviceLabel} for GraceLove Chapel push reminders.`,
+    subscriptionId: subResult.subscriptionId,
+    message: `Subscribed ${deviceLabel} for GraceLove Chapel OneSignal push notifications.`,
   };
 }
 
-export async function removeDevicePushToken(token: string): Promise<void> {
-  await authedFetch('/api/notifications/device-tokens', {
-    method: 'DELETE',
-    body: JSON.stringify({ token }),
-  });
-  const tokenDocId = simpleTokenDocId(token);
-  try {
-    await deleteDoc(doc(db, 'userDeviceTokens', tokenDocId));
-  } catch {
-    // Ignore missing Firestore token doc
+export async function unsubscribeCurrentDevicePush(
+  appId: string,
+  knownSubscriptionId?: string | null
+): Promise<{ ok: boolean; subscriptionId: string | null }> {
+  const result = appId ? await unsubscribeOneSignalDevice(appId) : { ok: true, subscriptionId: knownSubscriptionId || null };
+  const targetId = result.subscriptionId || knownSubscriptionId || null;
+  if (targetId) {
+    await authedFetch('/api/notifications/subscriptions', {
+      method: 'DELETE',
+      body: JSON.stringify({ subscriptionId: targetId }),
+    }).catch(() => undefined);
   }
+  return { ok: result.ok, subscriptionId: targetId };
 }
 
-export async function fetchMyDeviceTokens(): Promise<
-  Array<{ id: number; deviceLabel: string; platform: string; active: boolean; lastSeenAt: string; tokenPreview: string }>
-> {
+export async function removeDevicePushToken(token: string): Promise<void> {
+  await authedFetch('/api/notifications/subscriptions', {
+    method: 'DELETE',
+    body: JSON.stringify({ subscriptionId: token }),
+  });
+}
+
+export async function fetchMyDeviceTokens(): Promise<DeviceSubscriptionRecord[]> {
   try {
-    const resp = await authedFetch('/api/notifications/device-tokens');
+    const resp = await authedFetch('/api/notifications/subscriptions');
     if (!resp.ok) return [];
-    const data = (await resp.json()) as {
-      tokens?: Array<{
-        id: number;
-        deviceLabel: string;
-        platform: string;
-        active: boolean;
-        lastSeenAt: string;
-        tokenPreview: string;
-      }>;
-    };
-    return Array.isArray(data.tokens) ? data.tokens : [];
+    const data = (await resp.json()) as { subscriptions?: DeviceSubscriptionRecord[] };
+    return Array.isArray(data.subscriptions) ? data.subscriptions : [];
   } catch {
     return [];
   }
+}
+
+export async function sendTestPushNotification(args?: {
+  category?: NotificationCategory;
+  subscriptionId?: string | null;
+}): Promise<{ ok: boolean; configured: boolean; message: string; providerMessageId?: string }> {
+  const resp = await authedFetch('/api/notifications/test', {
+    method: 'POST',
+    body: JSON.stringify({
+      category: args?.category || 'church_announcement',
+      subscriptionId: args?.subscriptionId || undefined,
+    }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    configured?: boolean;
+    message?: string;
+    error?: string;
+    providerMessageId?: string;
+  };
+  if (!resp.ok && resp.status !== 200) {
+    return {
+      ok: false,
+      configured: Boolean(data.configured),
+      message: data.error || data.message || 'Could not send test notification.',
+    };
+  }
+  return {
+    ok: Boolean(data.ok),
+    configured: Boolean(data.configured),
+    message: data.message || 'Test notification request completed.',
+    providerMessageId: data.providerMessageId,
+  };
+}
+
+export async function fetchNotificationHistory(): Promise<{
+  scope: 'system' | 'secretary' | 'department' | 'self';
+  items: NotificationHistoryItem[];
+}> {
+  try {
+    const resp = await authedFetch('/api/notifications/history');
+    if (!resp.ok) return { scope: 'self', items: [] };
+    const data = (await resp.json()) as {
+      scope?: 'system' | 'secretary' | 'department' | 'self';
+      items?: NotificationHistoryItem[];
+    };
+    return {
+      scope: data.scope || 'self',
+      items: Array.isArray(data.items) ? data.items : [],
+    };
+  } catch {
+    return { scope: 'self', items: [] };
+  }
+}
+
+export async function sendTestBirthdayEmail(): Promise<{
+  ok: boolean;
+  configured: boolean;
+  message: string;
+}> {
+  const resp = await authedFetch('/api/notifications/test-email', {
+    method: 'POST',
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    configured?: boolean;
+    message?: string;
+    error?: string;
+  };
+  if (!resp.ok || !data.ok) {
+    return {
+      ok: false,
+      configured: Boolean(data.configured),
+      message: data.error || data.message || 'Unable to send test email.',
+    };
+  }
+  return {
+    ok: true,
+    configured: true,
+    message: data.message || 'Test email sent to your inbox.',
+  };
 }

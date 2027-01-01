@@ -2,6 +2,7 @@ export type BranchStatus = 'active' | 'inactive' | 'archived';
 
 export type UserRole =
   | 'super_admin'
+  | 'head_pastor'
   | 'branch_pastor'
   | 'financial_secretary'
   | 'general_secretary'
@@ -101,7 +102,9 @@ export type ActiveModuleId =
   | 'finance-reports'
   | 'announcements'
   | 'email-scheduler'
-  | 'reports';
+  | 'reports'
+  | 'admin-access'
+  | 'spiritual-pipeline';
 
 export type ModuleId = ActiveModuleId;
 
@@ -604,6 +607,11 @@ export interface ChurchEvent {
   scheduledPublishAt?: string;
   publishedAt?: string;
   notificationSettings?: EventNotificationSettings;
+  googleFormUrl?: string;
+  googleFormId?: string;
+  googleFormTitle?: string;
+  requiresPayment?: boolean;
+  registrationFeeGHS?: number;
   calendarSequence?: number;
   lastChangeSummary?: string[];
   createdBy: string;
@@ -637,6 +645,10 @@ export interface EventFormValues {
   audienceMemberIds: string[];
   scheduledPublishAt: string;
   notificationSettings: EventNotificationSettings;
+  googleFormUrl: string;
+  googleFormId: string;
+  requiresPayment: boolean;
+  registrationFeeGHS: string;
 }
 
 export type RSVPResponse = 'attending' | 'not_attending' | 'maybe';
@@ -1047,7 +1059,7 @@ export interface BirthdayNotificationLog {
   scheduledDate: string; // YYYY-MM-DD
   sentAt?: string;
   deliveryStatus: BirthdayDeliveryStatus;
-  channel: 'in_app' | 'fcm' | 'in_app+fcm' | 'email';
+  channel: 'in_app' | 'fcm' | 'in_app+fcm' | 'email' | 'onesignal' | 'in_app+onesignal' | 'in_app+onesignal+email';
   errorDetails?: string;
   attemptCount: number;
 }
@@ -1056,6 +1068,12 @@ export interface UserNotificationPreferences {
   birthdayRemindersEnabled: boolean;
   pushNotificationsEnabled: boolean;
   inAppRemindersEnabled: boolean;
+  churchAnnouncementsEnabled?: boolean;
+  departmentAnnouncementsEnabled?: boolean;
+  meetingRemindersEnabled?: boolean;
+  eventRemindersEnabled?: boolean;
+  adminAlertsEnabled?: boolean;
+  memberAdminAlertsEnabled?: boolean;
   updatedAt?: string;
 }
 
@@ -1204,5 +1222,146 @@ export interface FollowUpEmailTemplate {
   updatedBy?: string;
   updatedByName?: string;
   updatedAt?: unknown;
+}
+
+export type AdminAccessSectionId = 'overview' | 'directory' | 'activity' | 'audit';
+
+export type AdminAccessElevatedStatus =
+  | 'granted'
+  | 'denied'
+  | 'locked'
+  | 'expired'
+  | 'revoked'
+  | 'bypassed'
+  | 'config_updated'
+  | '';
+
+export interface AdminAccessConfigRecord {
+  churchId: string;
+  enabled: boolean;
+  hasPassword: boolean;
+  hasDbPassword?: boolean;
+  usesEnvPassword?: boolean;
+  sessionDurationMinutes: number;
+  enabledSections: AdminAccessSectionId[];
+  eligibleRoles: UserRole[];
+  activeSessionCount?: number;
+  updatedByName?: string;
+  updatedAt?: string;
+}
+
+export interface AdminAccessAuditLog {
+  id: number;
+  uid: string;
+  email: string;
+  displayName: string;
+  originalRole: string;
+  elevatedStatus: string;
+  success: boolean;
+  reason: string;
+  ipAddress: string;
+  createdAt: string;
+}
+
+export interface AdminAccessSessionState {
+  sessionToken: string;
+  expiresAt: string;
+  durationMinutes: number;
+  enabledSections: AdminAccessSectionId[];
+  preservedRole: UserRole;
+  unlockedAt: string;
+}
+
+export interface AdminAccessPanelData {
+  enabledSections: AdminAccessSectionId[];
+  expiresAt: string;
+  overview?: {
+    totalBranches: number;
+    activeBranches: number;
+    totalDepartments: number;
+    totalMembers: number;
+    activeMembers: number;
+    totalStaffAccounts: number;
+    branches: Array<{
+      branchId: string;
+      name: string;
+      code: string;
+      status: string;
+      departmentCount: number;
+      memberCount: number;
+    }>;
+  };
+  directory?: Array<{
+    uid: string;
+    email: string;
+    displayName: string;
+    role: string;
+    updatedAt: string;
+  }>;
+  activity?: {
+    activityLogs: Array<{
+      id: number;
+      branchId: string;
+      action: string;
+      summary: string;
+      actorEmail: string;
+      createdAt: string;
+    }>;
+    emailDeliveries: Array<{
+      id: number;
+      recipientEmail: string;
+      subject: string;
+      status: string;
+      provider: string;
+      createdAt: string;
+    }>;
+  };
+  audit?: AdminAccessAuditLog[];
+}
+
+export type EventPaymentStatus = 'paid' | 'unpaid' | 'waived' | 'not_required';
+export type EventVerificationStatus = 'pending' | 'verified' | 'rejected';
+export type EventRegistrationSource = 'google_form' | 'csv_import' | 'manual';
+
+export interface EventRegistrationAnswer {
+  question: string;
+  answer: string;
+}
+
+export interface EventRegistrationRecord {
+  id: number;
+  registrationId: string;
+  eventId: string;
+  branchId: string;
+  source: EventRegistrationSource;
+  googleResponseId: string;
+  respondentName: string;
+  respondentEmail: string;
+  respondentPhone: string;
+  paymentStatus: EventPaymentStatus;
+  amountPaidGHS: number;
+  paymentMethod: string;
+  paymentReference: string;
+  verificationStatus: EventVerificationStatus;
+  verifiedByUid: string;
+  verifiedByName: string;
+  verifiedAt: string;
+  answers: EventRegistrationAnswer[];
+  notes: string;
+  submittedAt: string;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EventRegistrationSummary {
+  eventId: string;
+  totalCount: number;
+  paidCount: number;
+  unpaidCount: number;
+  waivedCount: number;
+  verifiedCount: number;
+  pendingVerificationCount: number;
+  totalCollectedGHS: number;
 }
 

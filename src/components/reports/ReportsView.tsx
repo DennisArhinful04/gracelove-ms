@@ -21,6 +21,7 @@ import {
   YAxis,
 } from 'recharts';
 import { toast } from 'sonner';
+import { useInteractionPreferences } from '../../contexts/InteractionPreferencesContext';
 import { ALL_BRANCHES_ID, CHURCH_NAME, CHURCH_TAGLINE } from '../../lib/constants';
 import { formatGHS } from '../../lib/phase34Utils';
 import { computeConsolidatedReport } from '../../lib/phase56Utils';
@@ -60,7 +61,7 @@ interface ReportsViewProps {
 }
 
 const inputClass =
-  'h-9 px-3 rounded-lg border border-[#E2E8E2] bg-white text-xs text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]';
+  'h-9 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-xs text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]';
 
 export function ReportsView({
   church,
@@ -77,6 +78,7 @@ export function ReportsView({
   pledges,
   onExportLogged,
 }: ReportsViewProps) {
+  const { isDark } = useInteractionPreferences();
   const canView = canViewExecutiveReports(profile);
   const includeFinance = canViewFinance(profile);
   const allowExport = canExportData(profile);
@@ -126,9 +128,9 @@ export function ReportsView({
   if (!canView) {
     return (
       <div className="glc-card p-12 text-center">
-        <ShieldCheck className="h-7 w-7 text-[#06602B] mx-auto mb-3" />
-        <h1 className="text-lg font-semibold text-[#172B18]">Reporting access restricted</h1>
-        <p className="mt-1 text-sm text-[#64748B] max-w-md mx-auto">
+        <ShieldCheck className="h-7 w-7 text-[#06602B] dark:text-[#5EE094] mx-auto mb-3" />
+        <h1 className="text-lg font-semibold text-[#172B18] dark:text-[#EFF6F1]">Reporting access restricted</h1>
+        <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3] max-w-md mx-auto">
           Executive reporting is restricted to authorized headquarters and branch leaders.
         </p>
       </div>
@@ -230,10 +232,10 @@ export function ReportsView({
       {/* Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print">
         <div>
-          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18]">
+          <h1 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18] dark:text-[#EFF6F1]">
             Reporting Centre
           </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
+          <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
             Consolidated multi-branch insights computed live from Firestore with printable official PDF branding.
           </p>
         </div>
@@ -254,9 +256,9 @@ export function ReportsView({
 
       {/* Date Range Controls */}
       <div className="glc-card p-4 flex flex-wrap items-center gap-3 no-print">
-        <span className="text-xs font-semibold text-[#172B18]">Report Period:</span>
+        <span className="text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1]">Report Period:</span>
         <div className="flex items-center gap-2">
-          <label htmlFor="rpt-start" className="text-xs text-[#64748B]">
+          <label htmlFor="rpt-start" className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
             From
           </label>
           <input
@@ -268,7 +270,7 @@ export function ReportsView({
           />
         </div>
         <div className="flex items-center gap-2">
-          <label htmlFor="rpt-end" className="text-xs text-[#64748B]">
+          <label htmlFor="rpt-end" className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
             To
           </label>
           <input
@@ -291,25 +293,25 @@ export function ReportsView({
             Clear Dates
           </Button>
         )}
-        <span className="ml-auto text-xs text-[#64748B]">
-          Scope: <strong className="text-[#172B18]">{scopeLabel}</strong>
+        <span className="ml-auto text-xs text-[#64748B] dark:text-[#9BB0A3]">
+          Scope: <strong className="text-[#172B18] dark:text-[#EFF6F1]">{scopeLabel}</strong>
         </span>
       </div>
 
       {/* Printable Report Surface */}
       <div className="print-surface space-y-6">
         {/* Official Report Header */}
-        <div className="glc-card p-6 border-t-4 border-t-[#06602B] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="glc-card p-6 border-t-4 border-t-[#06602B] dark:border-t-[#22C55E] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <BrandLogo src={church?.logoUrl} size="md" />
-            <p className="mt-1 text-xs text-[#64748B]">{church?.tagline || CHURCH_TAGLINE}</p>
+            <p className="mt-1 text-xs text-[#64748B] dark:text-[#9BB0A3]">{church?.tagline || CHURCH_TAGLINE}</p>
           </div>
           <div className="sm:text-right">
-            <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B]">
+            <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B] dark:text-[#5EE094]">
               Executive Report
             </p>
-            <p className="text-base font-bold text-[#172B18]">{scopeLabel}</p>
-            <p className="text-xs text-[#64748B] mt-0.5 tabular-nums">
+            <p className="text-base font-bold text-[#172B18] dark:text-[#EFF6F1]">{scopeLabel}</p>
+            <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5 tabular-nums">
               Period: {dateRangeLabel} · Generated by {profile.displayName}
             </p>
           </div>
@@ -318,57 +320,57 @@ export function ReportsView({
         {/* Summary KPI Strip */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="glc-card p-5">
-            <div className="flex items-center justify-between text-xs text-[#64748B]">
+            <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-[#9BB0A3]">
               <span>Active Members</span>
-              <UsersRound className="h-4 w-4 text-[#06602B]" />
+              <UsersRound className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-[#172B18] tabular-nums">
+            <p className="mt-2 text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">
               {report.activeMembers}
             </p>
-            <p className="mt-0.5 text-xs text-[#64748B] tabular-nums">
+            <p className="mt-0.5 text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
               {report.totalMembers} total · {report.maleMembers}M / {report.femaleMembers}F
             </p>
           </div>
 
           <div className="glc-card p-5">
-            <div className="flex items-center justify-between text-xs text-[#64748B]">
+            <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-[#9BB0A3]">
               <span>Avg Service Attendance</span>
-              <ClipboardCheck className="h-4 w-4 text-[#06602B]" />
+              <ClipboardCheck className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-[#172B18] tabular-nums">
+            <p className="mt-2 text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">
               {report.averageAttendance}
             </p>
-            <p className="mt-0.5 text-xs text-[#64748B] tabular-nums">
+            <p className="mt-0.5 text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
               {report.totalAttendance} total across {report.totalAttendanceSessions} sessions
             </p>
           </div>
 
           <div className="glc-card p-5">
-            <div className="flex items-center justify-between text-xs text-[#64748B]">
+            <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-[#9BB0A3]">
               <span>Visitor Conversion</span>
-              <UserPlus className="h-4 w-4 text-[#06602B]" />
+              <UserPlus className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
             </div>
-            <p className="mt-2 text-2xl font-bold text-[#172B18] tabular-nums">
+            <p className="mt-2 text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">
               {report.visitorConversionRatePct}%
             </p>
-            <p className="mt-0.5 text-xs text-[#64748B] tabular-nums">
+            <p className="mt-0.5 text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
               {report.convertedVisitors} converted of {report.totalVisitors} visitors
             </p>
           </div>
 
           <div className="glc-card p-5">
-            <div className="flex items-center justify-between text-xs text-[#64748B]">
+            <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-[#9BB0A3]">
               <span>{includeFinance ? 'Approved Net Balance' : 'Departments & Events'}</span>
               {includeFinance ? (
-                <Wallet className="h-4 w-4 text-[#06602B]" />
+                <Wallet className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
               ) : (
-                <Calendar className="h-4 w-4 text-[#06602B]" />
+                <Calendar className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
               )}
             </div>
-            <p className="mt-2 text-2xl font-bold text-[#172B18] tabular-nums truncate">
+            <p className="mt-2 text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums truncate">
               {includeFinance ? formatGHS(report.netBalanceGHS) : report.totalDepartments}
             </p>
-            <p className="mt-0.5 text-xs text-[#64748B] tabular-nums truncate">
+            <p className="mt-0.5 text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums truncate">
               {includeFinance
                 ? `Tithes & Offerings: ${formatGHS(report.tithesAndOfferingsGHS)}`
                 : `${report.upcomingEvents} upcoming · ${report.completedEvents} completed`}
@@ -380,34 +382,35 @@ export function ReportsView({
         <section className="grid grid-cols-1 xl:grid-cols-2 gap-5">
           <div className="glc-card p-6">
             <div className="flex items-center gap-2 mb-4">
-              <FileBarChart2 className="h-4 w-4 text-[#06602B]" />
-              <h2 className="text-base font-semibold text-[#172B18]">
+              <FileBarChart2 className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
+              <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                 Membership, Attendance & Visitors by Branch
               </h2>
             </div>
             {chartData.length === 0 ? (
-              <div className="h-[230px] flex items-center justify-center text-sm text-[#64748B] border border-dashed border-[#E2E8E2] rounded-xl">
+              <div className="h-[230px] flex items-center justify-center text-sm text-[#64748B] dark:text-[#9BB0A3] border border-dashed border-[#E2E8E2] dark:border-[#264232] rounded-xl">
                 No branch records available.
               </div>
             ) : (
               <div className="h-[240px] w-full">
                 <ResponsiveContainer width="100%" height={240}>
                   <BarChart data={chartData} margin={{ top: 8, right: 8, left: -16, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fill: '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
-                    <YAxis allowDecimals={false} tick={{ fill: '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#20372A' : '#E2E8E2'} vertical={false} />
+                    <XAxis dataKey="name" tick={{ fill: isDark ? '#EFF6F1' : '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: isDark ? '#20372A' : '#E2E8E2' }} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fill: isDark ? '#9BB0A3' : '#64748B', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
                     <Tooltip
                       contentStyle={{
                         fontFamily: '"Plus Jakarta Sans", sans-serif',
                         fontSize: '12px',
                         borderRadius: '10px',
-                        border: '1px solid #E2E8E2',
-                        color: '#172B18',
+                        border: isDark ? '1px solid #20372A' : '1px solid #E2E8E2',
+                        backgroundColor: isDark ? '#101C15' : '#FFFFFF',
+                        color: isDark ? '#EFF6F1' : '#172B18',
                       }}
                     />
-                    <Bar dataKey="Members" fill="#06602B" radius={[4, 4, 0, 0]} maxBarSize={36} />
+                    <Bar dataKey="Members" fill={isDark ? '#22C55E' : '#06602B'} radius={[4, 4, 0, 0]} maxBarSize={36} />
                     <Bar dataKey="AvgAttendance" name="Avg Attendance" fill="#FEBF29" radius={[4, 4, 0, 0]} maxBarSize={36} />
-                    <Bar dataKey="Visitors" fill="#64748B" radius={[4, 4, 0, 0]} maxBarSize={36} />
+                    <Bar dataKey="Visitors" fill={isDark ? '#9BB0A3' : '#64748B'} radius={[4, 4, 0, 0]} maxBarSize={36} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -417,33 +420,34 @@ export function ReportsView({
           {includeFinance ? (
             <div className="glc-card p-6">
               <div className="flex items-center gap-2 mb-4">
-                <Wallet className="h-4 w-4 text-[#06602B]" />
-                <h2 className="text-base font-semibold text-[#172B18]">
+                <Wallet className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
+                <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                   Approved Income vs. Expenditure (GH₵)
                 </h2>
               </div>
               {financeChartData.length === 0 ? (
-                <div className="h-[230px] flex items-center justify-center text-sm text-[#64748B] border border-dashed border-[#E2E8E2] rounded-xl">
+                <div className="h-[230px] flex items-center justify-center text-sm text-[#64748B] dark:text-[#9BB0A3] border border-dashed border-[#E2E8E2] dark:border-[#264232] rounded-xl">
                   No approved financial entries available.
                 </div>
               ) : (
                 <div className="h-[240px] w-full">
                   <ResponsiveContainer width="100%" height={240}>
                     <BarChart data={financeChartData} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E2" vertical={false} />
-                      <XAxis dataKey="name" tick={{ fill: '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: '#E2E8E2' }} tickLine={false} />
-                      <YAxis tick={{ fill: '#64748B', fontSize: 11, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
+                      <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#20372A' : '#E2E8E2'} vertical={false} />
+                      <XAxis dataKey="name" tick={{ fill: isDark ? '#EFF6F1' : '#172B18', fontSize: 12, fontFamily: '"Plus Jakarta Sans"' }} axisLine={{ stroke: isDark ? '#20372A' : '#E2E8E2' }} tickLine={false} />
+                      <YAxis tick={{ fill: isDark ? '#9BB0A3' : '#64748B', fontSize: 11, fontFamily: '"Plus Jakarta Sans"' }} axisLine={false} tickLine={false} />
                       <Tooltip
                         formatter={(val) => formatGHS(Number(val || 0))}
                         contentStyle={{
                           fontFamily: '"Plus Jakarta Sans", sans-serif',
                           fontSize: '12px',
                           borderRadius: '10px',
-                          border: '1px solid #E2E8E2',
-                          color: '#172B18',
+                          border: isDark ? '1px solid #20372A' : '1px solid #E2E8E2',
+                          backgroundColor: isDark ? '#101C15' : '#FFFFFF',
+                          color: isDark ? '#EFF6F1' : '#172B18',
                         }}
                       />
-                      <Bar dataKey="Income" fill="#06602B" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                      <Bar dataKey="Income" fill={isDark ? '#22C55E' : '#06602B'} radius={[4, 4, 0, 0]} maxBarSize={40} />
                       <Bar dataKey="Expenditure" fill="#FEBF29" radius={[4, 4, 0, 0]} maxBarSize={40} />
                     </BarChart>
                   </ResponsiveContainer>
@@ -452,11 +456,11 @@ export function ReportsView({
             </div>
           ) : (
             <div className="glc-card p-6 flex flex-col justify-center items-center text-center">
-              <ShieldCheck className="h-6 w-6 text-[#06602B] mb-2" />
-              <h2 className="text-base font-semibold text-[#172B18]">
+              <ShieldCheck className="h-6 w-6 text-[#06602B] dark:text-[#5EE094] mb-2" />
+              <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                 Financial breakdown hidden by role
               </h2>
-              <p className="mt-1 text-xs text-[#64748B] max-w-sm">
+              <p className="mt-1 text-xs text-[#64748B] dark:text-[#9BB0A3] max-w-sm">
                 GH₵ income, expenditure, and pledge summaries appear only for authorized headquarters and branch finance roles.
               </p>
             </div>
@@ -465,14 +469,14 @@ export function ReportsView({
 
         {/* Consolidated Branch Comparison Table */}
         <section className="glc-card overflow-hidden">
-          <div className="px-6 py-4 border-b border-[#E2E8E2] flex items-center justify-between gap-4">
+          <div className="px-6 py-4 border-b border-[#E2E8E2] dark:border-[#20372A] flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <Building2 className="h-4 w-4 text-[#06602B]" />
-              <h2 className="text-base font-semibold text-[#172B18]">
+              <Building2 className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
+              <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                 Branch Performance Summary
               </h2>
             </div>
-            <span className="text-xs text-[#64748B] tabular-nums">
+            <span className="text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
               {report.totalBranches} {report.totalBranches === 1 ? 'branch' : 'branches'}
             </span>
           </div>
@@ -480,7 +484,7 @@ export function ReportsView({
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                   <th className="px-5 py-3.5">Branch</th>
                   <th className="px-4 py-3.5 text-right">Members</th>
                   <th className="px-4 py-3.5 text-right">Depts</th>
@@ -496,37 +500,37 @@ export function ReportsView({
                   )}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8E2]">
+              <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                 {report.branchBreakdown.map((row) => (
-                  <tr key={row.branchId} className="hover:bg-[#F5F7F5]/70">
+                  <tr key={row.branchId} className="hover:bg-[#F5F7F5]/70 dark:hover:bg-[#15241B]/70">
                     <td className="px-5 py-3.5">
-                      <p className="font-semibold text-[#172B18] whitespace-nowrap">{row.branchName}</p>
-                      <p className="text-xs text-[#64748B] tabular-nums">{row.branchCode}</p>
+                      <p className="font-semibold text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">{row.branchName}</p>
+                      <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">{row.branchCode}</p>
                     </td>
-                    <td className="px-4 py-3.5 text-right tabular-nums text-[#172B18] font-medium">
+                    <td className="px-4 py-3.5 text-right tabular-nums text-[#172B18] dark:text-[#EFF6F1] font-medium">
                       {row.activeMembers}
                     </td>
-                    <td className="px-4 py-3.5 text-right tabular-nums text-[#64748B]">
+                    <td className="px-4 py-3.5 text-right tabular-nums text-[#64748B] dark:text-[#9BB0A3]">
                       {row.departmentsCount}
                     </td>
-                    <td className="px-4 py-3.5 text-right tabular-nums text-[#172B18]">
+                    <td className="px-4 py-3.5 text-right tabular-nums text-[#172B18] dark:text-[#EFF6F1]">
                       {row.averageAttendance}
                     </td>
-                    <td className="px-4 py-3.5 text-right tabular-nums text-[#64748B]">
+                    <td className="px-4 py-3.5 text-right tabular-nums text-[#64748B] dark:text-[#9BB0A3]">
                       {row.visitorsCount} ({row.visitorConversionRatePct}%)
                     </td>
-                    <td className="px-4 py-3.5 text-right tabular-nums text-[#64748B]">
+                    <td className="px-4 py-3.5 text-right tabular-nums text-[#64748B] dark:text-[#9BB0A3]">
                       {row.upcomingEvents}
                     </td>
                     {includeFinance && (
                       <>
-                        <td className="px-4 py-3.5 text-right tabular-nums text-[#06602B] font-medium whitespace-nowrap">
+                        <td className="px-4 py-3.5 text-right tabular-nums text-[#06602B] dark:text-[#5EE094] font-medium whitespace-nowrap">
                           {formatGHS(row.approvedIncomeGHS)}
                         </td>
-                        <td className="px-4 py-3.5 text-right tabular-nums text-[#64748B] whitespace-nowrap">
+                        <td className="px-4 py-3.5 text-right tabular-nums text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">
                           {formatGHS(row.approvedExpenditureGHS)}
                         </td>
-                        <td className="px-5 py-3.5 text-right tabular-nums font-bold text-[#172B18] whitespace-nowrap">
+                        <td className="px-5 py-3.5 text-right tabular-nums font-bold text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">
                           {formatGHS(row.netBalanceGHS)}
                         </td>
                       </>
@@ -538,7 +542,7 @@ export function ReportsView({
           </div>
         </section>
 
-        <p className="text-[11px] text-[#64748B] flex flex-wrap items-center justify-between gap-2 pt-1">
+        <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3] flex flex-wrap items-center justify-between gap-2 pt-1">
           <span>{church?.name || CHURCH_NAME} — Official Consolidated Report</span>
           <span>Prepared in accordance with Ghana’s Data Protection Act, 2012 (Act 843)</span>
         </p>

@@ -8,25 +8,43 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  applyThemeMode,
+  getHapticCapabilities,
   loadInteractionPreferences,
+  loadThemeMode,
+  resolveElementHapticType,
   resolveReducedMotion,
   saveInteractionPreferences,
+  saveThemeMode,
+  setRuntimeHapticIntensity,
   setRuntimeHapticsEnabled,
-  supportsHardwareHaptics,
-  triggerHaptic,
+  triggerHapticDetailed,
+  wasHapticEventHandled,
+  type HapticCapabilities,
+  type HapticIntensity,
+  type HapticResult,
   type HapticType,
   type InteractionPreferences,
   type MotionMode,
+  type ThemeMode,
 } from '../lib/haptics';
 
 interface InteractionPreferencesContextValue {
   prefs: InteractionPreferences;
+  themeMode: ThemeMode;
+  isDark: boolean;
+  setThemeMode: (mode: ThemeMode) => void;
+  toggleTheme: () => void;
   systemPrefersReduced: boolean;
   effectiveReducedMotion: boolean;
+  effectiveHapticsEnabled: boolean;
   hapticsSupported: boolean;
+  hapticCapabilities: HapticCapabilities;
   setHapticsEnabled: (enabled: boolean) => void;
+  setHapticIntensity: (intensity: HapticIntensity) => void;
   setMotionMode: (mode: MotionMode) => void;
-  haptic: (type?: HapticType) => boolean;
+  haptic: (type?: HapticType, target?: HTMLElement | null) => boolean;
+  testHaptic: (type?: HapticType, target?: HTMLElement | null) => HapticResult;
 }
 
 const InteractionPreferencesContext =
@@ -37,9 +55,19 @@ export function InteractionPreferencesProvider({
 }: {
   children: ReactNode;
 }) {
+  const hapticCapabilities = useMemo(() => getHapticCapabilities(), []);
+  const autoDisabledOnDesktop = hapticCapabilities.autoDisabledOnDesktop;
+
   const [prefs, setPrefs] = useState<InteractionPreferences>(() => {
     const loaded = loadInteractionPreferences();
-    setRuntimeHapticsEnabled(loaded.hapticsEnabled);
+    setRuntimeHapticsEnabled(autoDisabledOnDesktop ? false : loaded.hapticsEnabled);
+    setRuntimeHapticIntensity(loaded.hapticIntensity);
+    return loaded;
+  });
+
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(() => {
+    const loaded = loadThemeMode();
+    applyThemeMode(loaded);
     return loaded;
   });
 
@@ -63,11 +91,18 @@ export function InteractionPreferencesProvider({
     systemPrefersReduced
   );
 
-  // Sync runtime haptic flag and DOM attribute for CSS reduced-motion rules
+  const effectiveHapticsEnabled = autoDisabledOnDesktop ? false : prefs.hapticsEnabled;
+
   useEffect(() => {
-    setRuntimeHapticsEnabled(prefs.hapticsEnabled);
+    setRuntimeHapticsEnabled(effectiveHapticsEnabled);
+    setRuntimeHapticIntensity(prefs.hapticIntensity);
     saveInteractionPreferences(prefs);
-  }, [prefs]);
+  }, [prefs, effectiveHapticsEnabled]);
+
+  useEffect(() => {
+    applyThemeMode(themeMode);
+    saveThemeMode(themeMode);
+  }, [themeMode]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -76,42 +111,125 @@ export function InteractionPreferencesProvider({
       : 'false';
   }, [effectiveReducedMotion]);
 
-  const setHapticsEnabled = useCallback((hapticsEnabled: boolean) => {
-    setPrefs((prev) => ({ ...prev, hapticsEnabled }));
-    setRuntimeHapticsEnabled(hapticsEnabled);
-    if (hapticsEnabled) {
-      triggerHaptic('light', { enabled: true });
-    }
+  // Global synchronous tap haptic handler: triggers vibration on any tapped UI control
+  // (buttons, tabs, nav items, switches, checkboxes, selects, links) in capture phase
+  // before async React handlers run, while deduplicating controls that already fire haptics.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (!effectiveHapticsEnabled || autoDisabledOnDesktop) return;
+
+    const handleDocumentTap = (event: MouseEvent) => {
+      if (wasHapticEventHandled(event)) return;
+      const resolved = resolveElementHapticType(event.target);
+      if (!resolved) return;
+      triggerHapticDetailed(resolved.type, {
+        enabled: true,
+        intensity: prefs.hapticIntensity,
+        target: resolved.element,
+        event,
+      });
+    };
+
+    document.addEventListener('click', handleDocumentTap, { capture: true });
+    return () => {
+      document.removeEventListener('click', handleDocumentTap, { capture: true });
+    };
+  }, [effectiveHapticsEnabled, autoDisabledOnDesktop, prefs.hapticIntensity]);
+
+  const setThemeMode = useCallback((mode: ThemeMode) => {
+    setThemeModeState(mode);
   }, []);
 
-  const setMotionMode = useCallback((motionMode: MotionMode) => {
-    setPrefs((prev) => ({ ...prev, motionMode }));
-    triggerHaptic('light');
+  const toggleTheme = useCallback(() => {
+    setThemeModeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
+
+  const setHapticsEnabled = useCallback(
+    (hapticsEnabled: boolean) => {
+      if (autoDisabledOnDesktop) return;
+      setPrefs((prev) => ({ ...prev, hapticsEnabled }));
+      setRuntimeHapticsEnabled(hapticsEnabled);
+      if (hapticsEnabled) {
+        triggerHapticDetailed('light', { enabled: true });
+      }
+    },
+    [autoDisabledOnDesktop]
+  );
+
+  const setHapticIntensity = useCallback(
+    (hapticIntensity: HapticIntensity) => {
+      if (autoDisabledOnDesktop) return;
+      setPrefs((prev) => ({ ...prev, hapticIntensity }));
+      setRuntimeHapticIntensity(hapticIntensity);
+      triggerHapticDetailed('medium', { intensity: hapticIntensity });
+    },
+    [autoDisabledOnDesktop]
+  );
+
+  const setMotionMode = useCallback(
+    (motionMode: MotionMode) => {
+      setPrefs((prev) => ({ ...prev, motionMode }));
+      if (!autoDisabledOnDesktop) {
+        triggerHapticDetailed('light');
+      }
+    },
+    [autoDisabledOnDesktop]
+  );
 
   const haptic = useCallback(
-    (type: HapticType = 'light') =>
-      triggerHaptic(type, { enabled: prefs.hapticsEnabled }),
-    [prefs.hapticsEnabled]
+    (type: HapticType = 'light', target?: HTMLElement | null) => {
+      if (autoDisabledOnDesktop) return false;
+      return triggerHapticDetailed(type, {
+        enabled: effectiveHapticsEnabled,
+        intensity: prefs.hapticIntensity,
+        target,
+      }).physicalTriggered;
+    },
+    [autoDisabledOnDesktop, effectiveHapticsEnabled, prefs.hapticIntensity]
+  );
+
+  const testHaptic = useCallback(
+    (type: HapticType = 'success', target?: HTMLElement | null) =>
+      triggerHapticDetailed(type, {
+        enabled: effectiveHapticsEnabled,
+        intensity: prefs.hapticIntensity,
+        target,
+      }),
+    [effectiveHapticsEnabled, prefs.hapticIntensity]
   );
 
   const value = useMemo<InteractionPreferencesContextValue>(
     () => ({
       prefs,
+      themeMode,
+      isDark: themeMode === 'dark',
+      setThemeMode,
+      toggleTheme,
       systemPrefersReduced,
       effectiveReducedMotion,
-      hapticsSupported: supportsHardwareHaptics(),
+      effectiveHapticsEnabled,
+      hapticsSupported: hapticCapabilities.supportsPhysicalHaptics,
+      hapticCapabilities,
       setHapticsEnabled,
+      setHapticIntensity,
       setMotionMode,
       haptic,
+      testHaptic,
     }),
     [
       prefs,
+      themeMode,
+      setThemeMode,
+      toggleTheme,
       systemPrefersReduced,
       effectiveReducedMotion,
+      effectiveHapticsEnabled,
+      hapticCapabilities,
       setHapticsEnabled,
+      setHapticIntensity,
       setMotionMode,
       haptic,
+      testHaptic,
     ]
   );
 

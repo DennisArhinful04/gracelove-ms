@@ -783,7 +783,7 @@ export async function deleteCustomBranch(
     throw new Error('Default branches (KNUST and Duase) cannot be deleted.');
   }
   if (actor.role !== 'super_admin') {
-    throw new Error('Only the Head Pastor can delete branches.');
+    throw new Error('Only the Super Administrator can delete branches.');
   }
 
   // 1. Trigger single atomic transaction on server across Cloud SQL

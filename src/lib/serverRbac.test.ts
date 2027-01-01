@@ -6,6 +6,9 @@ import {
   authorizeDepartmentAccess,
   authorizeProfilePhotoMutation,
   authorizeRoleAndBranch,
+  isBypassAdminAccessRole,
+  isHeadPastorRole,
+  isSuperAdminRole,
   STAFF_COMM_ROLES,
   STAFF_LEADERSHIP_ROLES,
 } from './serverRbac';
@@ -139,6 +142,9 @@ test('super_admin can operate across all branches and church-wide scopes when ac
     branchIds: [],
   };
 
+  assert.equal(isSuperAdminRole(hqAdmin.role), true);
+  assert.equal(isHeadPastorRole(hqAdmin.role), false);
+  assert.equal(isBypassAdminAccessRole(hqAdmin.role), true);
   assert.equal(authorizeRoleAndBranch(hqAdmin, ADMIN_ROLES, 'all').allowed, true);
   assert.equal(authorizeRoleAndBranch(hqAdmin, STAFF_LEADERSHIP_ROLES, 'knust').allowed, true);
   assert.equal(
@@ -148,5 +154,25 @@ test('super_admin can operate across all branches and church-wide scopes when ac
   assert.equal(
     authorizeProfilePhotoMutation(hqAdmin, 'hq-uid', { ownerType: 'user', ownerId: 'other-uid' }).allowed,
     true
+  );
+});
+
+test('head_pastor has church-wide leadership oversight without ADMIN_ROLES exclusivity', () => {
+  const headPastor = {
+    role: 'head_pastor',
+    accountStatus: 'active',
+    branchIds: [],
+  };
+
+  assert.equal(isHeadPastorRole(headPastor.role), true);
+  assert.equal(isSuperAdminRole(headPastor.role), false);
+  assert.equal(isBypassAdminAccessRole(headPastor.role), true);
+  assert.equal(isBypassAdminAccessRole('general_secretary'), false);
+  assert.equal(authorizeRoleAndBranch(headPastor, ADMIN_ROLES, 'all').allowed, false);
+  assert.equal(authorizeRoleAndBranch(headPastor, STAFF_LEADERSHIP_ROLES, 'all').allowed, true);
+  assert.equal(authorizeDepartmentAccess(headPastor, 'dept-any').allowed, true);
+  assert.equal(
+    authorizeProfilePhotoMutation(headPastor, 'hp-uid', { ownerType: 'user', ownerId: 'other-uid' }).allowed,
+    false
   );
 });

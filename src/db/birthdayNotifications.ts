@@ -4,8 +4,14 @@ import { db } from './index';
 import {
   birthdayNotificationLogs,
   birthdaySettings,
+  branches,
+  departmentMemberships,
+  departments,
+  members,
+  pushNotificationLogs,
   userDeviceTokens,
   userNotificationPreferences,
+  users,
 } from './schema';
 import {
   DEFAULT_BIRTHDAY_SETTINGS,
@@ -108,6 +114,12 @@ export async function getUserNotificationPreferencesSql(
       birthdayRemindersEnabled: true,
       pushNotificationsEnabled: true,
       inAppRemindersEnabled: true,
+      churchAnnouncementsEnabled: true,
+      departmentAnnouncementsEnabled: true,
+      meetingRemindersEnabled: true,
+      eventRemindersEnabled: true,
+      adminAlertsEnabled: true,
+      memberAdminAlertsEnabled: true,
     };
   }
   const r = rows[0];
@@ -115,6 +127,12 @@ export async function getUserNotificationPreferencesSql(
     birthdayRemindersEnabled: r.birthdayRemindersEnabled,
     pushNotificationsEnabled: r.pushNotificationsEnabled,
     inAppRemindersEnabled: r.inAppRemindersEnabled,
+    churchAnnouncementsEnabled: r.churchAnnouncementsEnabled,
+    departmentAnnouncementsEnabled: r.departmentAnnouncementsEnabled,
+    meetingRemindersEnabled: r.meetingRemindersEnabled,
+    eventRemindersEnabled: r.eventRemindersEnabled,
+    adminAlertsEnabled: r.adminAlertsEnabled,
+    memberAdminAlertsEnabled: r.memberAdminAlertsEnabled,
     updatedAt: r.updatedAt.toISOString(),
   };
 }
@@ -139,6 +157,12 @@ export async function upsertUserNotificationPreferencesSql(
       birthdayRemindersEnabled: Boolean(prefs.birthdayRemindersEnabled),
       pushNotificationsEnabled: Boolean(prefs.pushNotificationsEnabled),
       inAppRemindersEnabled: Boolean(prefs.inAppRemindersEnabled),
+      churchAnnouncementsEnabled: prefs.churchAnnouncementsEnabled !== false,
+      departmentAnnouncementsEnabled: prefs.departmentAnnouncementsEnabled !== false,
+      meetingRemindersEnabled: prefs.meetingRemindersEnabled !== false,
+      eventRemindersEnabled: prefs.eventRemindersEnabled !== false,
+      adminAlertsEnabled: prefs.adminAlertsEnabled !== false,
+      memberAdminAlertsEnabled: prefs.memberAdminAlertsEnabled !== false,
       updatedAt: now,
     })
     .onConflictDoUpdate({
@@ -147,6 +171,12 @@ export async function upsertUserNotificationPreferencesSql(
         birthdayRemindersEnabled: Boolean(prefs.birthdayRemindersEnabled),
         pushNotificationsEnabled: Boolean(prefs.pushNotificationsEnabled),
         inAppRemindersEnabled: Boolean(prefs.inAppRemindersEnabled),
+        churchAnnouncementsEnabled: prefs.churchAnnouncementsEnabled !== false,
+        departmentAnnouncementsEnabled: prefs.departmentAnnouncementsEnabled !== false,
+        meetingRemindersEnabled: prefs.meetingRemindersEnabled !== false,
+        eventRemindersEnabled: prefs.eventRemindersEnabled !== false,
+        adminAlertsEnabled: prefs.adminAlertsEnabled !== false,
+        memberAdminAlertsEnabled: prefs.memberAdminAlertsEnabled !== false,
         updatedAt: now,
       },
     });
@@ -244,7 +274,7 @@ export async function upsertBirthdayLogSql(args: {
   scheduledDate: string;
   sentAt?: string;
   deliveryStatus: BirthdayDeliveryStatus;
-  channel: 'in_app' | 'fcm' | 'in_app+fcm' | 'email';
+  channel: 'in_app' | 'fcm' | 'in_app+fcm' | 'email' | 'onesignal' | 'in_app+onesignal' | 'in_app+onesignal+email';
   errorDetails?: string;
   attemptCount?: number;
 }): Promise<void> {
@@ -340,9 +370,144 @@ export async function listBirthdayLogsSql(args: {
       scheduledDate: r.scheduledDate,
       sentAt: r.sentAt || undefined,
       deliveryStatus: r.deliveryStatus as BirthdayDeliveryStatus,
-      channel: r.channel as 'in_app' | 'fcm' | 'in_app+fcm' | 'email',
+      channel: r.channel as BirthdayNotificationLog['channel'],
       errorDetails: r.errorDetails || undefined,
       attemptCount: r.attemptCount,
     };
   });
 }
+
+export async function insertPushNotificationLogSql(args: {
+  category: string;
+  title: string;
+  message: string;
+  recipientUid?: string;
+  recipientRole?: string;
+  branchId?: string;
+  departmentId?: string;
+  provider?: string;
+  providerMessageId?: string;
+  status: 'sent' | 'failed' | 'not_configured' | 'skipped';
+  errorMessage?: string;
+  createdByUid?: string;
+}): Promise<void> {
+  await db.insert(pushNotificationLogs).values({
+    category: args.category.slice(0, 48),
+    title: args.title.slice(0, 140),
+    message: args.message.slice(0, 400),
+    recipientUid: (args.recipientUid || '').slice(0, 128),
+    recipientRole: (args.recipientRole || '').slice(0, 40),
+    branchId: (args.branchId || 'headquarters').slice(0, 64),
+    departmentId: (args.departmentId || '').slice(0, 128),
+    provider: (args.provider || 'onesignal').slice(0, 32),
+    providerMessageId: (args.providerMessageId || '').slice(0, 128),
+    status: args.status,
+    errorMessage: (args.errorMessage || '').slice(0, 300),
+    createdByUid: (args.createdByUid || 'system').slice(0, 128),
+  });
+}
+
+export async function listPushNotificationLogsSql(args: {
+  recipientUid?: string;
+  branchIds?: string[];
+  departmentIds?: string[];
+  categories?: string[];
+  limit?: number;
+}) {
+  const filters = [];
+  if (args.recipientUid) {
+    filters.push(eq(pushNotificationLogs.recipientUid, args.recipientUid));
+  }
+  if (args.branchIds && args.branchIds.length > 0) {
+    filters.push(inArray(pushNotificationLogs.branchId, args.branchIds));
+  }
+  if (args.departmentIds && args.departmentIds.length > 0) {
+    filters.push(inArray(pushNotificationLogs.departmentId, args.departmentIds));
+  }
+  if (args.categories && args.categories.length > 0) {
+    filters.push(inArray(pushNotificationLogs.category, args.categories));
+  }
+
+  const rows =
+    filters.length > 0
+      ? await db
+          .select()
+          .from(pushNotificationLogs)
+          .where(and(...filters))
+          .orderBy(desc(pushNotificationLogs.createdAt))
+          .limit(args.limit ?? 80)
+      : await db
+          .select()
+          .from(pushNotificationLogs)
+          .orderBy(desc(pushNotificationLogs.createdAt))
+          .limit(args.limit ?? 80);
+
+  return rows.map((r) => ({
+    id: r.id,
+    category: r.category,
+    title: r.title,
+    message: r.message,
+    recipientUid: r.recipientUid,
+    recipientRole: r.recipientRole,
+    branchId: r.branchId,
+    departmentId: r.departmentId,
+    provider: r.provider,
+    providerMessageId: r.providerMessageId,
+    status: r.status,
+    errorMessage: r.errorMessage,
+    createdByUid: r.createdByUid,
+    createdAt: r.createdAt.toISOString(),
+  }));
+}
+
+export async function deactivateDeviceTokensByIdsSql(ids: string[]): Promise<void> {
+  const clean = Array.from(new Set(ids.map((x) => x.trim()).filter(Boolean)));
+  if (clean.length === 0) return;
+  const hashes = clean.map((t) => hashToken(t));
+  await db
+    .update(userDeviceTokens)
+    .set({ active: false })
+    .where(inArray(userDeviceTokens.tokenHash, hashes));
+}
+
+export async function getSqlBirthdaySnapshot() {
+  const [branchRows, deptRows, dmRows, memberRows, userRows] = await Promise.all([
+    db.select().from(branches),
+    db.select().from(departments),
+    db.select().from(departmentMemberships),
+    db.select().from(members).where(eq(members.status, 'active')),
+    db.select().from(users),
+  ]);
+
+  return {
+    branches: branchRows.map((b) => ({ branchId: b.branchId, name: b.name })),
+    departments: deptRows.map((d) => ({ id: d.departmentId, branchId: d.branchId, name: d.name })),
+    memberships: dmRows.map((dm) => ({
+      memberId: dm.memberId,
+      branchId: dm.branchId,
+      departmentId: dm.departmentId,
+    })),
+    members: memberRows
+      .filter((m) => Boolean(m.dateOfBirth && m.dateOfBirth.trim()))
+      .map((m) => ({
+        id: m.firestoreId || m.memberCode,
+        branchId: m.branchId,
+        firstName: m.firstName,
+        lastName: m.lastName,
+        email: m.email || '',
+        dateOfBirth: m.dateOfBirth,
+        photoURL: m.photoUrl || '',
+        status: m.status,
+      })),
+    users: userRows.map((u) => ({
+      uid: u.uid,
+      displayName: u.displayName || u.email,
+      email: u.email,
+      role: u.role,
+      accountStatus: 'active',
+      branchIds: [] as string[],
+      departmentIds: [] as string[],
+    })),
+  };
+}
+

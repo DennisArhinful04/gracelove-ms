@@ -41,16 +41,18 @@ export class ErrorBoundary extends Component<Props, State> {
     }
 
     return (
-      <div className="min-h-screen bg-[#F5F7F5] flex items-center justify-center p-6">
-        <div className="w-full max-w-lg bg-white border border-[#E2E8E2] rounded-xl p-8 text-center">
+      <div className="min-h-screen bg-[#F5F7F5] dark:bg-[#08100B] flex items-center justify-center p-6">
+        <div className="w-full max-w-lg bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-8 text-center">
           <div className="flex justify-center mb-5">
-            <BrandLogo size="md" />
+            <div className="rounded-xl dark:bg-white/95 dark:px-3 dark:py-1.5">
+              <BrandLogo size="md" />
+            </div>
           </div>
-          <div className="mx-auto mb-4 h-11 w-11 rounded-full bg-[#FEF2F2] text-[#B91C1C] flex items-center justify-center">
+          <div className="mx-auto mb-4 h-11 w-11 rounded-full bg-[#FEF2F2] dark:bg-[#7F1D1D]/35 text-[#B91C1C] dark:text-[#FCA5A5] flex items-center justify-center">
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <h1 className="text-xl font-semibold text-[#172B18]">Something interrupted this view</h1>
-          <p className="mt-2 text-sm text-[#64748B] leading-relaxed break-words">
+          <h1 className="text-xl font-semibold text-[#172B18] dark:text-[#EFF6F1]">Something interrupted this view</h1>
+          <p className="mt-2 text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed break-words">
             {this.state.message}
           </p>
           <div className="mt-6 flex justify-center gap-3">

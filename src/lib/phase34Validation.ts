@@ -166,6 +166,22 @@ export function validateEventForm(values: EventFormValues): FieldErrors<keyof Ev
   if (values.publicationStatus === 'scheduled' && !values.scheduledPublishAt.trim()) {
     errors.scheduledPublishAt = 'Select a scheduled publication date and time.';
   }
+  if (values.googleFormUrl.trim()) {
+    const formUrl = values.googleFormUrl.trim();
+    if (!/^https?:\/\/.+/i.test(formUrl)) {
+      errors.googleFormUrl = 'Google Form URL must start with https://.';
+    }
+  }
+  if (values.googleFormId.trim() && !/^[a-zA-Z0-9_-]{10,120}$/.test(values.googleFormId.trim())) {
+    errors.googleFormId = 'Enter a valid Google Form ID (letters, numbers, - or _).';
+  }
+  if (values.requiresPayment) {
+    if (!values.registrationFeeGHS.trim()) {
+      errors.registrationFeeGHS = 'Enter the registration fee amount in GH₵.';
+    } else if (parsePositiveAmount(values.registrationFeeGHS) === null) {
+      errors.registrationFeeGHS = 'Registration fee must be a valid positive amount in GH₵.';
+    }
+  }
   if (values.description.trim().length > 2000) {
     errors.description = 'Description must not exceed 2,000 characters.';
   }

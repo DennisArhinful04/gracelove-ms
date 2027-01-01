@@ -443,13 +443,13 @@ export function ProfilePhotoUploader({
 
           {uploading && (
             <div className="space-y-1 max-w-xs">
-              <div className="flex items-center justify-between text-[11px] font-medium text-[#06602B]">
+              <div className="flex items-center justify-between text-[11px] font-medium text-[#06602B] dark:text-[#5EE094]">
                 <span>Uploading photo…</span>
                 <span className="tabular-nums">{progress}%</span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-[#ECF4EF] overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-[#ECF4EF] dark:bg-[#183022] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#06602B] transition-all duration-150"
+                  className="h-full rounded-full bg-[#06602B] dark:bg-[#22C55E] transition-all duration-150"
                   style={{ width: `${progress}%` }}
                 />
               </div>
@@ -457,7 +457,7 @@ export function ProfilePhotoUploader({
           )}
 
           {!uploading && hint && (
-            <p className="text-[11px] text-[#64748B]">
+            <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
               {isDeferredMode && hasPhoto
                 ? 'Photo ready — it will upload automatically when you save this member.'
                 : hint}
@@ -469,7 +469,7 @@ export function ProfilePhotoUploader({
       {error && (
         <p
           role="alert"
-          className="text-xs font-medium leading-relaxed break-words text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2"
+          className="text-xs font-medium leading-relaxed break-words text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#7F1D1D]/25 border border-[#FECACA] dark:border-[#F87171]/40 rounded-xl px-3 py-2"
         >
           {error}
         </p>
@@ -511,9 +511,9 @@ export function ProfilePhotoUploader({
       >
         <div className="space-y-5">
           <div className="flex flex-col items-center justify-center gap-3">
-            <div className="relative h-[280px] w-[280px] rounded-full overflow-hidden border-4 border-[#06602B]/20 bg-[#F5F7F5] shadow-inner select-none touch-none">
+            <div className="relative h-[280px] w-[280px] rounded-full overflow-hidden border-4 border-[#06602B]/20 dark:border-[#FEBF29]/35 bg-[#F5F7F5] dark:bg-[#15241B] shadow-inner select-none touch-none">
               {!imageReady ? (
-                <div className="h-full w-full flex items-center justify-center text-[#64748B]">
+                <div className="h-full w-full flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3]">
                   <Loader2 className="h-6 w-6 animate-spin" />
                 </div>
               ) : (
@@ -529,17 +529,17 @@ export function ProfilePhotoUploader({
               )}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-inset ring-white/60"
+                className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-inset ring-white/60 dark:ring-white/25"
               />
             </div>
 
-            <p className="text-[11px] text-[#64748B]">
+            <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
               Drag inside the circle to reposition · Output optimized to 400×400 px
             </p>
           </div>
 
           <div className="flex items-center gap-3 px-1">
-            <ZoomOut className="h-4 w-4 text-[#64748B] shrink-0" />
+            <ZoomOut className="h-4 w-4 text-[#64748B] dark:text-[#9BB0A3] shrink-0" />
             <input
               type="range"
               min={1}
@@ -548,10 +548,10 @@ export function ProfilePhotoUploader({
               value={zoom}
               onChange={(e) => setZoom(Number(e.target.value))}
               aria-label="Zoom level"
-              className="flex-1 accent-[#06602B] cursor-pointer"
+              className="flex-1 accent-[#06602B] dark:accent-[#FEBF29] cursor-pointer"
             />
-            <ZoomIn className="h-4 w-4 text-[#64748B] shrink-0" />
-            <span className="text-xs font-semibold text-[#172B18] tabular-nums w-10 text-right">
+            <ZoomIn className="h-4 w-4 text-[#64748B] dark:text-[#9BB0A3] shrink-0" />
+            <span className="text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] tabular-nums w-10 text-right">
               {zoom.toFixed(1)}×
             </span>
             <button
@@ -559,7 +559,7 @@ export function ProfilePhotoUploader({
               onClick={resetCropState}
               title="Reset crop"
               aria-label="Reset crop"
-              className="h-8 w-8 rounded-full border border-[#E2E8E2] text-[#64748B] hover:text-[#06602B] hover:bg-[#F5F7F5] flex items-center justify-center cursor-pointer"
+              className="h-8 w-8 rounded-full border border-[#E2E8E2] dark:border-[#20372A] text-[#64748B] dark:text-[#9BB0A3] hover:text-[#06602B] dark:hover:text-[#FEBF29] hover:bg-[#F5F7F5] dark:hover:bg-[#182B20] flex items-center justify-center cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>

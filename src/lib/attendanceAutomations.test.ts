@@ -14,16 +14,17 @@ import {
 import { ROLE_DEFINITIONS } from './constants';
 import type { DepartmentMembership, Member, UserProfile } from '../types/chms';
 
-test('normalizeUserRole collapses all legacy/redundant roles cleanly into the 5 canonical roles', () => {
-  assert.equal(ROLE_DEFINITIONS.length, 5);
+test('normalizeUserRole maps legacy roles cleanly and separates super_admin from head_pastor', () => {
+  assert.equal(ROLE_DEFINITIONS.length, 6);
   assert.deepEqual(
     ROLE_DEFINITIONS.map((r) => r.id),
-    ['super_admin', 'branch_pastor', 'financial_secretary', 'general_secretary', 'department_head']
+    ['super_admin', 'head_pastor', 'branch_pastor', 'financial_secretary', 'general_secretary', 'department_head']
   );
 
   assert.equal(normalizeUserRole('super_admin'), 'super_admin');
   assert.equal(normalizeUserRole('head_office_admin'), 'super_admin');
   assert.equal(normalizeUserRole('general_overseer'), 'super_admin');
+  assert.equal(normalizeUserRole('head_pastor'), 'head_pastor');
   assert.equal(normalizeUserRole('branch_pastor'), 'branch_pastor');
   assert.equal(normalizeUserRole('branch_admin'), 'branch_pastor');
   assert.equal(normalizeUserRole('financial_secretary'), 'financial_secretary');

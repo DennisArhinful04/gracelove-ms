@@ -9,7 +9,53 @@
     <meta property="og:description" content="Centralized multi-branch Church Management System website for GraceLove Chapel. Reaping Souls for Christ." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#06602B" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="GraceLove" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" href="/assets/aistudio/glc_logo_with_stroke_fbdd524a.png" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('glc_theme_v1');
+          var theme = saved === 'dark' ? 'dark' : 'light';
+          var root = document.documentElement;
+          if (theme === 'dark') {
+            root.classList.add('dark');
+            root.dataset.theme = 'dark';
+            root.style.colorScheme = 'dark';
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#08100B');
+          } else {
+            root.classList.remove('dark');
+            root.dataset.theme = 'light';
+            root.style.colorScheme = 'light';
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+    <script>
+      window.OneSignalDeferred = window.OneSignalDeferred || [];
+      OneSignalDeferred.push(async function(OneSignal) {
+        if (window.__glcOneSignalInitAppId === "3127aa8e-7262-4195-9dbd-d15d3d6074a3") return;
+        window.__glcOneSignalInitAppId = "3127aa8e-7262-4195-9dbd-d15d3d6074a3";
+        try {
+          await OneSignal.init({
+            appId: "3127aa8e-7262-4195-9dbd-d15d3d6074a3",
+            serviceWorkerPath: "OneSignalSDKWorker.js",
+            serviceWorkerParam: { scope: "/" },
+            notifyButton: { enable: false },
+            allowLocalhostAsSecureOrigin: window.location.hostname === "localhost",
+          });
+        } catch (e) {
+          window.__glcOneSignalInitAppId = undefined;
+        }
+      });
+    </script>
   </head>
   <body>
     <div id="root"></div>

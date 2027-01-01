@@ -55,11 +55,11 @@ export function UserAvatar({
 
   const ringClass =
     ring === 'green'
-      ? 'ring-2 ring-[#06602B]/30'
+      ? 'ring-2 ring-[#06602B]/30 dark:ring-[#5EE094]/40'
       : ring === 'gold'
       ? 'ring-2 ring-[#FEBF29]'
       : ring === 'white'
-      ? 'ring-2 ring-white'
+      ? 'ring-2 ring-white dark:ring-[#101C15]'
       : '';
 
   return (

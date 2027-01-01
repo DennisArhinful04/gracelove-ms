@@ -78,6 +78,29 @@ export const DEPARTMENT_CATEGORIES = [
   'Administration',
 ] as const;
 
+export const NEW_CONVERTS_DEPARTMENT_NAME = 'New Converts';
+export const NEW_CONVERTS_DEPARTMENT_SLUG = 'new-converts';
+
+export function makeNewConvertsDepartmentId(branchId: string): string {
+  return `dept-${branchId.trim()}-${NEW_CONVERTS_DEPARTMENT_SLUG}`;
+}
+
+export function isNewConvertsDepartment(
+  deptOrId: string | { id?: string | null; name?: string | null } | null | undefined
+): boolean {
+  if (!deptOrId) return false;
+  if (typeof deptOrId === 'string') {
+    const clean = deptOrId.trim().toLowerCase();
+    return clean === NEW_CONVERTS_DEPARTMENT_SLUG || /^dept-[a-z0-9_-]+-new-converts$/.test(clean);
+  }
+  const id = (deptOrId.id || '').trim().toLowerCase();
+  const name = (deptOrId.name || '').trim().toLowerCase();
+  return (
+    name === NEW_CONVERTS_DEPARTMENT_NAME.toLowerCase() ||
+    /^dept-[a-z0-9_-]+-new-converts$/.test(id)
+  );
+}
+
 export const EVENT_CATEGORIES = [
   'Sunday Worship',
   'Revival & Conference',

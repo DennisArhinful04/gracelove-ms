@@ -202,6 +202,7 @@
           "type": "string",
           "enum": [
             "super_admin",
+            "head_pastor",
             "branch_pastor",
             "financial_secretary",
             "general_secretary",

@@ -8,10 +8,11 @@ import {
   Clock,
   Eye,
   Lock,
+  Mail,
   Play,
   Plus,
-  RefreshCw,
   Search,
+  Send,
   Settings2,
   Sparkles,
   X,
@@ -29,15 +30,15 @@ import {
 } from '../../lib/birthdayUtils';
 import { ALL_BRANCHES_ID } from '../../lib/constants';
 import { isHQAdmin } from '../../lib/rbac';
-import { cn, formatTimestamp } from '../../lib/utils';
+import { cn } from '../../lib/utils';
 import {
-  fetchBirthdayNotificationLogs,
   fetchBirthdaySettings,
+  fetchNotificationPublicConfig,
   runBirthdayCheckNow,
   saveBirthdaySettings,
+  sendTestBirthdayEmail,
 } from '../../services/birthdayNotificationService';
 import type {
-  BirthdayNotificationLog,
   BirthdaySettings,
   Branch,
   Department,
@@ -47,6 +48,7 @@ import type {
 } from '../../types/chms';
 import { Button } from '../ui/Button';
 import { SaasPageHeader, SoftStatusLabel } from '../ui/SaasPrimitives';
+import { TechnicalDetailsAccordion } from '../ui/TechnicalDetailsAccordion';
 import { UserAvatar } from '../ui/UserAvatar';
 
 type BirthdayTab = 'today' | 'next7' | 'next30' | 'recent' | 'calendar' | 'admin';
@@ -95,28 +97,6 @@ interface EnrichedBirthdayMember {
   isLeapDayBirthday: boolean;
 }
 
-function statusBadgeTone(status: string): 'green' | 'gold' | 'red' | 'slate' {
-  if (status === 'accepted' || status === 'sent') return 'green';
-  if (status === 'submitted' || status === 'in_app_only') return 'gold';
-  if (status === 'failed' || status === 'bounced') return 'red';
-  return 'slate';
-}
-
-function statusLabel(status: string): string {
-  switch (status) {
-    case 'in_app_only':
-      return 'In-app only';
-    case 'submitted':
-      return 'Submitted to FCM';
-    case 'accepted':
-      return 'Accepted';
-    case 'failed':
-      return 'Failed';
-    default:
-      return status;
-  }
-}
-
 export function BirthdaysView({
   profile,
   branches,
@@ -148,42 +128,42 @@ export function BirthdaysView({
   const [draftEnabled, setDraftEnabled] = useState(true);
   const [draftDays, setDraftDays] = useState<number[]>([7, 3, 0]);
   const [newDayInput, setNewDayInput] = useState('');
-  const [draftHour, setDraftHour] = useState(7);
+  const [draftHour, setDraftHour] = useState(6);
   const [draftIncludeAge, setDraftIncludeAge] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [runningCheck, setRunningCheck] = useState(false);
 
-  const [logs, setLogs] = useState<BirthdayNotificationLog[]>([]);
-  const [loadingLogs, setLoadingLogs] = useState(false);
+  const canSendTestEmail =
+    profile.role === 'super_admin' || profile.role === 'head_pastor';
+  const [brevoConfigured, setBrevoConfigured] = useState(false);
+  const [savingEmailToggle, setSavingEmailToggle] = useState(false);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
   useEffect(() => {
     setBranchFilter(selectedBranchId || ALL_BRANCHES_ID);
   }, [selectedBranchId]);
 
-  const loadSettingsAndLogs = useCallback(async () => {
+  const loadSettings = useCallback(async () => {
     if (!canAccessView) return;
-    setLoadingLogs(true);
     try {
-      const [s, l] = await Promise.all([
+      const [s, cfg] = await Promise.all([
         fetchBirthdaySettings(),
-        fetchBirthdayNotificationLogs(branchFilter),
+        fetchNotificationPublicConfig(),
       ]);
       setSettings(s);
       setDraftEnabled(s.enabled);
       setDraftDays(s.reminderDaysBefore);
       setDraftHour(s.sendHourAccra);
       setDraftIncludeAge(s.includeAge);
-      setLogs(l);
+      setBrevoConfigured(Boolean(cfg.brevoConfigured));
     } catch {
       // Quietly keep defaults
-    } finally {
-      setLoadingLogs(false);
     }
-  }, [canAccessView, branchFilter]);
+  }, [canAccessView]);
 
   useEffect(() => {
-    void loadSettingsAndLogs();
-  }, [loadSettingsAndLogs]);
+    void loadSettings();
+  }, [loadSettings]);
 
   const branchNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -353,25 +333,65 @@ export function BirthdaysView({
         memberships,
         users,
       });
-      if (result.created > 0) {
-        toast.success(
-          result.fcmConfigured
-            ? `Generated ${result.created} birthday alert(s) and submitted push notifications.`
-            : `Generated ${result.created} in-app birthday alert(s). Push delivery awaits FCM server configuration.`
-        );
+      if (result.created > 0 || result.emailsSent > 0) {
+        const parts: string[] = [];
+        if (result.created > 0) parts.push(`${result.created} birthday alert(s)`);
+        if (result.emailsSent > 0) parts.push(`${result.emailsSent} birthday email(s) sent`);
+        toast.success(`Completed: ${parts.join(', ')}.`);
       } else if (result.skippedDuplicate > 0) {
-        toast.info(`All ${result.skippedDuplicate} due birthday alert(s) were already sent today (no duplicates created).`);
+        toast.info('Due birthday alerts and emails were already sent today.');
       } else {
-        toast.info('No member birthdays matched today’s configured reminder schedule.');
+        toast.info('No member birthdays matched today’s configured schedule.');
       }
       await Promise.all([
-        loadSettingsAndLogs(),
+        loadSettings(),
         onNotificationsGenerated ? onNotificationsGenerated() : Promise.resolve(),
       ]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Birthday check could not run.');
     } finally {
       setRunningCheck(false);
+    }
+  };
+
+  const handleToggleBirthdayEmails = async (enabled: boolean) => {
+    setSavingEmailToggle(true);
+    const prev = draftEnabled;
+    setDraftEnabled(enabled);
+    try {
+      const saved = await saveBirthdaySettings(profile, {
+        enabled,
+        reminderDaysBefore: draftDays,
+        sendHourAccra: draftHour,
+        includeAge: draftIncludeAge,
+      });
+      setSettings(saved);
+      toast.success(
+        enabled
+          ? 'Automatic birthday emails enabled (6:00 AM Africa/Accra).'
+          : 'Automatic birthday emails paused.'
+      );
+    } catch (err) {
+      setDraftEnabled(prev);
+      toast.error(err instanceof Error ? err.message : 'Failed to update birthday email setting.');
+    } finally {
+      setSavingEmailToggle(false);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setSendingTestEmail(true);
+    try {
+      const res = await sendTestBirthdayEmail();
+      if (res.ok) {
+        toast.success(res.message || 'Test email sent to your inbox.');
+      } else {
+        toast.error(res.message || 'Could not send test email.');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not send test email.');
+    } finally {
+      setSendingTestEmail(false);
     }
   };
 
@@ -401,12 +421,12 @@ export function BirthdaysView({
           title="Birthdays & Celebrations"
           description="Pastoral birthday calendar and automated leader reminders."
         />
-        <div className="bg-white border border-[#E2E8E2] rounded-2xl p-10 text-center space-y-3">
-          <div className="mx-auto h-12 w-12 rounded-2xl bg-[#FFF8E3] text-[#8A6100] flex items-center justify-center">
+        <div className="bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl p-10 text-center space-y-3">
+          <div className="mx-auto h-12 w-12 rounded-2xl bg-[#FFF8E3] dark:bg-[#261E0A] text-[#8A6100] dark:text-[#FEBF29] flex items-center justify-center">
             <Lock className="h-5 w-5" />
           </div>
-          <h2 className="text-base font-semibold text-[#172B18]">Restricted Access</h2>
-          <p className="text-sm text-[#64748B] max-w-md mx-auto">
+          <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">Restricted Access</h2>
+          <p className="text-sm text-[#64748B] dark:text-[#9BB0A3] max-w-md mx-auto">
             Member birthday directories and reminders are restricted to the General Secretary, HQ Administrators, Branch Pastors, and assigned Departmental Heads.
           </p>
         </div>
@@ -454,17 +474,17 @@ export function BirthdaysView({
             'text-left rounded-2xl border p-4 sm:p-5 transition-all cursor-pointer',
             activeTab === 'today'
               ? 'bg-[#06602B] text-white border-[#06602B] shadow-md'
-              : 'bg-white border-[#E2E8E2] hover:border-[#06602B]/35'
+              : 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] border-[#E2E8E2] dark:border-[#20372A] hover:border-[#06602B]/35 dark:hover:border-[#5EE094]/40'
           )}
         >
           <div className="flex items-center justify-between">
-            <span className={cn('text-xs font-medium', activeTab === 'today' ? 'text-white/80' : 'text-[#64748B]')}>
+            <span className={cn('text-xs font-medium', activeTab === 'today' ? 'text-white/80' : 'text-[#64748B] dark:text-[#9BB0A3]')}>
               Today
             </span>
-            <Cake className={cn('h-4 w-4', activeTab === 'today' ? 'text-[#FEBF29]' : 'text-[#06602B]')} />
+            <Cake className={cn('h-4 w-4', activeTab === 'today' ? 'text-[#FEBF29]' : 'text-[#06602B] dark:text-[#5EE094]')} />
           </div>
           <p className="mt-2 text-3xl font-bold tabular-nums">{todayBirthdays.length}</p>
-          <p className={cn('mt-1 text-[11px]', activeTab === 'today' ? 'text-[#FEBF29]' : 'text-[#64748B]')}>
+          <p className={cn('mt-1 text-[11px]', activeTab === 'today' ? 'text-[#FEBF29]' : 'text-[#64748B] dark:text-[#9BB0A3]')}>
             {todayBirthdays.length === 0 ? 'No birthdays today' : 'Send warm wishes'}
           </p>
         </button>
@@ -476,17 +496,17 @@ export function BirthdaysView({
             'text-left rounded-2xl border p-4 sm:p-5 transition-all cursor-pointer',
             activeTab === 'next7'
               ? 'bg-[#06602B] text-white border-[#06602B] shadow-md'
-              : 'bg-white border-[#E2E8E2] hover:border-[#06602B]/35'
+              : 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] border-[#E2E8E2] dark:border-[#20372A] hover:border-[#06602B]/35 dark:hover:border-[#5EE094]/40'
           )}
         >
           <div className="flex items-center justify-between">
-            <span className={cn('text-xs font-medium', activeTab === 'next7' ? 'text-white/80' : 'text-[#64748B]')}>
+            <span className={cn('text-xs font-medium', activeTab === 'next7' ? 'text-white/80' : 'text-[#64748B] dark:text-[#9BB0A3]')}>
               Next 7 Days
             </span>
-            <BellRing className={cn('h-4 w-4', activeTab === 'next7' ? 'text-[#FEBF29]' : 'text-[#8A6100]')} />
+            <BellRing className={cn('h-4 w-4', activeTab === 'next7' ? 'text-[#FEBF29]' : 'text-[#8A6100] dark:text-[#FEBF29]')} />
           </div>
           <p className="mt-2 text-3xl font-bold tabular-nums">{next7Birthdays.length}</p>
-          <p className={cn('mt-1 text-[11px]', activeTab === 'next7' ? 'text-white/80' : 'text-[#64748B]')}>
+          <p className={cn('mt-1 text-[11px]', activeTab === 'next7' ? 'text-white/80' : 'text-[#64748B] dark:text-[#9BB0A3]')}>
             Upcoming week
           </p>
         </button>
@@ -498,17 +518,17 @@ export function BirthdaysView({
             'text-left rounded-2xl border p-4 sm:p-5 transition-all cursor-pointer',
             activeTab === 'next30'
               ? 'bg-[#06602B] text-white border-[#06602B] shadow-md'
-              : 'bg-white border-[#E2E8E2] hover:border-[#06602B]/35'
+              : 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] border-[#E2E8E2] dark:border-[#20372A] hover:border-[#06602B]/35 dark:hover:border-[#5EE094]/40'
           )}
         >
           <div className="flex items-center justify-between">
-            <span className={cn('text-xs font-medium', activeTab === 'next30' ? 'text-white/80' : 'text-[#64748B]')}>
+            <span className={cn('text-xs font-medium', activeTab === 'next30' ? 'text-white/80' : 'text-[#64748B] dark:text-[#9BB0A3]')}>
               Next 30 Days
             </span>
-            <Sparkles className={cn('h-4 w-4', activeTab === 'next30' ? 'text-[#FEBF29]' : 'text-[#06602B]')} />
+            <Sparkles className={cn('h-4 w-4', activeTab === 'next30' ? 'text-[#FEBF29]' : 'text-[#06602B] dark:text-[#5EE094]')} />
           </div>
           <p className="mt-2 text-3xl font-bold tabular-nums">{next30Birthdays.length}</p>
-          <p className={cn('mt-1 text-[11px]', activeTab === 'next30' ? 'text-white/80' : 'text-[#64748B]')}>
+          <p className={cn('mt-1 text-[11px]', activeTab === 'next30' ? 'text-white/80' : 'text-[#64748B] dark:text-[#9BB0A3]')}>
             Plan celebrations ahead
           </p>
         </button>
@@ -520,24 +540,24 @@ export function BirthdaysView({
             'text-left rounded-2xl border p-4 sm:p-5 transition-all cursor-pointer',
             activeTab === 'recent'
               ? 'bg-[#06602B] text-white border-[#06602B] shadow-md'
-              : 'bg-white border-[#E2E8E2] hover:border-[#06602B]/35'
+              : 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] border-[#E2E8E2] dark:border-[#20372A] hover:border-[#06602B]/35 dark:hover:border-[#5EE094]/40'
           )}
         >
           <div className="flex items-center justify-between">
-            <span className={cn('text-xs font-medium', activeTab === 'recent' ? 'text-white/80' : 'text-[#64748B]')}>
+            <span className={cn('text-xs font-medium', activeTab === 'recent' ? 'text-white/80' : 'text-[#64748B] dark:text-[#9BB0A3]')}>
               Recently Celebrated
             </span>
-            <Clock className={cn('h-4 w-4', activeTab === 'recent' ? 'text-[#FEBF29]' : 'text-[#64748B]')} />
+            <Clock className={cn('h-4 w-4', activeTab === 'recent' ? 'text-[#FEBF29]' : 'text-[#64748B] dark:text-[#9BB0A3]')} />
           </div>
           <p className="mt-2 text-3xl font-bold tabular-nums">{recentBirthdays.length}</p>
-          <p className={cn('mt-1 text-[11px]', activeTab === 'recent' ? 'text-white/80' : 'text-[#64748B]')}>
+          <p className={cn('mt-1 text-[11px]', activeTab === 'recent' ? 'text-white/80' : 'text-[#64748B] dark:text-[#9BB0A3]')}>
             Past 30 days
           </p>
         </button>
       </div>
 
       {/* Tabs + Filters Bar */}
-      <div className="bg-white border border-[#E2E8E2] rounded-2xl p-4 space-y-4">
+      <div className="bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
@@ -548,7 +568,7 @@ export function BirthdaysView({
                 { id: 'recent', label: 'Recent' },
                 { id: 'calendar', label: 'Calendar' },
                 ...(canManageBirthdayAutomation
-                  ? [{ id: 'admin', label: 'Schedule & Logs' }]
+                  ? [{ id: 'admin', label: 'Schedule' }]
                   : []),
               ] as Array<{ id: BirthdayTab; label: string }>
             ).map((tab) => (
@@ -560,7 +580,7 @@ export function BirthdaysView({
                   'h-9 px-3.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap',
                   activeTab === tab.id
                     ? 'bg-[#06602B] text-white'
-                    : 'bg-[#F5F7F5] text-[#475569] hover:bg-[#ECF4EF] hover:text-[#06602B]'
+                    : 'bg-[#F5F7F5] dark:bg-[#15241B] text-[#475569] dark:text-[#9BB0A3] hover:bg-[#ECF4EF] dark:hover:bg-[#1E3829] hover:text-[#06602B] dark:hover:text-[#5EE094]'
                 )}
               >
                 {tab.label}
@@ -571,13 +591,13 @@ export function BirthdaysView({
           {activeTab !== 'admin' && (
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
-                <Search className="pointer-events-none h-3.5 w-3.5 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="pointer-events-none h-3.5 w-3.5 text-[#94A3B8] dark:text-[#7D9587] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search member…"
-                  className="h-9 pl-8 pr-3 rounded-full border border-[#E2E8E2] bg-[#FBFCFB] text-xs text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 w-44"
+                  className="h-9 pl-8 pr-3 rounded-full border border-[#E2E8E2] dark:border-[#264232] bg-[#FBFCFB] dark:bg-[#15241B] text-xs text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 w-44"
                 />
               </div>
 
@@ -586,7 +606,7 @@ export function BirthdaysView({
                   value={branchFilter}
                   onChange={(e) => setBranchFilter(e.target.value)}
                   aria-label="Filter by branch"
-                  className="h-9 px-3 rounded-full border border-[#E2E8E2] bg-[#FBFCFB] text-xs font-medium text-[#172B18]"
+                  className="h-9 px-3 rounded-full border border-[#E2E8E2] dark:border-[#264232] bg-[#FBFCFB] dark:bg-[#15241B] text-xs font-medium text-[#172B18] dark:text-[#EFF6F1]"
                 >
                   <option value={ALL_BRANCHES_ID}>All Branches</option>
                   {branches.map((b) => (
@@ -601,7 +621,7 @@ export function BirthdaysView({
                 value={deptFilter}
                 onChange={(e) => setDeptFilter(e.target.value)}
                 aria-label="Filter by department"
-                className="h-9 px-3 rounded-full border border-[#E2E8E2] bg-[#FBFCFB] text-xs font-medium text-[#172B18] max-w-[180px]"
+                className="h-9 px-3 rounded-full border border-[#E2E8E2] dark:border-[#264232] bg-[#FBFCFB] dark:bg-[#15241B] text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] max-w-[180px]"
               >
                 <option value="all">All Departments</option>
                 {availableDepartments.map((d) => (
@@ -618,12 +638,12 @@ export function BirthdaysView({
         {activeTab !== 'calendar' && activeTab !== 'admin' && (
           <div className="pt-1">
             {activeList.length === 0 ? (
-              <div className="py-14 text-center space-y-2 border border-dashed border-[#E2E8E2] rounded-xl bg-[#FBFCFB]">
-                <Cake className="h-8 w-8 mx-auto text-[#94A3B8]" />
-                <p className="text-sm font-semibold text-[#172B18]">
+              <div className="py-14 text-center space-y-2 border border-dashed border-[#E2E8E2] dark:border-[#20372A] rounded-xl bg-[#FBFCFB] dark:bg-[#15241B]">
+                <Cake className="h-8 w-8 mx-auto text-[#94A3B8] dark:text-[#7D9587]" />
+                <p className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                   No birthdays in this window
                 </p>
-                <p className="text-xs text-[#64748B] max-w-sm mx-auto">
+                <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] max-w-sm mx-auto">
                   Ensure member profiles have a Date of Birth recorded so they appear here and trigger leader reminders.
                 </p>
               </div>
@@ -637,8 +657,8 @@ export function BirthdaysView({
                       className={cn(
                         'rounded-2xl border p-4 flex flex-col gap-3 transition-shadow hover:shadow-sm',
                         isToday
-                          ? 'bg-[#FFFDF5] border-[#FEBF29]'
-                          : 'bg-[#FBFCFB] border-[#E2E8E2]'
+                          ? 'bg-[#FFFDF5] border-[#FEBF29] dark:bg-[#231D0E] dark:border-[#78590B]'
+                          : 'bg-[#FBFCFB] border-[#E2E8E2] dark:bg-[#15241B] dark:border-[#20372A]'
                       )}
                     >
                       <div className="flex items-start gap-3">
@@ -650,21 +670,21 @@ export function BirthdaysView({
                           ring={isToday ? 'gold' : 'green'}
                         />
                         <div className="min-w-0 flex-1">
-                          <h3 className="text-sm font-semibold text-[#172B18] truncate">
+                          <h3 className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1] truncate">
                             {item.fullName}
                           </h3>
-                          <p className="text-xs font-medium text-[#06602B] mt-0.5">
+                          <p className="text-xs font-medium text-[#06602B] dark:text-[#5EE094] mt-0.5">
                             {formatBirthdayDisplay(item.member.dateOfBirth, false)}
                             {item.isLeapDayBirthday && (
-                              <span className="text-[#8A6100]"> · Feb 28 in non-leap yrs</span>
+                              <span className="text-[#8A6100] dark:text-[#FEBF29]"> · Feb 28 in non-leap yrs</span>
                             )}
                           </p>
                           {settings.includeAge && item.turningAge > 0 && (
-                            <p className="text-[11px] text-[#64748B] mt-0.5 tabular-nums">
+                            <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3] mt-0.5 tabular-nums">
                               Turning {item.turningAge}
                             </p>
                           )}
-                          <p className="text-[11px] text-[#64748B] truncate mt-1">
+                          <p className="text-[11px] text-[#64748B] dark:text-[#9BB0A3] truncate mt-1">
                             {item.branchName}
                             {item.departmentNames.length > 0
                               ? ` · ${item.departmentNames.join(', ')}`
@@ -673,7 +693,7 @@ export function BirthdaysView({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E2E8E2]/80">
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E2E8E2]/80 dark:border-[#20372A]">
                         <SoftStatusLabel
                           tone={
                             isToday
@@ -695,7 +715,7 @@ export function BirthdaysView({
                         <button
                           type="button"
                           onClick={() => onOpenMemberProfile(item.member.id)}
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#06602B] hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#06602B] dark:text-[#5EE094] hover:underline cursor-pointer"
                         >
                           <Eye className="h-3.5 w-3.5" />
                           <span>View Profile</span>
@@ -714,8 +734,8 @@ export function BirthdaysView({
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <CalendarIcon className="h-4 w-4 text-[#06602B]" />
-                <h2 className="text-base font-semibold text-[#172B18]">
+                <CalendarIcon className="h-4 w-4 text-[#06602B] dark:text-[#5EE094]" />
+                <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                   {MONTH_NAMES[calMonth - 1]} {calYear}
                 </h2>
               </div>
@@ -734,7 +754,7 @@ export function BirthdaysView({
                   type="button"
                   onClick={goPrevMonth}
                   aria-label="Previous month"
-                  className="h-9 w-9 rounded-full border border-[#E2E8E2] bg-white text-[#475569] hover:text-[#06602B] flex items-center justify-center cursor-pointer"
+                  className="h-9 w-9 rounded-full border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-[#475569] dark:text-[#9BB0A3] hover:text-[#06602B] dark:hover:text-[#5EE094] flex items-center justify-center cursor-pointer"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -742,7 +762,7 @@ export function BirthdaysView({
                   type="button"
                   onClick={goNextMonth}
                   aria-label="Next month"
-                  className="h-9 w-9 rounded-full border border-[#E2E8E2] bg-white text-[#475569] hover:text-[#06602B] flex items-center justify-center cursor-pointer"
+                  className="h-9 w-9 rounded-full border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-[#475569] dark:text-[#9BB0A3] hover:text-[#06602B] dark:hover:text-[#5EE094] flex items-center justify-center cursor-pointer"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -755,7 +775,7 @@ export function BirthdaysView({
                   {WEEKDAYS.map((day) => (
                     <div
                       key={day}
-                      className="text-center text-[11px] font-semibold text-[#64748B] py-1.5"
+                      className="text-center text-[11px] font-semibold text-[#64748B] dark:text-[#9BB0A3] py-1.5"
                     >
                       {day}
                     </div>
@@ -770,8 +790,8 @@ export function BirthdaysView({
                         cell.day === null
                           ? 'border-transparent bg-transparent'
                           : cell.isToday
-                          ? 'border-[#FEBF29] bg-[#FFFDF5]'
-                          : 'border-[#E2E8E2] bg-[#FBFCFB]'
+                          ? 'border-[#FEBF29] bg-[#FFFDF5] dark:border-[#78590B] dark:bg-[#231D0E]'
+                          : 'border-[#E2E8E2] bg-[#FBFCFB] dark:border-[#20372A] dark:bg-[#15241B]'
                       )}
                     >
                       {cell.day !== null && (
@@ -781,7 +801,7 @@ export function BirthdaysView({
                               'inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums',
                               cell.isToday
                                 ? 'bg-[#06602B] text-[#FEBF29]'
-                                : 'text-[#475569]'
+                                : 'text-[#475569] dark:text-[#9BB0A3]'
                             )}
                           >
                             {cell.day}
@@ -792,7 +812,7 @@ export function BirthdaysView({
                                 key={entry.memberId}
                                 type="button"
                                 onClick={() => onOpenMemberProfile(entry.memberId)}
-                                className="w-full flex items-center gap-1.5 px-1.5 py-1 rounded-lg bg-white border border-[#E2E8E2] hover:border-[#06602B] text-left transition-colors cursor-pointer"
+                                className="w-full flex items-center gap-1.5 px-1.5 py-1 rounded-lg bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#264232] hover:border-[#06602B] dark:hover:border-[#5EE094] text-left transition-colors cursor-pointer"
                               >
                                 <UserAvatar
                                   src={entry.photoURL}
@@ -800,13 +820,13 @@ export function BirthdaysView({
                                   seed={entry.memberId}
                                   size="xs"
                                 />
-                                <span className="text-[10px] font-semibold text-[#172B18] truncate">
+                                <span className="text-[10px] font-semibold text-[#172B18] dark:text-[#EFF6F1] truncate">
                                   {entry.fullName}
                                 </span>
                               </button>
                             ))}
                             {cell.entries.length > 3 && (
-                              <p className="text-[10px] font-medium text-[#06602B] px-1">
+                              <p className="text-[10px] font-medium text-[#06602B] dark:text-[#5EE094] px-1">
                                 +{cell.entries.length - 3} more
                               </p>
                             )}
@@ -826,17 +846,17 @@ export function BirthdaysView({
           <div className="space-y-6 pt-1">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {/* Schedule Config Card */}
-              <div className="rounded-2xl border border-[#E2E8E2] bg-[#FBFCFB] p-5 space-y-4">
+              <div className="rounded-2xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#FBFCFB] dark:bg-[#15241B] p-5 space-y-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-semibold text-[#172B18]">
+                    <h3 className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                       Automated Reminder Schedule
                     </h3>
-                    <p className="text-xs text-[#64748B] mt-0.5">
+                    <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5">
                       Runs in Africa/Accra (GMT+0) time and notifies the General Secretary plus each member’s Departmental Head(s).
                     </p>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#172B18] shrink-0 cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] shrink-0 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={draftEnabled}
@@ -849,21 +869,21 @@ export function BirthdaysView({
 
                 {/* Day Offsets */}
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[#172B18]">
+                  <p className="text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                     Reminder Intervals (days before birthday)
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     {draftDays.map((d) => (
                       <span
                         key={d}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECF4EF] text-[#06602B] text-xs font-semibold border border-[#C9E2D2]"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ECF4EF] dark:bg-[#172B1F] text-[#06602B] dark:text-[#5EE094] text-xs font-semibold border border-[#C9E2D2] dark:border-[#264232]"
                       >
                         <span>{d === 0 ? 'Day of birthday' : `${d} day${d === 1 ? '' : 's'} before`}</span>
                         <button
                           type="button"
                           onClick={() => handleRemoveDayOffset(d)}
                           aria-label={`Remove ${d} day reminder`}
-                          className="text-[#06602B]/70 hover:text-[#B91C1C] cursor-pointer"
+                          className="text-[#06602B]/70 dark:text-[#5EE094]/80 hover:text-[#B91C1C] dark:hover:text-[#FCA5A5] cursor-pointer"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -878,7 +898,7 @@ export function BirthdaysView({
                       value={newDayInput}
                       onChange={(e) => setNewDayInput(e.target.value)}
                       placeholder="0–30 days"
-                      className="h-9 px-3 rounded-lg border border-[#E2E8E2] bg-white text-xs text-[#172B18] w-28"
+                      className="h-9 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-xs text-[#172B18] dark:text-[#EFF6F1] w-28"
                     />
                     <Button variant="outline" size="sm" onClick={handleAddDayOffset}>
                       <Plus className="h-3.5 w-3.5" />
@@ -892,7 +912,7 @@ export function BirthdaysView({
                   <div>
                     <label
                       htmlFor="bday-send-hour"
-                      className="block text-xs font-semibold text-[#172B18] mb-1"
+                      className="block text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] mb-1"
                     >
                       Daily Dispatch Hour (GMT)
                     </label>
@@ -900,7 +920,7 @@ export function BirthdaysView({
                       id="bday-send-hour"
                       value={draftHour}
                       onChange={(e) => setDraftHour(Number(e.target.value))}
-                      className="w-full h-9 px-3 rounded-lg border border-[#E2E8E2] bg-white text-xs font-medium text-[#172B18]"
+                      className="w-full h-9 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-xs font-medium text-[#172B18] dark:text-[#EFF6F1]"
                     >
                       {Array.from({ length: 24 }, (_, hr) => (
                         <option key={hr} value={hr}>
@@ -911,7 +931,7 @@ export function BirthdaysView({
                   </div>
 
                   <div className="flex items-end">
-                    <label className="flex items-start gap-2.5 text-xs text-[#172B18] cursor-pointer pb-1">
+                    <label className="flex items-start gap-2.5 text-xs text-[#172B18] dark:text-[#EFF6F1] cursor-pointer pb-1">
                       <input
                         type="checkbox"
                         checked={draftIncludeAge}
@@ -920,7 +940,7 @@ export function BirthdaysView({
                       />
                       <span>
                         <span className="font-semibold block">Include member age</span>
-                        <span className="text-[11px] text-[#64748B]">
+                        <span className="text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
                           Off by default for member privacy
                         </span>
                       </span>
@@ -949,108 +969,78 @@ export function BirthdaysView({
                 </div>
               </div>
 
-              {/* Dynamic Routing Explainer */}
-              <div className="rounded-2xl border border-[#E2E8E2] bg-white p-5 space-y-3">
-                <h3 className="text-sm font-semibold text-[#172B18]">
-                  Dynamic Recipient Routing & Delivery
-                </h3>
-                <ul className="space-y-2 text-xs text-[#475569] leading-relaxed">
-                  <li>
-                    <strong className="text-[#172B18]">General Secretary:</strong> Receives reminders for all active members in their authorized branch scope.
-                  </li>
-                  <li>
-                    <strong className="text-[#172B18]">Departmental Heads:</strong> Receive reminders strictly for members assigned to their department(s) in the same branch.
-                  </li>
-                  <li>
-                    <strong className="text-[#172B18]">Deduplication:</strong> Leaders heading multiple departments of the same member receive one single alert per milestone.
-                  </li>
-                  <li>
-                    <strong className="text-[#172B18]">Leap Years & Year Rollover:</strong> Feb 29 birthdays are observed on Feb 28 in non-leap years; early January reminders fire cleanly in late December.
-                  </li>
-                  <li>
-                    <strong className="text-[#172B18]">Delivery Honesty:</strong> In-app alerts are marked <span className="font-semibold">In-app only</span> until Firebase Cloud Messaging server credentials are configured for background device push.
-                  </li>
-                </ul>
+              {/* Automated Birthday Emails (Brevo) Card */}
+              <div className="rounded-2xl border border-[#E2E8E2] dark:border-[#20372A] bg-white dark:bg-[#101C15] p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Mail className="h-5 w-5 text-[#06602B] dark:text-[#5EE094] shrink-0 mt-0.5" />
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">
+                        Automated Birthday Emails
+                      </h3>
+                      <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5">
+                        Sends a branded GraceLove Chapel birthday greeting every day at 6:00 AM Africa/Accra to celebrating members with an email on file.
+                      </p>
+                    </div>
+                  </div>
+                  <SoftStatusLabel tone={brevoConfigured ? 'green' : 'slate'}>
+                    {brevoConfigured ? 'Connected' : 'Not Configured'}
+                  </SoftStatusLabel>
+                </div>
+
+                <div className="rounded-xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#FBFCFB] dark:bg-[#15241B] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2.5 text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] cursor-pointer">
+                    <span className="relative inline-flex items-center shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={draftEnabled}
+                        disabled={savingEmailToggle}
+                        onChange={(e) => void handleToggleBirthdayEmails(e.target.checked)}
+                        className="sr-only peer"
+                        aria-label="Enable automatic birthday emails"
+                      />
+                      <span className="w-9 h-5 bg-[#CDD7CD] dark:bg-[#264232] rounded-full peer peer-checked:bg-[#06602B] after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:after:translate-x-4" />
+                    </span>
+                    <span>
+                      {draftEnabled ? 'Automatic emails enabled' : 'Automatic emails paused'}
+                    </span>
+                  </label>
+
+                  {canSendTestEmail && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      loading={sendingTestEmail}
+                      disabled={!brevoConfigured}
+                      onClick={() => void handleSendTestEmail()}
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Send Test Email</span>
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* Delivery Ledger */}
-            <div className="rounded-2xl border border-[#E2E8E2] bg-white overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#E2E8E2] bg-[#F8FAF8] flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#172B18]">
-                    Birthday Notification Ledger
-                  </h3>
-                  <p className="text-[11px] text-[#64748B]">
-                    Idempotent record of generated birthday alerts and delivery status.
-                  </p>
+            <TechnicalDetailsAccordion profile={profile}>
+              <div className="text-xs text-[#64748B] dark:text-[#9BB0A3] space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span>
+                    Automated birthday cron endpoint:{' '}
+                    <code className="px-2 py-0.5 rounded bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#264232] text-[#172B18] dark:text-[#EFF6F1] font-mono">
+                      POST /api/cron/birthdays
+                    </code>
+                  </span>
+                  <span>
+                    Protected by <strong className="text-[#172B18] dark:text-[#EFF6F1]">CRON_SECRET</strong>
+                  </span>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={loadingLogs}
-                  onClick={() => void loadSettingsAndLogs()}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Refresh</span>
-                </Button>
+                <p className="text-[11px]">
+                  Daily check executes at <strong className="text-[#172B18] dark:text-[#EFF6F1]">6:00 AM Africa/Accra</strong> using{' '}
+                  <code>BREVO_API_KEY</code>, <code>BREVO_SENDER_EMAIL</code>, and <code>BREVO_SENDER_NAME</code>.
+                </p>
               </div>
-
-              {logs.length === 0 ? (
-                <div className="px-5 py-10 text-center text-xs text-[#64748B]">
-                  No birthday notifications have been generated yet.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#FBFCFB] text-[#64748B] border-b border-[#E2E8E2]">
-                      <tr>
-                        <th className="py-2.5 px-4 font-semibold">Member</th>
-                        <th className="py-2.5 px-4 font-semibold">Recipient</th>
-                        <th className="py-2.5 px-4 font-semibold">Milestone</th>
-                        <th className="py-2.5 px-4 font-semibold">Channel</th>
-                        <th className="py-2.5 px-4 font-semibold">Status</th>
-                        <th className="py-2.5 px-4 font-semibold">Timestamp</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E2E8E2]">
-                      {logs.slice(0, 60).map((log) => (
-                        <tr key={log.id || log.idempotencyKey} className="hover:bg-[#FBFCFB]">
-                          <td className="py-2.5 px-4 font-semibold text-[#172B18] whitespace-nowrap">
-                            {log.memberName}
-                            <div className="text-[11px] font-normal text-[#64748B]">
-                              {log.departmentNames?.length ? log.departmentNames.join(', ') : 'General Congregation'}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-4 whitespace-nowrap">
-                            <span className="font-medium text-[#172B18]">{log.recipientName}</span>
-                            <div className="text-[11px] text-[#64748B] capitalize">
-                              {log.recipientRole.replace('_', ' ')}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-4 whitespace-nowrap text-[#475569]">
-                            {log.notificationType === 'birthday_today'
-                              ? 'Day of birthday'
-                              : log.notificationType.replace('upcoming_', '') + ' before'}
-                          </td>
-                          <td className="py-2.5 px-4 whitespace-nowrap uppercase text-[11px] text-[#64748B]">
-                            {log.channel.replace('_', ' ')}
-                          </td>
-                          <td className="py-2.5 px-4 whitespace-nowrap">
-                            <SoftStatusLabel tone={statusBadgeTone(log.deliveryStatus)}>
-                              {statusLabel(log.deliveryStatus)}
-                            </SoftStatusLabel>
-                          </td>
-                          <td className="py-2.5 px-4 whitespace-nowrap text-[#64748B] tabular-nums">
-                            {formatTimestamp(log.sentAt || log.scheduledDate)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
+            </TechnicalDetailsAccordion>
           </div>
         )}
       </div>

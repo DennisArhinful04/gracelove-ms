@@ -28,7 +28,7 @@ export function BrandLogo({ src, size = 'md', className }: BrandLogoProps) {
     return (
       <span
         className={cn(
-          'inline-flex items-center font-bold tracking-tight text-[#06602B] whitespace-nowrap',
+          'inline-flex items-center font-bold tracking-tight text-[#06602B] dark:text-[#5EE094] whitespace-nowrap',
           size === 'xs' || size === 'sm' ? 'text-base' : 'text-xl',
           className
         )}
@@ -39,7 +39,13 @@ export function BrandLogo({ src, size = 'md', className }: BrandLogoProps) {
   }
 
   return (
-    <span className={cn('glc-logo-frame shrink-0 select-none', sizeMap[size], className)}>
+    <span
+      className={cn(
+        'glc-logo-frame shrink-0 select-none dark:bg-white/95 dark:rounded-xl dark:px-2',
+        sizeMap[size],
+        className
+      )}
+    >
       <img
         src={resolvedSrc}
         alt={`${CHURCH_NAME} official logo`}

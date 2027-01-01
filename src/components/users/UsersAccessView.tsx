@@ -254,25 +254,25 @@ export function UsersAccessView({
     return (
       <div className="space-y-5">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#172B18]">
+          <h1 className="text-2xl font-bold tracking-tight text-[#172B18] dark:text-[#EFF6F1]">
             Users & Access
           </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
+          <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
             Role-based access control and multi-branch permissions.
           </p>
         </div>
 
-        <div className="bg-white border border-[#E2E8E2] rounded-xl p-10 text-center max-w-2xl">
-          <div className="mx-auto mb-3 h-11 w-11 rounded-full bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+        <div className="bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-10 text-center max-w-2xl">
+          <div className="mx-auto mb-3 h-11 w-11 rounded-full bg-[#ECF4EF] dark:bg-[#172B1F] text-[#06602B] dark:text-[#5EE094] flex items-center justify-center">
             <Shield className="h-5 w-5" />
           </div>
-          <h2 className="text-base font-semibold text-[#172B18]">
-            Restricted to Head Pastors &amp; Branch Pastors
+          <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
+            Restricted to Super Administrators &amp; Branch Pastors
           </h2>
-          <p className="mt-1.5 text-sm text-[#64748B] leading-relaxed">
+          <p className="mt-1.5 text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">
             In accordance with branch isolation and Ghana’s Data Protection Act, 2012 (Act 843),
-            user directory records and permission assignments are restricted to Head Pastors
-            (Global Admins) and Branch Pastors managing local roles within their assigned branch.
+            user directory records and permission assignments are restricted to Super Administrators
+            and Branch Pastors managing local roles within their assigned branch.
           </p>
         </div>
       </div>
@@ -308,7 +308,7 @@ export function UsersAccessView({
       />
 
       {/* Status Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E8E2] pb-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E8E2] dark:border-[#20372A] pb-2">
         {tabs.map((t) => {
           const active = statusTab === t.id;
           return (
@@ -319,7 +319,7 @@ export function UsersAccessView({
               className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 active
                   ? 'bg-[#06602B] text-white'
-                  : 'bg-white border border-[#E2E8E2] text-[#172B18] hover:bg-[#F5F7F5]'
+                  : 'bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#264232] text-[#172B18] dark:text-[#EFF6F1] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B]'
               }`}
             >
               <span>{t.label}</span>
@@ -328,8 +328,8 @@ export function UsersAccessView({
                   active
                     ? 'bg-white/20 text-white'
                     : t.highlight
-                    ? 'bg-[#FFF8E3] text-[#8A6100]'
-                    : 'bg-[#F5F7F5] text-[#64748B]'
+                    ? 'bg-[#FFF8E3] dark:bg-[#261E0A] text-[#8A6100] dark:text-[#FEBF29]'
+                    : 'bg-[#F5F7F5] dark:bg-[#15241B] text-[#64748B] dark:text-[#9BB0A3]'
                 }`}
               >
                 {t.count}
@@ -344,16 +344,16 @@ export function UsersAccessView({
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2, 3].map((n) => (
-              <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />
+              <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
             ))}
           </div>
         ) : filteredUsers.length === 0 ? (
           <div className="p-10 text-center">
-            <Users className="h-6 w-6 text-[#64748B] mx-auto mb-2" />
-            <p className="text-sm font-medium text-[#172B18]">
+            <Users className="h-6 w-6 text-[#64748B] dark:text-[#9BB0A3] mx-auto mb-2" />
+            <p className="text-sm font-medium text-[#172B18] dark:text-[#EFF6F1]">
               No {statusTab} accounts found
             </p>
-            <p className="mt-1 text-xs text-[#64748B]">
+            <p className="mt-1 text-xs text-[#64748B] dark:text-[#9BB0A3]">
               {statusTab === 'pending'
                 ? 'New users who sign in will appear here awaiting your approval.'
                 : 'Accounts moved to this status will be listed here.'}
@@ -363,7 +363,7 @@ export function UsersAccessView({
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                   <th className="px-5 py-3.5">User</th>
                   <th className="px-4 py-3.5">Role</th>
                   <th className="px-4 py-3.5">Assigned Branches</th>
@@ -371,7 +371,7 @@ export function UsersAccessView({
                   <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8E2]">
+              <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                 {filteredUsers.map((u) => {
                   const roleDef = ROLE_MAP[u.role];
                   const isHqRole = roleDef?.scope === 'Headquarters';
@@ -397,7 +397,7 @@ export function UsersAccessView({
                       : formatTimestamp(u.createdAt) || '—';
 
                   return (
-                    <tr key={u.uid} className="hover:bg-[#F5F7F5]/65">
+                    <tr key={u.uid} className="hover:bg-[#F5F7F5]/65 dark:hover:bg-[#15241B]/70">
                       <td className="px-5 py-4">
                         <div className="flex items-center gap-3 min-w-[200px]">
                           <UserAvatar
@@ -407,26 +407,26 @@ export function UsersAccessView({
                             size="sm"
                           />
                           <div className="min-w-0">
-                            <p className="font-semibold text-[#172B18] truncate">
+                            <p className="font-semibold text-[#172B18] dark:text-[#EFF6F1] truncate">
                               {u.displayName}
                               {isSelf ? ' (You)' : ''}
                             </p>
-                            <p className="text-xs text-[#64748B] truncate">{u.email}</p>
+                            <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] truncate">{u.email}</p>
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-4 text-[#172B18] whitespace-nowrap">
+                      <td className="px-4 py-4 text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">
                         {roleDef?.label || u.role}
                       </td>
-                      <td className="px-4 py-4 text-xs text-[#64748B] max-w-xs truncate">
+                      <td className="px-4 py-4 text-xs text-[#64748B] dark:text-[#9BB0A3] max-w-xs truncate">
                         {assignedLabels}
                       </td>
-                      <td className="px-4 py-4 text-xs text-[#64748B] max-w-[220px] truncate" title={detailText}>
+                      <td className="px-4 py-4 text-xs text-[#64748B] dark:text-[#9BB0A3] max-w-[220px] truncate" title={detailText}>
                         {detailText}
                       </td>
                       <td className="px-5 py-4 text-right whitespace-nowrap">
                         {!canAct ? (
-                          <span className="text-[11px] font-medium text-[#64748B]">
+                          <span className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">
                             {isSelf ? 'Your account' : 'HQ Managed'}
                           </span>
                         ) : u.accountStatus === 'pending' ? (
@@ -444,7 +444,7 @@ export function UsersAccessView({
                               size="sm"
                               onClick={() => openDecisionModal(u, 'reject')}
                             >
-                              <XCircle className="h-3.5 w-3.5 text-[#B91C1C]" />
+                              <XCircle className="h-3.5 w-3.5 text-[#B91C1C] dark:text-[#FCA5A5]" />
                               Reject
                             </Button>
                           </div>
@@ -458,7 +458,7 @@ export function UsersAccessView({
                               size="sm"
                               onClick={() => openDecisionModal(u, 'suspend')}
                             >
-                              <ShieldBan className="h-3.5 w-3.5 text-[#B91C1C]" />
+                              <ShieldBan className="h-3.5 w-3.5 text-[#B91C1C] dark:text-[#FCA5A5]" />
                               Suspend
                             </Button>
                           </div>
@@ -486,23 +486,23 @@ export function UsersAccessView({
 
       {/* Role Reference Directory */}
       <section className="glc-card p-6">
-        <h2 className="text-base font-semibold text-[#172B18]">
+        <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
           Default Role Matrix
         </h2>
-        <p className="mt-1 text-xs text-[#64748B]">
+        <p className="mt-1 text-xs text-[#64748B] dark:text-[#9BB0A3]">
           Role permissions and pending-user locks are enforced by Cloud Firestore Security Rules and backend verification—not merely hidden in the interface.
         </p>
 
         <div className="mt-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-4">
           {ROLE_DEFINITIONS.map((r) => (
-            <div key={r.id} className="pb-3 border-b border-[#E2E8E2]">
+            <div key={r.id} className="pb-3 border-b border-[#E2E8E2] dark:border-[#20372A]">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-[#172B18]">{r.label}</p>
-                <span className="text-[11px] font-medium text-[#06602B]">
+                <p className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">{r.label}</p>
+                <span className="text-[11px] font-medium text-[#06602B] dark:text-[#5EE094]">
                   {r.scope}
                 </span>
               </div>
-              <p className="mt-1 text-xs text-[#64748B] leading-relaxed">
+              <p className="mt-1 text-xs text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">
                 {r.description}
               </p>
             </div>
@@ -540,8 +540,8 @@ export function UsersAccessView({
       >
         <div className="space-y-6">
           {editingUser && (hq || editingUser.uid === profile.uid) && (
-            <div className="rounded-xl border border-[#E2E8E2] bg-[#FBFCFB] p-4">
-              <p className="text-xs font-semibold text-[#172B18] mb-3">
+            <div className="rounded-xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#FBFCFB] dark:bg-[#15241B] p-4">
+              <p className="text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] mb-3">
                 Account Photograph
               </p>
               <ProfilePhotoUploader
@@ -582,14 +582,14 @@ export function UsersAccessView({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="user-role-select" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="user-role-select" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Assigned Role
               </label>
               <select
                 id="user-role-select"
                 value={role}
                 onChange={(e) => handleRoleChange(e.target.value as UserRole)}
-                className="w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                className="w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
               >
                 {assignableRoleDefs.map((r) => (
                   <option key={r.id} value={r.id}>
@@ -600,14 +600,14 @@ export function UsersAccessView({
             </div>
 
             <div>
-              <label htmlFor="user-status-select" className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label htmlFor="user-status-select" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Account Status
               </label>
               <select
                 id="user-status-select"
                 value={accountStatus}
                 onChange={(e) => setAccountStatus(e.target.value as AccountStatus)}
-                className="w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+                className="w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
               >
                 <option value="approved">Approved</option>
                 <option value="active">Active (Legacy Approved)</option>
@@ -619,15 +619,15 @@ export function UsersAccessView({
           </div>
 
           <div>
-            <p className="text-xs font-medium text-[#172B18] mb-2">
+            <p className="text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-2">
               Authorized Branches
             </p>
             {ROLE_MAP[role]?.scope === 'Headquarters' ? (
-              <p className="text-xs text-[#64748B] bg-[#F5F7F5] border border-[#E2E8E2] rounded-lg px-3.5 py-2.5">
+              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-lg px-3.5 py-2.5">
                 Headquarters roles automatically have oversight across all existing and newly created branches.
               </p>
             ) : manageableBranches.length === 0 ? (
-              <p className="text-xs text-[#64748B]">No branches available in your scope.</p>
+              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">No branches available in your scope.</p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {manageableBranches.map((branch) => {
@@ -637,8 +637,8 @@ export function UsersAccessView({
                       key={branch.branchId}
                       className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg border text-sm cursor-pointer transition-colors ${
                         checked
-                          ? 'border-[#06602B] bg-[#ECF4EF] text-[#172B18]'
-                          : 'border-[#E2E8E2] bg-white text-[#172B18] hover:bg-[#F5F7F5]'
+                          ? 'border-[#06602B] dark:border-[#5EE094] bg-[#ECF4EF] dark:bg-[#172B1F] text-[#172B18] dark:text-[#EFF6F1]'
+                          : 'border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B]'
                       }`}
                     >
                       <input
@@ -649,7 +649,7 @@ export function UsersAccessView({
                         className="h-4 w-4 accent-[#06602B]"
                       />
                       <span className="truncate font-medium">{branch.name}</span>
-                      <span className="ml-auto text-xs text-[#64748B] tabular-nums shrink-0">
+                      <span className="ml-auto text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums shrink-0">
                         {branch.code}
                       </span>
                     </label>
@@ -660,7 +660,7 @@ export function UsersAccessView({
             {ROLE_MAP[role]?.scope === 'Branch' &&
               isApprovedStatus(accountStatus) &&
               branchIds.length === 0 && (
-                <p className="mt-2 text-xs text-[#8A6100]">
+                <p className="mt-2 text-xs text-[#8A6100] dark:text-[#FEBF29]">
                   Warning: This approved branch-scoped role has no assigned branches and will see an empty workspace until at least one branch is selected.
                 </p>
               )}
@@ -668,11 +668,11 @@ export function UsersAccessView({
 
           {role === 'department_head' && (
             <div>
-              <p className="text-xs font-medium text-[#172B18] mb-2">
+              <p className="text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-2">
                 Assigned Departments (Department Leader scope)
               </p>
               {departments.filter((d) => branchIds.length === 0 || branchIds.includes(d.branchId)).length === 0 ? (
-                <p className="text-xs text-[#64748B] bg-[#F5F7F5] border border-[#E2E8E2] rounded-lg px-3.5 py-2.5">
+                <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-lg px-3.5 py-2.5">
                   No departments created in the selected branch yet.
                 </p>
               ) : (
@@ -687,8 +687,8 @@ export function UsersAccessView({
                           key={dept.id}
                           className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-sm cursor-pointer transition-colors ${
                             checked
-                              ? 'border-[#06602B] bg-[#ECF4EF] text-[#172B18]'
-                              : 'border-[#E2E8E2] bg-white text-[#172B18] hover:bg-[#F5F7F5]'
+                              ? 'border-[#06602B] dark:border-[#5EE094] bg-[#ECF4EF] dark:bg-[#172B1F] text-[#172B18] dark:text-[#EFF6F1]'
+                              : 'border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B]'
                           }`}
                         >
                           <input
@@ -699,7 +699,7 @@ export function UsersAccessView({
                           />
                           <span className="truncate font-medium">{dept.name}</span>
                           {deptBranch && (
-                            <span className="ml-auto text-[11px] text-[#64748B] shrink-0">
+                            <span className="ml-auto text-[11px] text-[#64748B] dark:text-[#9BB0A3] shrink-0">
                               {deptBranch}
                             </span>
                           )}
@@ -712,14 +712,14 @@ export function UsersAccessView({
           )}
 
           <div>
-            <p className="text-xs font-medium text-[#172B18] mb-2">
+            <p className="text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-2">
               Granular Permissions
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {PERMISSION_LABELS.filter((item) => hq || item.key !== 'canArchive').map((item) => (
                 <label
                   key={item.key}
-                  className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] cursor-pointer hover:bg-[#F5F7F5]"
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] cursor-pointer hover:bg-[#F5F7F5] dark:hover:bg-[#15241B]"
                 >
                   <input
                     type="checkbox"
@@ -768,13 +768,13 @@ export function UsersAccessView({
         }
       >
         <div className="space-y-3">
-          <p className="text-xs text-[#64748B] leading-relaxed">
+          <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">
             {decisionType === 'reject'
               ? 'This user will remain blocked from accessing any church records or modules and will see the rejection notice below when signed in.'
               : 'This user will immediately lose access to all church records and modules until restored by an administrator.'}
           </p>
           <div>
-            <label htmlFor="decision-reason-input" className="block text-xs font-medium text-[#172B18] mb-1.5">
+            <label htmlFor="decision-reason-input" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
               Reason (optional, shown to user)
             </label>
             <textarea
@@ -788,7 +788,7 @@ export function UsersAccessView({
                   : 'e.g., Role transition — contact your Branch Pastor for updated access.'
               }
               maxLength={260}
-              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-xs text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]"
+              className="w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-xs text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]"
             />
           </div>
         </div>

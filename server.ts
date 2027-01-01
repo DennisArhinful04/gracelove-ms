@@ -23,6 +23,18 @@ import {
   formatImageKitFileIdentifier,
 } from './src/lib/avatarUtils';
 import {
+  parseVapidConfig,
+  sendWebPushNotification,
+} from './src/lib/webPushServer.ts';
+import {
+  buildBirthdayAlertContent,
+  getPublicOneSignalConfig,
+  isCategoryAllowedForRole,
+  parseOneSignalConfig,
+  sendOneSignalNotification,
+  type NotificationCategory,
+} from './src/lib/onesignalServer.ts';
+import {
   BREVO_ACCOUNT_ENDPOINT,
   BREVO_FREE_DAILY_LIMIT,
   BREVO_SENDERS_ENDPOINT,
@@ -68,6 +80,13 @@ import {
   resolveBirthdayRecipients,
 } from './src/lib/birthdayUtils';
 import {
+  buildBirthdayEmailContent,
+  getPublicBrevoStatus,
+  isValidEmailAddress,
+  parseBrevoConfig,
+  sendBrevoEmail,
+} from './src/lib/brevoServer';
+import {
   deactivateDeviceTokenSql,
   findBirthdayLogByKeySql,
   getAllDisabledBirthdayRecipientUidsSql,
@@ -76,6 +95,10 @@ import {
   listBirthdayLogsSql,
   listUserDeviceTokensSql,
   upsertBirthdayLogSql,
+  deactivateDeviceTokensByIdsSql,
+  getSqlBirthdaySnapshot,
+  insertPushNotificationLogSql,
+  listPushNotificationLogsSql,
   upsertBirthdaySettingsSql,
   upsertUserDeviceTokenSql,
   upsertUserNotificationPreferencesSql,
@@ -106,6 +129,7 @@ import {
   upsertScheduledEmailSql,
 } from './src/db/qrAndEmails.ts';
 import {
+  ALL_ACTIVE_ROLES,
   authorizeCommunicationDispatch,
   authorizeDepartmentAccess,
   authorizeProfilePhotoMutation,
@@ -143,13 +167,54 @@ import {
   canViewMemberFinancialCommitment,
   validateDepartmentReportInput,
 } from './src/lib/growthPipelineUtils.ts';
+import {
+  checkAdminAccessRateLimit,
+  clearAdminAccessFailure,
+  countActiveAdminSessionsSql,
+  createAdminSessionSql,
+  getAdminAccessConfigSql,
+  getAdminAccessPanelDataSql,
+  getValidAdminSessionSql,
+  listAdminAccessAuditLogsSql,
+  logAdminAccessAuditSql,
+  recordAdminAccessFailure,
+  revokeAdminSessionByTokenSql,
+  revokeAllAdminSessionsSql,
+  updateAdminAccessSettingsSql,
+  verifyAdminAccessPassword,
+} from './src/db/adminAccess.ts';
+import {
+  clampSessionDurationMinutes,
+  isRoleBypassingAdminAccess,
+  isRoleEligibleForAdminAccess,
+  normalizeEmailAddress,
+  sanitizeEligibleRoles,
+  sanitizeEnabledSections,
+  validateNewAdminPassword,
+} from './src/lib/adminAccessUtils.ts';
 import { isDefaultBranch } from './src/lib/branchUtils.ts';
+import {
+  createOrImportRegistrationsSql,
+  deleteEventRegistrationSql,
+  getEventRegistrationByIdSql,
+  listEventRegistrationSummariesSql,
+  listEventRegistrationsSql,
+  updateEventRegistrationSql,
+  upsertGoogleFormResponsesSql,
+} from './src/db/eventRegistrations.ts';
+import {
+  inferPaymentStatusFromText,
+  isValidGoogleFormId,
+} from './src/lib/googleFormsUtils.ts';
 import type {
   CampaignType,
   Church,
   ChurchEvent,
   EmailProviderStatus,
   EmailRecurrence,
+  EventPaymentStatus,
+  EventRegistrationAnswer,
+  EventVerificationStatus,
 } from './src/types/chms';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -4576,8 +4641,363 @@ export function createApp() {
   app.post('/api/cron/attendance-automations', handleAttendanceAutomationCron);
 
   // ------------------------------------------------------------------
-  // 12. Automated Member Birthday Notifications & FCM Device Tokens
+  // 12. Automated Member Birthday Notifications & OneSignal Web Push
   // ------------------------------------------------------------------
+  const resolveServerAppUrl = () =>
+    (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || '').trim().replace(/\/+$/, '');
+
+  async function executeBirthdayRun(args: {
+    actorUid: string;
+    caller?: CallerContext | null;
+    referenceDateIso?: string;
+    snapshot?: {
+      members: Array<{
+        id: string;
+        branchId: string;
+        firstName: string;
+        lastName: string;
+        email?: string;
+        dateOfBirth?: string;
+        photoURL?: string;
+        status: string;
+      }>;
+      branches: Array<{ branchId: string; name: string }>;
+      departments: Array<{ id: string; branchId: string; name: string }>;
+      memberships: Array<{ memberId: string; branchId: string; departmentId: string }>;
+      users: Array<{
+        uid: string;
+        displayName: string;
+        email: string;
+        role: string;
+        accountStatus: string;
+        branchIds?: string[];
+        departmentIds?: string[];
+        notificationPreferences?: { birthdayRemindersEnabled?: boolean };
+      }>;
+    };
+  }) {
+    const settings = await getBirthdaySettingsSql();
+    const osCfg = parseOneSignalConfig(process.env);
+    const brevoCfg = parseBrevoConfig(process.env);
+    if (!settings.enabled) {
+      return {
+        ok: true,
+        checkedMembers: 0,
+        created: 0,
+        pushSent: 0,
+        emailsSent: 0,
+        skippedDuplicate: 0,
+        failed: 0,
+        onesignalConfigured: osCfg.configured,
+        brevoConfigured: brevoCfg.configured,
+        fcmConfigured: false,
+        inAppNotifications: [] as Array<{
+          docId: string;
+          branchId: string;
+          memberId: string;
+          recipientUid: string;
+          title: string;
+          message: string;
+          imageUrl?: string;
+        }>,
+        message: 'Birthday reminders are currently paused in settings.',
+      };
+    }
+
+    const refDate =
+      args.referenceDateIso && !Number.isNaN(Date.parse(args.referenceDateIso))
+        ? new Date(args.referenceDateIso)
+        : new Date();
+    const todayAccra = getAccraDateParts(refDate);
+    const reminderSet = new Set(settings.reminderDaysBefore);
+
+    const dataSource = args.snapshot || (await getSqlBirthdaySnapshot());
+    const branchMap = new Map<string, string>();
+    for (const b of dataSource.branches || []) branchMap.set(b.branchId, b.name);
+
+    const disabledUids = await getAllDisabledBirthdayRecipientUidsSql();
+    const membersList = Array.isArray(dataSource.members) ? dataSource.members : [];
+    const activeMembers = membersList.filter((m) => {
+      if (m.status !== 'active' || !m.dateOfBirth) return false;
+      if (
+        args.caller &&
+        args.caller.role !== 'super_admin' &&
+        args.caller.role !== 'head_pastor' &&
+        args.caller.branchIds.length > 0
+      ) {
+        return args.caller.branchIds.includes(m.branchId);
+      }
+      return true;
+    });
+
+    let created = 0;
+    let pushSent = 0;
+    let emailsSent = 0;
+    let skippedDuplicate = 0;
+    let failed = 0;
+    const appBaseUrl = resolveServerAppUrl();
+    const inAppNotifications: Array<{
+      docId: string;
+      branchId: string;
+      memberId: string;
+      recipientUid: string;
+      title: string;
+      message: string;
+      imageUrl?: string;
+    }> = [];
+
+    for (const m of activeMembers) {
+      const timing = computeBirthdayTiming(m.dateOfBirth, refDate);
+      if (!timing) continue;
+
+      const fullName = `${m.firstName} ${m.lastName}`.trim();
+      const branchName = branchMap.get(m.branchId) || m.branchId;
+
+      // Send automated branded birthday email directly to the celebrant on their birthday (Africa/Accra).
+      if (timing.daysUntil === 0 && brevoCfg.configured && isValidEmailAddress(m.email)) {
+        const emailIdempotencyKey = `bday-email:${m.id}:${todayAccra.iso}`;
+        try {
+          const existingEmail = await findDeliveryRecordByKey(emailIdempotencyKey);
+          const alreadySent =
+            existingEmail &&
+            (existingEmail.status === 'accepted' ||
+              existingEmail.status === 'delivered' ||
+              existingEmail.status === 'submitted');
+          if (!alreadySent) {
+            const emailContent = buildBirthdayEmailContent({
+              firstName: m.firstName,
+              lastName: m.lastName,
+              branchName,
+            });
+            const emailResult = await sendBrevoEmail({
+              toEmail: m.email!,
+              toName: fullName,
+              ...emailContent,
+            });
+            if (emailResult.sent) {
+              emailsSent += 1;
+              await upsertDeliveryRecord({
+                idempotencyKey: emailIdempotencyKey,
+                providerMessageId: emailResult.messageId || '',
+                branchId: m.branchId,
+                memberId: m.id,
+                memberName: fullName,
+                recipientEmail: m.email!,
+                notificationType: 'birthday_greeting',
+                provider: 'brevo',
+                status: 'accepted',
+                submissionOutcome: 'accepted',
+                sentAt: new Date().toISOString(),
+              });
+            } else {
+              failed += 1;
+              console.error('Automated birthday email failed for member:', m.id, emailResult.error);
+              await upsertDeliveryRecord({
+                idempotencyKey: emailIdempotencyKey,
+                branchId: m.branchId,
+                memberId: m.id,
+                memberName: fullName,
+                recipientEmail: m.email!,
+                notificationType: 'birthday_greeting',
+                provider: 'brevo',
+                status: 'failed',
+                submissionOutcome: 'failed',
+                failureReason: emailResult.error || 'Brevo email send failed',
+              });
+            }
+          }
+        } catch (err) {
+          failed += 1;
+          console.error('Automated birthday email error for member:', m.id, err);
+        }
+      }
+
+      if (!reminderSet.has(timing.daysUntil)) continue;
+
+      const notificationType = notificationTypeForDaysBefore(timing.daysUntil);
+      const recipients = resolveBirthdayRecipients({
+        member: { id: m.id, branchId: m.branchId },
+        memberships: (dataSource.memberships || []) as never,
+        departments: (dataSource.departments || []) as never,
+        users: (dataSource.users || []) as never,
+        disabledRecipientUids: disabledUids,
+      });
+
+      for (const recipient of recipients) {
+        const idempotencyKey = buildBirthdayIdempotencyKey(
+          m.id,
+          timing.nextBirthdayYear,
+          notificationType,
+          recipient.uid
+        );
+
+        const existing = await findBirthdayLogByKeySql(idempotencyKey);
+        if (
+          existing &&
+          (existing.deliveryStatus === 'in_app_only' ||
+            existing.deliveryStatus === 'submitted' ||
+            existing.deliveryStatus === 'accepted')
+        ) {
+          skippedDuplicate += 1;
+          continue;
+        }
+
+        const alertCopy = buildBirthdayAlertContent({
+          memberName: fullName,
+          departmentNames: recipient.matchedDepartments,
+          daysBefore: timing.daysUntil,
+          memberId: m.id,
+          appBaseUrl,
+        });
+
+        try {
+          const docId = buildBirthdayNotificationDocId(idempotencyKey);
+          const sentAt = new Date().toISOString();
+          const safeImg =
+            m.photoURL && /^https?:\/\//i.test(m.photoURL) ? m.photoURL.slice(0, 1000) : '';
+
+          let deliveryStatus: 'in_app_only' | 'submitted' | 'accepted' | 'failed' = 'in_app_only';
+          let channel: 'in_app' | 'in_app+onesignal' | 'onesignal' = 'in_app';
+          let pushError = '';
+
+          if (osCfg.configured) {
+            const pushResult = await sendOneSignalNotification({
+              externalUserIds: [recipient.uid],
+              title: alertCopy.title,
+              message: alertCopy.message,
+              url: alertCopy.url || '/birthdays',
+              category: 'birthday',
+              idempotencyKey,
+              data: {
+                memberId: m.id,
+                branchId: m.branchId,
+                notificationType,
+              },
+            });
+
+            if (pushResult.invalidSubscriptionIds.length > 0) {
+              await deactivateDeviceTokensByIdsSql(pushResult.invalidSubscriptionIds).catch(
+                () => undefined
+              );
+            }
+
+            if (pushResult.sent) {
+              deliveryStatus = 'submitted';
+              channel = 'in_app+onesignal';
+              pushSent += 1;
+            } else {
+              deliveryStatus = 'in_app_only';
+              channel = 'in_app';
+              pushError = pushResult.errorMessage || 'OneSignal push skipped';
+            }
+
+            await insertPushNotificationLogSql({
+              category: 'birthday',
+              title: alertCopy.title,
+              message: alertCopy.message,
+              recipientUid: recipient.uid,
+              recipientRole: recipient.role,
+              branchId: m.branchId,
+              provider: 'onesignal',
+              providerMessageId: pushResult.providerMessageId || '',
+              status: pushResult.sent ? 'sent' : 'failed',
+              errorMessage: pushError,
+              createdByUid: args.actorUid,
+            }).catch(() => undefined);
+          }
+
+          await upsertBirthdayLogSql({
+            idempotencyKey,
+            memberId: m.id,
+            memberName: fullName,
+            memberPhotoUrl: safeImg,
+            branchId: m.branchId,
+            branchName,
+            departmentNames: recipient.matchedDepartments,
+            birthdayDate: m.dateOfBirth!,
+            birthdayYear: timing.nextBirthdayYear,
+            notificationType,
+            recipientUid: recipient.uid,
+            recipientName: recipient.displayName,
+            recipientRole: recipient.role,
+            scheduledDate: todayAccra.iso,
+            sentAt,
+            deliveryStatus,
+            channel,
+            errorDetails: pushError,
+            attemptCount: (existing?.attemptCount || 0) + 1,
+          });
+
+          inAppNotifications.push({
+            docId,
+            branchId: m.branchId,
+            memberId: m.id,
+            recipientUid: recipient.uid,
+            title: alertCopy.title,
+            message: alertCopy.message,
+            ...(safeImg ? { imageUrl: safeImg } : {}),
+          });
+          created += 1;
+        } catch (err) {
+          failed += 1;
+          const errMsg = err instanceof Error ? err.message : 'Notification ledger error';
+          await upsertBirthdayLogSql({
+            idempotencyKey,
+            memberId: m.id,
+            memberName: fullName,
+            memberPhotoUrl: '',
+            branchId: m.branchId,
+            branchName,
+            departmentNames: recipient.matchedDepartments,
+            birthdayDate: m.dateOfBirth!,
+            birthdayYear: timing.nextBirthdayYear,
+            notificationType,
+            recipientUid: recipient.uid,
+            recipientName: recipient.displayName,
+            recipientRole: recipient.role,
+            scheduledDate: todayAccra.iso,
+            deliveryStatus: 'failed',
+            channel: 'in_app',
+            errorDetails: errMsg,
+            attemptCount: (existing?.attemptCount || 0) + 1,
+          });
+        }
+      }
+    }
+
+    if (created > 0 || emailsSent > 0) {
+      await insertActivityLogSql({
+        branchId: 'headquarters',
+        actorUid: args.actorUid,
+        actorEmail: 'birthday-automation@gracelove.local',
+        action: 'birthday_reminder_sent',
+        targetType: 'birthday_notification',
+        targetId: todayAccra.iso,
+        summary: `Birthday check (${todayAccra.iso}): ${emailsSent} email(s) sent, ${created} alert(s) created, ${pushSent} push sent, ${skippedDuplicate} duplicate skipped.`,
+      });
+    }
+
+    return {
+      ok: true,
+      checkedMembers: activeMembers.length,
+      created,
+      pushSent,
+      emailsSent,
+      skippedDuplicate,
+      failed,
+      onesignalConfigured: osCfg.configured,
+      brevoConfigured: brevoCfg.configured,
+      fcmConfigured: osCfg.configured,
+      inAppNotifications,
+      message:
+        emailsSent > 0
+          ? `Sent ${emailsSent} birthday email(s) and created ${created} leader alert(s).`
+          : created > 0
+          ? `Created ${created} birthday alert(s).`
+          : 'Birthday check complete.',
+    };
+  }
+
   app.get('/api/birthdays/settings', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const caller = await resolveCallerRole(req.authUser!);
@@ -4601,7 +5021,7 @@ export function createApp() {
       }
       if (caller.role !== 'super_admin' && caller.role !== 'general_secretary') {
         res.status(403).json({
-          error: 'Only the Head Pastor or General Secretary may configure birthday reminder schedules.',
+          error: 'Only the Super Administrator or General Secretary may configure birthday reminder schedules.',
         });
         return;
       }
@@ -4614,7 +5034,7 @@ export function createApp() {
       const settings = await upsertBirthdaySettingsSql({
         enabled: body.enabled !== false,
         reminderDaysBefore: Array.isArray(body.reminderDaysBefore) ? body.reminderDaysBefore : [7, 3, 0],
-        sendHourAccra: typeof body.sendHourAccra === 'number' ? body.sendHourAccra : 7,
+        sendHourAccra: typeof body.sendHourAccra === 'number' ? body.sendHourAccra : 6,
         includeAge: Boolean(body.includeAge),
         updatedByUid: req.authUser!.uid,
         updatedByName: req.authUser!.name || req.authUser!.email || 'Administrator',
@@ -4639,6 +5059,7 @@ export function createApp() {
       const branchParam = typeof req.query.branchId === 'string' ? req.query.branchId.trim() : undefined;
       if (
         caller.role !== 'super_admin' &&
+        caller.role !== 'head_pastor' &&
         branchParam &&
         branchParam !== 'all' &&
         !caller.branchIds.includes(branchParam)
@@ -4646,7 +5067,7 @@ export function createApp() {
         res.status(403).json({ error: 'You cannot view birthday logs outside your assigned branch.' });
         return;
       }
-      const isHq = caller.role === 'super_admin';
+      const isHq = caller.role === 'super_admin' || caller.role === 'head_pastor';
       const isBranchSec = caller.role === 'general_secretary';
       const effectiveBranch = isHq
         ? branchParam
@@ -4668,7 +5089,7 @@ export function createApp() {
     }
   });
 
-  app.post('/api/birthdays/run', async (req: AuthedRequest, res: Response) => {
+  const handleBirthdayRunRequest = async (req: AuthedRequest, res: Response) => {
     const isCron = isCronSecretValid(req);
     let actorUid = 'system-birthday-cron';
     let birthdayCaller: CallerContext | null = null;
@@ -4687,7 +5108,7 @@ export function createApp() {
       }
       if (caller.role !== 'super_admin' && caller.role !== 'general_secretary') {
         res.status(403).json({
-          error: 'Only the Head Pastor or General Secretary may trigger birthday notifications.',
+          error: 'Only the Super Administrator or General Secretary may trigger birthday notifications.',
         });
         return;
       }
@@ -4696,22 +5117,6 @@ export function createApp() {
     }
 
     try {
-      const settings = await getBirthdaySettingsSql();
-      const fcmConfigured = Boolean((process.env.FCM_SERVICE_ACCOUNT_JSON || '').trim());
-      if (!settings.enabled) {
-        res.json({
-          ok: true,
-          checkedMembers: 0,
-          created: 0,
-          skippedDuplicate: 0,
-          failed: 0,
-          fcmConfigured,
-          inAppNotifications: [],
-          message: 'Birthday reminders are currently paused in settings.',
-        });
-        return;
-      }
-
       const body = (req.body || {}) as {
         referenceDateIso?: string;
         members?: Array<{
@@ -4719,6 +5124,7 @@ export function createApp() {
           branchId: string;
           firstName: string;
           lastName: string;
+          email?: string;
           dateOfBirth?: string;
           photoURL?: string;
           status: string;
@@ -4738,179 +5144,109 @@ export function createApp() {
         }>;
       };
 
-      const refDate =
-        body.referenceDateIso && !Number.isNaN(Date.parse(body.referenceDateIso))
-          ? new Date(body.referenceDateIso)
-          : new Date();
-      const todayAccra = getAccraDateParts(refDate);
-      const reminderSet = new Set(settings.reminderDaysBefore);
-
-      const branchMap = new Map<string, string>();
-      for (const b of body.branches || []) branchMap.set(b.branchId, b.name);
-
-      const disabledUids = await getAllDisabledBirthdayRecipientUidsSql();
-      const membersList = Array.isArray(body.members) ? body.members : [];
-      const activeMembers = membersList.filter((m) => {
-        if (m.status !== 'active' || !m.dateOfBirth) return false;
-        if (
-          birthdayCaller &&
-          birthdayCaller.role !== 'super_admin' &&
-          birthdayCaller.branchIds.length > 0
-        ) {
-          return birthdayCaller.branchIds.includes(m.branchId);
-        }
-        return true;
+      const hasInlineSnapshot = Array.isArray(body.members) && body.members.length > 0;
+      const result = await executeBirthdayRun({
+        actorUid,
+        caller: birthdayCaller,
+        referenceDateIso: body.referenceDateIso,
+        snapshot: hasInlineSnapshot
+          ? {
+              members: body.members || [],
+              branches: body.branches || [],
+              departments: body.departments || [],
+              memberships: body.memberships || [],
+              users: body.users || [],
+            }
+          : undefined,
       });
+      res.json(result);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Birthday notification check failed.' });
+    }
+  };
 
-      let created = 0;
-      let skippedDuplicate = 0;
-      let failed = 0;
-      const inAppNotifications: Array<{
-        docId: string;
-        branchId: string;
-        memberId: string;
-        recipientUid: string;
-        title: string;
-        message: string;
-        imageUrl?: string;
-      }> = [];
+  app.post('/api/birthdays/run', handleBirthdayRunRequest);
+  app.get('/api/cron/birthdays', handleBirthdayRunRequest);
+  app.post('/api/cron/birthdays', handleBirthdayRunRequest);
 
-      for (const m of activeMembers) {
-        const timing = computeBirthdayTiming(m.dateOfBirth, refDate);
-        if (!timing || !reminderSet.has(timing.daysUntil)) continue;
+  app.get('/api/notifications/config', (_req, res) => {
+    const osPublic = getPublicOneSignalConfig(process.env);
+    const brevoPublic = getPublicBrevoStatus(process.env);
+    res.json({
+      ok: true,
+      ...osPublic,
+      brevoConfigured: brevoPublic.configured,
+    });
+  });
 
-        const notificationType = notificationTypeForDaysBefore(timing.daysUntil);
-        const recipients = resolveBirthdayRecipients({
-          member: { id: m.id, branchId: m.branchId },
-          memberships: (body.memberships || []) as never,
-          departments: (body.departments || []) as never,
-          users: (body.users || []) as never,
-          disabledRecipientUids: disabledUids,
-        });
-
-        const fullName = `${m.firstName} ${m.lastName}`.trim();
-        const branchName = branchMap.get(m.branchId) || m.branchId;
-
-        for (const recipient of recipients) {
-          const idempotencyKey = buildBirthdayIdempotencyKey(
-            m.id,
-            timing.nextBirthdayYear,
-            notificationType,
-            recipient.uid
-          );
-
-          const existing = await findBirthdayLogByKeySql(idempotencyKey);
-          if (
-            existing &&
-            (existing.deliveryStatus === 'in_app_only' ||
-              existing.deliveryStatus === 'submitted' ||
-              existing.deliveryStatus === 'accepted')
-          ) {
-            skippedDuplicate += 1;
-            continue;
-          }
-
-          const content = formatBirthdayNotificationContent({
-            memberName: fullName,
-            departmentNames: recipient.matchedDepartments,
-            branchName,
-            dateOfBirth: m.dateOfBirth!,
-            daysBefore: timing.daysUntil,
-            includeAge: settings.includeAge,
-            turningAge: timing.turningAge,
-          });
-
-          try {
-            const docId = buildBirthdayNotificationDocId(idempotencyKey);
-            const sentAt = new Date().toISOString();
-            const safeImg =
-              m.photoURL && /^https?:\/\//i.test(m.photoURL) ? m.photoURL.slice(0, 1000) : '';
-
-            await upsertBirthdayLogSql({
-              idempotencyKey,
-              memberId: m.id,
-              memberName: fullName,
-              memberPhotoUrl: safeImg,
-              branchId: m.branchId,
-              branchName,
-              departmentNames: recipient.matchedDepartments,
-              birthdayDate: m.dateOfBirth!,
-              birthdayYear: timing.nextBirthdayYear,
-              notificationType,
-              recipientUid: recipient.uid,
-              recipientName: recipient.displayName,
-              recipientRole: recipient.role,
-              scheduledDate: todayAccra.iso,
-              sentAt,
-              deliveryStatus: fcmConfigured ? 'submitted' : 'in_app_only',
-              channel: fcmConfigured ? 'in_app+fcm' : 'in_app',
-              errorDetails: '',
-              attemptCount: (existing?.attemptCount || 0) + 1,
-            });
-
-            inAppNotifications.push({
-              docId,
-              branchId: m.branchId,
-              memberId: m.id,
-              recipientUid: recipient.uid,
-              title: content.title,
-              message: content.body,
-              ...(safeImg ? { imageUrl: safeImg } : {}),
-            });
-            created += 1;
-          } catch (err) {
-            failed += 1;
-            await upsertBirthdayLogSql({
-              idempotencyKey,
-              memberId: m.id,
-              memberName: fullName,
-              memberPhotoUrl: '',
-              branchId: m.branchId,
-              branchName,
-              departmentNames: recipient.matchedDepartments,
-              birthdayDate: m.dateOfBirth!,
-              birthdayYear: timing.nextBirthdayYear,
-              notificationType,
-              recipientUid: recipient.uid,
-              recipientName: recipient.displayName,
-              recipientRole: recipient.role,
-              scheduledDate: todayAccra.iso,
-              deliveryStatus: 'failed',
-              channel: 'in_app',
-              errorDetails: err instanceof Error ? err.message : 'Notification ledger error',
-              attemptCount: (existing?.attemptCount || 0) + 1,
-            });
-          }
-        }
+  app.post('/api/notifications/test-email', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus)) {
+        res.status(403).json({ ok: false, error: 'Account approval required.' });
+        return;
+      }
+      if (caller.role !== 'super_admin' && caller.role !== 'head_pastor') {
+        res.status(403).json({ ok: false, error: 'Only administrators can send a test birthday email.' });
+        return;
       }
 
-      if (created > 0) {
-        await insertActivityLogSql({
-          branchId: 'headquarters',
-          actorUid,
-          actorEmail: 'birthday-automation@gracelove.local',
-          action: 'birthday_reminder_sent',
-          targetType: 'birthday_notification',
-          targetId: todayAccra.iso,
-          summary: `Birthday check (${todayAccra.iso}, Africa/Accra): ${created} created, ${skippedDuplicate} duplicate skipped, ${failed} failed.`,
+      const recipientEmail = (req.authUser?.email || '').trim();
+      if (!isValidEmailAddress(recipientEmail)) {
+        res.status(400).json({ ok: false, error: 'Your account does not have a valid email address.' });
+        return;
+      }
+
+      const brevoCfg = parseBrevoConfig(process.env);
+      if (!brevoCfg.configured) {
+        res.status(503).json({
+          ok: false,
+          configured: false,
+          error: 'Brevo email is not configured yet.',
         });
+        return;
+      }
+
+      const displayName = (req.authUser?.name || 'Administrator').trim();
+      const [firstName, ...rest] = displayName.split(/\s+/);
+      const content = buildBirthdayEmailContent({
+        firstName: firstName || 'Friend',
+        lastName: rest.join(' '),
+        isTest: true,
+      });
+
+      const result = await sendBrevoEmail({
+        toEmail: recipientEmail,
+        toName: displayName,
+        ...content,
+      });
+
+      if (!result.sent) {
+        res.status(502).json({
+          ok: false,
+          configured: true,
+          error: result.error || 'Could not send test email.',
+        });
+        return;
       }
 
       res.json({
         ok: true,
-        checkedMembers: activeMembers.length,
-        created,
-        skippedDuplicate,
-        failed,
-        fcmConfigured,
-        inAppNotifications,
-        message: fcmConfigured
-          ? `Processed ${activeMembers.length} members.`
-          : `Processed ${activeMembers.length} members (in-app notifications active; configure FCM_SERVICE_ACCOUNT_JSON / Cloud Functions for device push).`,
+        configured: true,
+        message: 'Test email sent to your inbox.',
       });
-    } catch {
-      res.status(500).json({ ok: false, error: 'Birthday notification check failed.' });
+    } catch (err) {
+      console.error('Test birthday email endpoint error:', err);
+      res.status(500).json({ ok: false, error: 'Unable to send test email right now.' });
     }
+  });
+
+  app.get('/api/notifications/vapid-public-key', (_req, res) => {
+    const vapidCfg = parseVapidConfig(process.env);
+    res.json({
+      configured: vapidCfg.configured,
+      publicKey: vapidCfg.publicKey || '',
+    });
   });
 
   app.get('/api/notifications/preferences', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
@@ -4924,19 +5260,132 @@ export function createApp() {
 
   app.put('/api/notifications/preferences', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
     try {
-      const body = (req.body || {}) as {
-        birthdayRemindersEnabled?: boolean;
-        pushNotificationsEnabled?: boolean;
-        inAppRemindersEnabled?: boolean;
-      };
+      const body = (req.body || {}) as Record<string, unknown>;
       const preferences = await upsertUserNotificationPreferencesSql(req.authUser!.uid, {
         birthdayRemindersEnabled: body.birthdayRemindersEnabled !== false,
         pushNotificationsEnabled: body.pushNotificationsEnabled !== false,
         inAppRemindersEnabled: body.inAppRemindersEnabled !== false,
+        churchAnnouncementsEnabled: body.churchAnnouncementsEnabled !== false,
+        departmentAnnouncementsEnabled: body.departmentAnnouncementsEnabled !== false,
+        meetingRemindersEnabled: body.meetingRemindersEnabled !== false,
+        eventRemindersEnabled: body.eventRemindersEnabled !== false,
+        adminAlertsEnabled: body.adminAlertsEnabled !== false,
+        memberAdminAlertsEnabled: body.memberAdminAlertsEnabled !== false,
       });
       res.json({ ok: true, preferences });
     } catch {
       res.status(500).json({ error: 'Failed to save notification preferences.' });
+    }
+  });
+
+  app.get('/api/notifications/history', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus)) {
+        res.status(403).json({ error: 'Account approval required.' });
+        return;
+      }
+
+      if (caller.role === 'super_admin' || caller.role === 'head_pastor') {
+        const items = await listPushNotificationLogsSql({ limit: 80 });
+        res.json({ ok: true, scope: 'system', items });
+        return;
+      }
+
+      if (caller.role === 'general_secretary') {
+        const items = await listPushNotificationLogsSql({
+          categories: ['birthday', 'church_announcement', 'meeting_reminder', 'event_reminder', 'member_admin'],
+          branchIds: caller.branchIds.length > 0 ? caller.branchIds : undefined,
+          limit: 60,
+        });
+        res.json({ ok: true, scope: 'secretary', items });
+        return;
+      }
+
+      if (caller.role === 'department_head') {
+        const items = await listPushNotificationLogsSql({
+          recipientUid: req.authUser!.uid,
+          limit: 40,
+        });
+        res.json({ ok: true, scope: 'department', items });
+        return;
+      }
+
+      const items = await listPushNotificationLogsSql({
+        recipientUid: req.authUser!.uid,
+        limit: 30,
+      });
+      res.json({ ok: true, scope: 'self', items });
+    } catch {
+      res.status(500).json({ error: 'Failed to load notification activity.' });
+    }
+  });
+
+  app.post('/api/notifications/test', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus)) {
+        res.status(403).json({ error: 'Account approval required.' });
+        return;
+      }
+      const body = (req.body || {}) as { category?: string; subscriptionId?: string };
+      const category: NotificationCategory =
+        body.category &&
+        [
+          'birthday',
+          'church_announcement',
+          'department_announcement',
+          'meeting_reminder',
+          'event_reminder',
+          'admin_alert',
+          'member_admin',
+        ].includes(body.category)
+          ? (body.category as NotificationCategory)
+          : 'church_announcement';
+
+      if (!isCategoryAllowedForRole(category, caller.role)) {
+        res.status(403).json({ error: 'You are not permitted to test that notification category.' });
+        return;
+      }
+
+      const title = 'GraceLove Chapel — Test Notification';
+      const message = 'Your OneSignal push notifications are connected and working on this device.';
+      const result = await sendOneSignalNotification({
+        externalUserIds: [req.authUser!.uid],
+        subscriptionIds:
+          typeof body.subscriptionId === 'string' && body.subscriptionId.trim()
+            ? [body.subscriptionId.trim()]
+            : undefined,
+        title,
+        message,
+        url: `${resolveServerAppUrl()}/`,
+        category,
+      });
+
+      await insertPushNotificationLogSql({
+        category,
+        title,
+        message,
+        recipientUid: req.authUser!.uid,
+        recipientRole: caller.role,
+        branchId: caller.branchIds[0] || 'headquarters',
+        provider: 'onesignal',
+        providerMessageId: result.providerMessageId || '',
+        status: !result.configured ? 'not_configured' : result.sent ? 'sent' : 'failed',
+        errorMessage: result.errorMessage || '',
+        createdByUid: req.authUser!.uid,
+      }).catch(() => undefined);
+
+      res.json({
+        ok: result.sent,
+        configured: result.configured,
+        providerMessageId: result.providerMessageId,
+        message: result.sent
+          ? 'Test push notification submitted to OneSignal.'
+          : result.errorMessage || 'Could not send test push notification.',
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to send test push notification.' });
     }
   });
 
@@ -4957,19 +5406,19 @@ export function createApp() {
         platform?: string;
       };
       const token = (body.token || '').trim();
-      if (token.length < 16 || token.length > 512) {
-        res.status(400).json({ error: 'Invalid device notification token.' });
+      if (token.length < 10 || token.length > 4000) {
+        res.status(400).json({ error: 'Invalid push subscription endpoint or token.' });
         return;
       }
       await upsertUserDeviceTokenSql({
         uid: req.authUser!.uid,
         token,
         deviceLabel: body.deviceLabel,
-        platform: body.platform,
+        platform: body.platform || 'web-push',
       });
       res.json({ ok: true });
     } catch {
-      res.status(500).json({ error: 'Failed to register device notification token.' });
+      res.status(500).json({ error: 'Failed to register push notification subscription.' });
     }
   });
 
@@ -4985,6 +5434,55 @@ export function createApp() {
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'Failed to deactivate device notification token.' });
+    }
+  });
+
+  app.get('/api/notifications/subscriptions', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const tokens = await listUserDeviceTokensSql(req.authUser!.uid);
+      res.json({ ok: true, subscriptions: tokens });
+    } catch {
+      res.status(500).json({ error: 'Failed to list push subscriptions.' });
+    }
+  });
+
+  app.post('/api/notifications/subscriptions', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        subscriptionId?: string;
+        token?: string;
+        deviceLabel?: string;
+        platform?: string;
+      };
+      const subId = (body.subscriptionId || body.token || '').trim();
+      if (subId.length < 6 || subId.length > 4000) {
+        res.status(400).json({ error: 'Invalid OneSignal subscription ID.' });
+        return;
+      }
+      await upsertUserDeviceTokenSql({
+        uid: req.authUser!.uid,
+        token: subId,
+        deviceLabel: body.deviceLabel || 'Web Browser',
+        platform: body.platform || 'onesignal-web',
+      });
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to save OneSignal device subscription.' });
+    }
+  });
+
+  app.delete('/api/notifications/subscriptions', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as { subscriptionId?: string; token?: string };
+      const subId = (body.subscriptionId || body.token || '').trim();
+      if (!subId) {
+        res.status(400).json({ error: 'Subscription ID is required.' });
+        return;
+      }
+      await deactivateDeviceTokenSql(subId, req.authUser!.uid);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to deactivate push subscription.' });
     }
   });
 
@@ -5013,7 +5511,7 @@ export function createApp() {
     }
 
     const branchFilter =
-      caller.role === 'super_admin'
+      caller.role === 'super_admin' || caller.role === 'head_pastor'
         ? branchId && branchId !== 'all'
           ? [branchId]
           : null
@@ -5083,7 +5581,7 @@ export function createApp() {
       !access.canReviewDepartmentReport
     ) {
       res.status(403).json({
-        error: 'Only Head Pastor, Branch Pastors, or General Secretaries may mark reports as Reviewed.',
+        error: 'Only Super Administrator, Head Pastor, Branch Pastors, or General Secretaries may mark reports as Reviewed.',
       });
       return;
     }
@@ -5130,7 +5628,7 @@ export function createApp() {
 
     const perm = authorizeRoleAndBranch(
       caller,
-      ['super_admin', 'branch_pastor', 'general_secretary', 'department_head', 'financial_secretary'],
+      ALL_ACTIVE_ROLES,
       branchId,
       { allowAllForNonHq: true }
     );
@@ -5140,7 +5638,7 @@ export function createApp() {
     }
 
     const branchFilter =
-      caller.role === 'super_admin'
+      caller.role === 'super_admin' || caller.role === 'head_pastor'
         ? branchId && branchId !== 'all'
           ? [branchId]
           : null
@@ -5148,10 +5646,13 @@ export function createApp() {
           ? [branchId]
           : caller.branchIds;
 
+    const includeEvaluationDetails = (STAFF_COMM_ROLES as readonly string[]).includes(caller.role);
+
     try {
       const profiles = await listMembersGrowthSql({
         branchIds: branchFilter,
         includeTithe: canViewMemberFinancialCommitment(caller.role),
+        includeEvaluationDetails,
       });
       res.json({ ok: true, profiles });
     } catch {
@@ -5263,7 +5764,7 @@ export function createApp() {
     }
 
     const branchFilter =
-      caller.role === 'super_admin'
+      caller.role === 'super_admin' || caller.role === 'head_pastor'
         ? branchId && branchId !== 'all'
           ? [branchId]
           : null
@@ -5361,11 +5862,1218 @@ export function createApp() {
     }
   });
 
+  // ------------------------------------------------------------------
+  // 13. Central Admin Access Password System (Super Admin config & User unlock)
+  // ------------------------------------------------------------------
+
+  function extractAdminAccessToken(req: Request): string {
+    const headerToken = req.headers['x-admin-access-token'];
+    if (typeof headerToken === 'string' && headerToken.trim()) {
+      return headerToken.trim();
+    }
+    const bodyToken = (req.body as { sessionToken?: unknown } | undefined)?.sessionToken;
+    return typeof bodyToken === 'string' ? bodyToken.trim() : '';
+  }
+
+  app.get('/api/admin-access/config', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      const isSuper = caller.role === 'super_admin' && isCallerApproved(caller.accountStatus);
+      const bypassRequired = isRoleBypassingAdminAccess(caller.role);
+      const config = await getAdminAccessConfigSql();
+
+      if (isSuper) {
+        const activeSessionCount = await countActiveAdminSessionsSql();
+        res.json({
+          ok: true,
+          enabled: config.enabled,
+          hasPassword: config.hasPassword,
+          hasDbPassword: Boolean(config.hasDbPassword),
+          usesEnvPassword: Boolean(config.usesEnvPassword),
+          sessionDurationMinutes: config.sessionDurationMinutes,
+          enabledSections: config.enabledSections,
+          eligibleRoles: config.eligibleRoles,
+          activeSessionCount,
+          updatedAt: config.updatedAt,
+          updatedByName: config.updatedByName,
+          isSuperAdmin: true,
+          bypassRequired: true,
+          isEligible: false,
+        });
+        return;
+      }
+
+      // Non-Super Admins receive strictly non-sensitive availability metadata
+      res.json({
+        ok: true,
+        enabled: config.enabled,
+        hasPassword: config.hasPassword,
+        sessionDurationMinutes: config.sessionDurationMinutes,
+        isSuperAdmin: false,
+        bypassRequired,
+        isEligible: isRoleEligibleForAdminAccess(caller.role, config.eligibleRoles),
+      });
+    } catch (err) {
+      console.error('GET /api/admin-access/config error:', err);
+      res.status(500).json({ error: 'Failed to load admin access configuration.' });
+    }
+  });
+
+  app.put('/api/admin-access/config', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const ip = req.ip || req.headers['x-forwarded-for']?.toString() || 'unknown';
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus) || caller.role !== 'super_admin') {
+        await logAdminAccessAuditSql({
+          uid: req.authUser!.uid,
+          email: req.authUser!.email,
+          displayName: req.authUser!.name || req.authUser!.email,
+          originalRole: caller.role,
+          elevatedStatus: 'denied',
+          success: false,
+          reason: 'Unauthorized attempt to modify Admin Access configuration',
+          ipAddress: ip,
+        }).catch(() => undefined);
+        res.status(403).json({ error: 'Only the Super Administrator may configure Admin Access.' });
+        return;
+      }
+      const body = (req.body || {}) as {
+        enabled?: boolean;
+        newPassword?: string;
+        confirmPassword?: string;
+        clearPassword?: boolean;
+        sessionDurationMinutes?: number;
+        enabledSections?: unknown;
+        eligibleRoles?: unknown;
+      };
+
+      const hasNewPassword = Boolean(body.newPassword && body.newPassword.trim().length > 0);
+      if (hasNewPassword) {
+        const pwCheck = validateNewAdminPassword(
+          String(body.newPassword || ''),
+          String(body.confirmPassword || '')
+        );
+        if (!pwCheck.valid) {
+          res.status(400).json({ error: pwCheck.error || 'Invalid password.' });
+          return;
+        }
+      }
+
+      const config = await updateAdminAccessSettingsSql({
+        enabled: body.enabled,
+        sessionDurationMinutes:
+          body.sessionDurationMinutes !== undefined
+            ? clampSessionDurationMinutes(body.sessionDurationMinutes)
+            : undefined,
+        enabledSections:
+          body.enabledSections !== undefined
+            ? sanitizeEnabledSections(body.enabledSections)
+            : undefined,
+        eligibleRoles:
+          body.eligibleRoles !== undefined
+            ? sanitizeEligibleRoles(body.eligibleRoles)
+            : undefined,
+        newPassword: hasNewPassword ? String(body.newPassword) : undefined,
+        clearPassword: !hasNewPassword && Boolean(body.clearPassword),
+        updatedByUid: req.authUser!.uid,
+        updatedByName: req.authUser!.name || req.authUser!.email || 'Super Administrator',
+      });
+
+      const activeSessionCount = await countActiveAdminSessionsSql();
+
+      await logAdminAccessAuditSql({
+        uid: req.authUser!.uid,
+        email: req.authUser!.email,
+        displayName: req.authUser!.name || req.authUser!.email,
+        originalRole: caller.role,
+        elevatedStatus: 'config_updated',
+        success: true,
+        reason: body.clearPassword && !hasNewPassword
+          ? 'Super Administrator deleted central Admin Access Password and invalidated active sessions'
+          : hasNewPassword
+          ? 'Super Administrator set or rotated central Admin Access Password and invalidated active sessions'
+          : `Super Administrator updated Admin Access settings (${config.enabled ? 'enabled' : 'disabled'}, ${config.eligibleRoles.length} eligible role(s))`,
+        ipAddress: ip,
+      });
+
+      res.json({
+        ok: true,
+        passwordUpdated: hasNewPassword,
+        passwordDeleted: Boolean(body.clearPassword && !hasNewPassword),
+        config: {
+          ...config,
+          activeSessionCount,
+        },
+      });
+    } catch (err) {
+      console.error('PUT /api/admin-access/config error:', err);
+      res.status(500).json({ error: 'Failed to update admin access configuration.' });
+    }
+  });
+
+  app.delete('/api/admin-access/password', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const ip = req.ip || req.headers['x-forwarded-for']?.toString() || 'unknown';
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus) || caller.role !== 'super_admin') {
+        await logAdminAccessAuditSql({
+          uid: req.authUser!.uid,
+          email: req.authUser!.email,
+          displayName: req.authUser!.name || req.authUser!.email,
+          originalRole: caller.role,
+          elevatedStatus: 'denied',
+          success: false,
+          reason: 'Unauthorized attempt to delete Admin Access password',
+          ipAddress: ip,
+        }).catch(() => undefined);
+        res.status(403).json({ error: 'Only the Super Administrator may delete the Admin Access password.' });
+        return;
+      }
+
+      const config = await updateAdminAccessSettingsSql({
+        clearPassword: true,
+        updatedByUid: req.authUser!.uid,
+        updatedByName: req.authUser!.name || req.authUser!.email || 'Super Administrator',
+      });
+      const activeSessionCount = await countActiveAdminSessionsSql();
+
+      await logAdminAccessAuditSql({
+        uid: req.authUser!.uid,
+        email: req.authUser!.email,
+        displayName: req.authUser!.name || req.authUser!.email,
+        originalRole: caller.role,
+        elevatedStatus: 'config_updated',
+        success: true,
+        reason: 'Super Administrator deleted central Admin Access Password and revoked active sessions',
+        ipAddress: ip,
+      });
+
+      res.json({
+        ok: true,
+        config: {
+          ...config,
+          activeSessionCount,
+        },
+        message: config.usesEnvPassword
+          ? 'Saved database password removed. Note: a server environment Admin Access secret is still active.'
+          : 'Admin Access password deleted and all elevated sessions locked.',
+      });
+    } catch (err) {
+      console.error('DELETE /api/admin-access/password error:', err);
+      res.status(500).json({ error: 'Failed to delete admin access password.' });
+    }
+  });
+
+  app.post('/api/admin-access/revoke', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const ip = req.ip || req.headers['x-forwarded-for']?.toString() || 'unknown';
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus) || caller.role !== 'super_admin') {
+        await logAdminAccessAuditSql({
+          uid: req.authUser!.uid,
+          email: req.authUser!.email,
+          displayName: req.authUser!.name || req.authUser!.email,
+          originalRole: caller.role,
+          elevatedStatus: 'denied',
+          success: false,
+          reason: 'Unauthorized attempt to revoke Admin Access sessions',
+          ipAddress: ip,
+        }).catch(() => undefined);
+        res.status(403).json({ error: 'Only the Super Administrator may revoke unlocked sessions.' });
+        return;
+      }
+      const revokedCount = await revokeAllAdminSessionsSql();
+      await logAdminAccessAuditSql({
+        uid: req.authUser!.uid,
+        email: req.authUser!.email,
+        displayName: req.authUser!.name || req.authUser!.email,
+        originalRole: caller.role,
+        elevatedStatus: 'revoked',
+        success: true,
+        reason: `Super Administrator revoked ${revokedCount} active elevated session(s)`,
+        ipAddress: ip,
+      });
+      res.json({
+        ok: true,
+        revokedCount,
+        message: 'All unlocked admin access sessions have been revoked.',
+      });
+    } catch (err) {
+      console.error('POST /api/admin-access/revoke error:', err);
+      res.status(500).json({ error: 'Failed to revoke sessions.' });
+    }
+  });
+
+  app.get('/api/admin-access/audit', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const ip = req.ip || req.headers['x-forwarded-for']?.toString() || 'unknown';
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus) || caller.role !== 'super_admin') {
+        await logAdminAccessAuditSql({
+          uid: req.authUser!.uid,
+          email: req.authUser!.email,
+          displayName: req.authUser!.name || req.authUser!.email,
+          originalRole: caller.role,
+          elevatedStatus: 'denied',
+          success: false,
+          reason: 'Unauthorized attempt to view Admin Access audit logs',
+          ipAddress: ip,
+        }).catch(() => undefined);
+        res.status(403).json({ error: 'Only the Super Administrator may view admin access audit logs.' });
+        return;
+      }
+      const logs = await listAdminAccessAuditLogsSql(150);
+      res.json({ ok: true, logs });
+    } catch (err) {
+      console.error('GET /api/admin-access/audit error:', err);
+      res.status(500).json({ error: 'Failed to load admin access audit logs.' });
+    }
+  });
+
+  app.post('/api/admin-access/verify', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const ip = req.ip || req.headers['x-forwarded-for']?.toString() || 'unknown';
+    const email = normalizeEmailAddress(String(req.body?.email || ''));
+    const password = String(req.body?.password || '');
+
+    const caller = await resolveCallerRole(req.authUser!);
+    if (!isCallerApproved(caller.accountStatus)) {
+      await logAdminAccessAuditSql({
+        uid: req.authUser!.uid,
+        email: req.authUser!.email,
+        displayName: req.authUser!.name || req.authUser!.email,
+        originalRole: caller.role,
+        elevatedStatus: 'denied',
+        success: false,
+        reason: 'Account not approved/active',
+        ipAddress: ip,
+      }).catch(() => undefined);
+      res.status(403).json({ error: 'Your account must be approved and active to unlock Admin Access.' });
+      return;
+    }
+
+    // Super Administrator & Head Pastor bypass Admin Access Password entirely
+    if (isRoleBypassingAdminAccess(caller.role)) {
+      await logAdminAccessAuditSql({
+        uid: req.authUser!.uid,
+        email: req.authUser!.email,
+        displayName: req.authUser!.name || req.authUser!.email,
+        originalRole: caller.role,
+        elevatedStatus: 'bypassed',
+        success: true,
+        reason: 'Direct dashboard access (Admin Access Password bypassed)',
+        ipAddress: ip,
+      }).catch(() => undefined);
+      res.status(400).json({
+        error: 'Your account already has direct dashboard access and does not require the Admin Access Password.',
+        bypassRequired: true,
+      });
+      return;
+    }
+
+    // Enforce Super Administrator configured role eligibility
+    const currentConfig = await getAdminAccessConfigSql();
+    if (!isRoleEligibleForAdminAccess(caller.role, currentConfig.eligibleRoles)) {
+      await logAdminAccessAuditSql({
+        uid: req.authUser!.uid,
+        email: req.authUser!.email,
+        displayName: req.authUser!.name || req.authUser!.email,
+        originalRole: caller.role,
+        elevatedStatus: 'denied',
+        success: false,
+        reason: `Role '${caller.role}' is not authorized to request elevated Admin Access`,
+        ipAddress: ip,
+      }).catch(() => undefined);
+      res.status(403).json({
+        error: 'Your current role is not authorized to request elevated Admin Access. Please contact the Super Administrator.',
+      });
+      return;
+    }
+
+    if (!email || !password.trim()) {
+      res.status(400).json({ error: 'Registered email address and Admin Access Password are required.' });
+      return;
+    }
+
+    // Security check: email must match authenticated Firebase account
+    const authEmail = normalizeEmailAddress(req.authUser!.email || '');
+    if (!authEmail || email !== authEmail) {
+      await logAdminAccessAuditSql({
+        uid: req.authUser!.uid,
+        email: req.authUser!.email,
+        displayName: req.authUser!.name || req.authUser!.email,
+        originalRole: caller.role,
+        elevatedStatus: 'denied',
+        success: false,
+        reason: 'Email mismatch with authenticated Firebase account',
+        ipAddress: ip,
+      }).catch(() => undefined);
+      res.status(403).json({
+        error: 'The email address provided must match your currently signed-in account.',
+      });
+      return;
+    }
+
+    const rateKey = `${req.authUser!.uid}:${ip}`;
+    const limitCheck = checkAdminAccessRateLimit(rateKey);
+    if (limitCheck.locked) {
+      res.status(429).json({
+        error: `Too many incorrect password attempts. Please try again in ${Math.max(
+          1,
+          Math.ceil(limitCheck.retryAfterSeconds / 60)
+        )} minute(s).`,
+      });
+      return;
+    }
+
+    try {
+      const check = await verifyAdminAccessPassword(password);
+      if (!check.valid) {
+        recordAdminAccessFailure(rateKey);
+        await logAdminAccessAuditSql({
+          uid: req.authUser!.uid,
+          email: req.authUser!.email,
+          displayName: req.authUser!.name || req.authUser!.email,
+          originalRole: caller.role,
+          elevatedStatus: 'denied',
+          success: false,
+          reason: check.reason || 'Incorrect password or feature disabled',
+          ipAddress: ip,
+        }).catch(() => undefined);
+        const statusCode = check.config.enabled ? 401 : 403;
+        res.status(statusCode).json({
+          error: check.reason || 'Incorrect Admin Access Password.',
+        });
+        return;
+      }
+
+      clearAdminAccessFailure(rateKey);
+      const session = await createAdminSessionSql({
+        uid: req.authUser!.uid,
+        email: req.authUser!.email,
+        durationMinutes: check.config.sessionDurationMinutes,
+      });
+
+      await logAdminAccessAuditSql({
+        uid: req.authUser!.uid,
+        email: req.authUser!.email,
+        displayName: req.authUser!.name || req.authUser!.email,
+        originalRole: caller.role,
+        elevatedStatus: 'granted',
+        success: true,
+        reason: `Unlocked Admin Panel (original role preserved: ${caller.role})`,
+        ipAddress: ip,
+      }).catch(() => undefined);
+
+      res.json({
+        ok: true,
+        sessionToken: session.sessionToken,
+        expiresAt: session.expiresAt.toISOString(),
+        durationMinutes: session.durationMinutes,
+        enabledSections: check.config.enabledSections,
+        preservedRole: caller.role,
+      });
+    } catch (err) {
+      console.error('POST /api/admin-access/verify error:', err);
+      res.status(500).json({ error: 'Admin access verification failed. Please try again.' });
+    }
+  });
+
+  app.post('/api/admin-access/status', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const ip = req.ip || req.headers['x-forwarded-for']?.toString() || 'unknown';
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      const sessionToken = extractAdminAccessToken(req);
+      const status = await getValidAdminSessionSql({
+        uid: req.authUser!.uid,
+        sessionToken,
+      });
+      if (status.expired) {
+        await logAdminAccessAuditSql({
+          uid: req.authUser!.uid,
+          email: req.authUser!.email,
+          displayName: req.authUser!.name || req.authUser!.email,
+          originalRole: caller.role,
+          elevatedStatus: 'expired',
+          success: false,
+          reason: 'Temporary Admin Access session expired',
+          ipAddress: ip,
+        }).catch(() => undefined);
+      }
+      const roleStillEligible =
+        isRoleBypassingAdminAccess(caller.role) ||
+        isRoleEligibleForAdminAccess(caller.role, status.eligibleRoles);
+      res.json({
+        ok: true,
+        unlocked: status.valid && roleStillEligible,
+        expiresAt: status.expiresAt || null,
+        enabledSections: status.valid && roleStillEligible ? status.enabledSections : [],
+      });
+    } catch (err) {
+      console.error('POST /api/admin-access/status error:', err);
+      res.status(500).json({ error: 'Failed to verify session status.' });
+    }
+  });
+
+  app.post('/api/admin-access/lock', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const ip = req.ip || req.headers['x-forwarded-for']?.toString() || 'unknown';
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      const sessionToken = extractAdminAccessToken(req);
+      const revoked = await revokeAdminSessionByTokenSql({
+        uid: req.authUser!.uid,
+        sessionToken,
+      });
+      if (revoked) {
+        await logAdminAccessAuditSql({
+          uid: req.authUser!.uid,
+          email: req.authUser!.email,
+          displayName: req.authUser!.name || req.authUser!.email,
+          originalRole: caller.role,
+          elevatedStatus: 'locked',
+          success: true,
+          reason: 'Manually locked Admin Panel session (logged out of elevated access)',
+          ipAddress: ip,
+        }).catch(() => undefined);
+      }
+      res.json({ ok: true, locked: true });
+    } catch (err) {
+      console.error('POST /api/admin-access/lock error:', err);
+      res.status(500).json({ error: 'Failed to lock admin access session.' });
+    }
+  });
+
+  app.get('/api/admin-access/panel', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    const ip = req.ip || req.headers['x-forwarded-for']?.toString() || 'unknown';
+    try {
+      const caller = await resolveCallerRole(req.authUser!);
+      if (!isCallerApproved(caller.accountStatus)) {
+        res.status(403).json({ error: 'Approved account required.' });
+        return;
+      }
+      const sessionToken = extractAdminAccessToken(req);
+      const status = await getValidAdminSessionSql({
+        uid: req.authUser!.uid,
+        sessionToken,
+      });
+      if (status.expired) {
+        await logAdminAccessAuditSql({
+          uid: req.authUser!.uid,
+          email: req.authUser!.email,
+          displayName: req.authUser!.name || req.authUser!.email,
+          originalRole: caller.role,
+          elevatedStatus: 'expired',
+          success: false,
+          reason: 'Attempted to access Admin Panel with expired session',
+          ipAddress: ip,
+        }).catch(() => undefined);
+      }
+      if (!status.valid || !status.expiresAt) {
+        res.status(401).json({
+          error: 'Your Admin Access session is locked, expired, or has been revoked. Please unlock again.',
+        });
+        return;
+      }
+
+      if (
+        !isRoleBypassingAdminAccess(caller.role) &&
+        !isRoleEligibleForAdminAccess(caller.role, status.eligibleRoles)
+      ) {
+        res.status(403).json({
+          error: 'Your current role is no longer authorized for elevated Admin Access.',
+        });
+        return;
+      }
+
+      const data = await getAdminAccessPanelDataSql({
+        enabledSections: status.enabledSections,
+        expiresAt: status.expiresAt,
+      });
+
+      res.json({
+        ok: true,
+        preservedRole: caller.role,
+        data,
+      });
+    } catch (err) {
+      console.error('GET /api/admin-access/panel error:', err);
+      res.status(500).json({ error: 'Failed to load protected administrative information.' });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Event Google Form Attachment & Registration / Payment Tracking
+  // ------------------------------------------------------------------
+
+  const EVENT_REG_STAFF_ROLES = [
+    'super_admin',
+    'head_pastor',
+    'branch_pastor',
+    'general_secretary',
+    'department_head',
+    'financial_secretary',
+  ] as const;
+
+  const EVENT_PAYMENT_STATUSES: EventPaymentStatus[] = [
+    'paid',
+    'unpaid',
+    'waived',
+    'not_required',
+  ];
+
+  const EVENT_VERIFICATION_STATUSES: EventVerificationStatus[] = [
+    'pending',
+    'verified',
+    'rejected',
+  ];
+
+  app.get(
+    '/api/events/registrations/summary',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const caller = await resolveCallerRole(req.authUser!);
+        if (!isCallerApproved(caller.accountStatus) || !EVENT_REG_STAFF_ROLES.includes(caller.role as typeof EVENT_REG_STAFF_ROLES[number])) {
+          res.status(403).json({ error: 'Not authorized to view event registrations.' });
+          return;
+        }
+        const isHq = caller.role === 'super_admin' || caller.role === 'head_pastor';
+        const summaries = await listEventRegistrationSummariesSql(isHq ? null : caller.branchIds);
+        res.json({ ok: true, summaries });
+      } catch (err) {
+        console.error('GET /api/events/registrations/summary error:', err);
+        res.status(500).json({ error: 'Failed to load registration summaries.' });
+      }
+    }
+  );
+
+  app.get(
+    '/api/events/:eventId/registrations',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const eventId = String(req.params.eventId || '').trim();
+        const branchId = String(req.query.branchId || 'headquarters').trim();
+        if (!eventId || eventId.length > 128) {
+          res.status(400).json({ error: 'Valid eventId is required.' });
+          return;
+        }
+        const caller = await resolveCallerRole(req.authUser!);
+        const perm = authorizeRoleAndBranch(caller, EVENT_REG_STAFF_ROLES, branchId, {
+          allowAllForNonHq: true,
+        });
+        if (!perm.allowed) {
+          res.status(403).json({ error: perm.reason || 'Forbidden.' });
+          return;
+        }
+        const registrations = await listEventRegistrationsSql(eventId);
+        res.json({ ok: true, registrations });
+      } catch (err) {
+        console.error('GET /api/events/:eventId/registrations error:', err);
+        res.status(500).json({ error: 'Failed to load event registrations.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/events/:eventId/registrations/sync-google-form',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const eventId = String(req.params.eventId || '').trim();
+        const {
+          branchId = 'headquarters',
+          formId = '',
+          requiresPayment = false,
+          registrationFeeGHS = 0,
+        } = (req.body || {}) as {
+          branchId?: string;
+          formId?: string;
+          requiresPayment?: boolean;
+          registrationFeeGHS?: number;
+        };
+
+        const googleAccessToken = String(req.headers['x-google-access-token'] || '').trim();
+        if (!googleAccessToken) {
+          res.status(401).json({
+            error: 'Please connect Google Forms first to sync responses.',
+            code: 'GOOGLE_REAUTH_REQUIRED',
+          });
+          return;
+        }
+
+        if (!eventId || eventId.length > 128) {
+          res.status(400).json({ error: 'Valid eventId is required.' });
+          return;
+        }
+        const trimmedFormId = String(formId || '').trim();
+        if (!isValidGoogleFormId(trimmedFormId)) {
+          res.status(400).json({
+            error:
+              'Enter a valid Google Form ID (copied from your form edit link /forms/d/<FORM_ID>/edit).',
+          });
+          return;
+        }
+
+        const caller = await resolveCallerRole(req.authUser!);
+        const perm = authorizeRoleAndBranch(caller, EVENT_REG_STAFF_ROLES, branchId, {
+          allowAllForNonHq: true,
+        });
+        if (!perm.allowed) {
+          res.status(403).json({ error: perm.reason || 'Forbidden.' });
+          return;
+        }
+
+        const safeFormId = encodeURIComponent(trimmedFormId);
+        const formMetaResp = await fetch(`https://forms.googleapis.com/v1/forms/${safeFormId}`, {
+          headers: { Authorization: `Bearer ${googleAccessToken}` },
+        });
+
+        if (formMetaResp.status === 401) {
+          res.status(401).json({
+            error: 'Your Google Forms session expired. Please reconnect with Google.',
+            code: 'GOOGLE_REAUTH_REQUIRED',
+          });
+          return;
+        }
+        if (formMetaResp.status === 403) {
+          res.status(403).json({
+            error:
+              'Your Google account does not have view/editor permission on this Google Form, or the form belongs to a different account.',
+          });
+          return;
+        }
+        if (formMetaResp.status === 404) {
+          res.status(404).json({
+            error:
+              'Google Form not found. Ensure you used the Form ID from the /d/<FORM_ID>/edit URL (not the public /d/e/ link).',
+          });
+          return;
+        }
+        if (!formMetaResp.ok) {
+          res.status(502).json({
+            error: 'Unable to reach Google Forms API. Verify the Form ID and try again.',
+          });
+          return;
+        }
+
+        interface GoogleFormSchema {
+          info?: { title?: string; documentTitle?: string };
+          items?: Array<{
+            title?: string;
+            questionItem?: { question?: { questionId?: string } };
+            questionGroupItem?: {
+              questions?: Array<{ questionId?: string; rowQuestion?: { title?: string } }>;
+            };
+          }>;
+        }
+
+        const formSchema = (await formMetaResp.json()) as GoogleFormSchema;
+        const formTitle =
+          (formSchema.info?.title || formSchema.info?.documentTitle || '').trim();
+        const questionTitles = new Map<string, string>();
+        const orderedQuestionIds: string[] = [];
+
+        for (const item of formSchema.items || []) {
+          const itemTitle = (item.title || 'Question').trim();
+          const singleId = item.questionItem?.question?.questionId;
+          if (singleId) {
+            questionTitles.set(singleId, itemTitle);
+            orderedQuestionIds.push(singleId);
+          }
+          for (const gq of item.questionGroupItem?.questions || []) {
+            if (gq.questionId) {
+              const subLabel = gq.rowQuestion?.title
+                ? `${itemTitle} — ${gq.rowQuestion.title}`
+                : itemTitle;
+              questionTitles.set(gq.questionId, subLabel);
+              orderedQuestionIds.push(gq.questionId);
+            }
+          }
+        }
+
+        interface GoogleFormResponseItem {
+          responseId?: string;
+          createTime?: string;
+          lastSubmittedTime?: string;
+          respondentEmail?: string;
+          answers?: Record<
+            string,
+            {
+              questionId?: string;
+              textAnswers?: { answers?: Array<{ value?: string }> };
+            }
+          >;
+        }
+
+        const allResponses: GoogleFormResponseItem[] = [];
+        let pageToken: string | undefined;
+        let pageCount = 0;
+
+        while (pageCount < 10) {
+          pageCount += 1;
+          const url = new URL(`https://forms.googleapis.com/v1/forms/${safeFormId}/responses`);
+          if (pageToken) {
+            url.searchParams.set('pageToken', pageToken);
+          }
+          const respListRes = await fetch(url.toString(), {
+            headers: { Authorization: `Bearer ${googleAccessToken}` },
+          });
+
+          if (respListRes.status === 401) {
+            res.status(401).json({
+              error: 'Your Google Forms session expired. Please reconnect with Google.',
+              code: 'GOOGLE_REAUTH_REQUIRED',
+            });
+            return;
+          }
+          if (!respListRes.ok) {
+            res.status(502).json({ error: 'Failed to read Google Form responses.' });
+            return;
+          }
+
+          const respPage = (await respListRes.json()) as {
+            responses?: GoogleFormResponseItem[];
+            nextPageToken?: string;
+          };
+          if (Array.isArray(respPage.responses)) {
+            allResponses.push(...respPage.responses);
+          }
+          if (!respPage.nextPageToken) break;
+          pageToken = respPage.nextPageToken;
+        }
+
+        const feeNumber =
+          typeof registrationFeeGHS === 'number' && Number.isFinite(registrationFeeGHS)
+            ? Math.max(0, registrationFeeGHS)
+            : 0;
+
+        const mappedItems = allResponses
+          .filter((r) => Boolean(r.responseId))
+          .map((r, index) => {
+            const answerMap = r.answers || {};
+            const keysInOrder = [
+              ...orderedQuestionIds.filter((qid) => Boolean(answerMap[qid])),
+              ...Object.keys(answerMap).filter((qid) => !orderedQuestionIds.includes(qid)),
+            ];
+
+            const answers: EventRegistrationAnswer[] = [];
+            let detectedName = '';
+            let detectedFirstName = '';
+            let detectedLastName = '';
+            let detectedEmail = (r.respondentEmail || '').trim();
+            let detectedPhone = '';
+            let detectedPaymentText = '';
+            let detectedRef = '';
+            let detectedAmount = 0;
+
+            for (const qid of keysInOrder) {
+              const entry = answerMap[qid];
+              const qTitle = questionTitles.get(qid) || 'Response';
+              const valueText = (entry?.textAnswers?.answers || [])
+                .map((a) => (a.value || '').trim())
+                .filter(Boolean)
+                .join(', ');
+              if (!valueText) continue;
+
+              answers.push({ question: qTitle, answer: valueText });
+              const lowerQ = qTitle.toLowerCase();
+
+              if (!detectedFirstName && /\bfirst\s*name\b/i.test(lowerQ)) {
+                detectedFirstName = valueText;
+              } else if (!detectedLastName && /\b(last\s*name|surname)\b/i.test(lowerQ)) {
+                detectedLastName = valueText;
+              } else if (
+                !detectedName &&
+                /\b(full\s*name|your\s*name|attendee\s*name|member\s*name|participant|name)\b/i.test(
+                  lowerQ
+                ) &&
+                !/branch|church|department|emergency|next of kin/i.test(lowerQ)
+              ) {
+                detectedName = valueText;
+              }
+
+              if (!detectedEmail && /e-?mail/i.test(lowerQ)) {
+                detectedEmail = valueText;
+              }
+              if (!detectedPhone && /phone|tel|mobile|whatsapp|contact\s*num/i.test(lowerQ)) {
+                detectedPhone = valueText;
+              }
+              if (/reference|momo\s*id|transaction\s*id|receipt\s*no/i.test(lowerQ)) {
+                detectedRef = detectedRef || valueText;
+              }
+              if (/amount\s*paid|fee\s*paid|how\s*much/i.test(lowerQ)) {
+                const parsedAmt = Number(valueText.replace(/[^0-9.]/g, ''));
+                if (Number.isFinite(parsedAmt) && parsedAmt > 0) {
+                  detectedAmount = Math.round((parsedAmt + Number.EPSILON) * 100) / 100;
+                }
+              }
+              if (/paid|payment\s*status|have\s*you\s*paid|fee\s*status/i.test(lowerQ)) {
+                detectedPaymentText = detectedPaymentText || valueText;
+              }
+            }
+
+            if (!detectedName && (detectedFirstName || detectedLastName)) {
+              detectedName = `${detectedFirstName} ${detectedLastName}`.trim();
+            }
+            const respondentName = (
+              detectedName ||
+              detectedEmail ||
+              detectedPhone ||
+              `Registrant #${index + 1}`
+            ).slice(0, 120);
+
+            let paymentStatus = inferPaymentStatusFromText(
+              detectedPaymentText,
+              Boolean(requiresPayment)
+            );
+            if (detectedAmount > 0 && paymentStatus === 'unpaid') {
+              paymentStatus = 'paid';
+            }
+            const amountPaidGHS =
+              detectedAmount > 0
+                ? detectedAmount
+                : paymentStatus === 'paid' && feeNumber > 0
+                ? feeNumber
+                : 0;
+
+            return {
+              googleResponseId: String(r.responseId || ''),
+              respondentName,
+              respondentEmail: detectedEmail.slice(0, 160),
+              respondentPhone: detectedPhone.slice(0, 40),
+              paymentStatus,
+              amountPaidGHS,
+              paymentReference: detectedRef.slice(0, 80),
+              answers,
+              submittedAt: r.lastSubmittedTime || r.createTime || new Date().toISOString(),
+            };
+          });
+
+        const { inserted, updated } = await upsertGoogleFormResponsesSql({
+          eventId,
+          branchId: branchId || 'headquarters',
+          actorUid: req.authUser!.uid,
+          items: mappedItems,
+        });
+
+        await insertActivityLogSql({
+          branchId: branchId || 'headquarters',
+          actorUid: req.authUser!.uid,
+          actorEmail: req.authUser!.email,
+          action: 'event_google_form_synced',
+          targetType: 'event',
+          targetId: eventId,
+          summary: `Synced ${mappedItems.length} Google Form response(s) (${inserted} new, ${updated} updated).`,
+        }).catch(() => undefined);
+
+        const registrations = await listEventRegistrationsSql(eventId);
+        res.json({
+          ok: true,
+          formTitle,
+          totalFetched: mappedItems.length,
+          inserted,
+          updated,
+          registrations,
+        });
+      } catch (err) {
+        console.error('POST /api/events/:eventId/registrations/sync-google-form error:', err);
+        res.status(500).json({ error: 'Failed to sync Google Form responses.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/events/:eventId/registrations/import-csv',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const eventId = String(req.params.eventId || '').trim();
+        const { branchId = 'headquarters', items = [] } = (req.body || {}) as {
+          branchId?: string;
+          items?: Array<{
+            respondentName: string;
+            respondentEmail?: string;
+            respondentPhone?: string;
+            paymentStatus?: EventPaymentStatus;
+            amountPaidGHS?: number;
+            paymentReference?: string;
+            submittedAt?: string;
+            answers?: EventRegistrationAnswer[];
+          }>;
+        };
+
+        if (!eventId || !Array.isArray(items) || items.length === 0) {
+          res.status(400).json({ error: 'Provide at least one registration row to import.' });
+          return;
+        }
+        if (items.length > 500) {
+          res.status(400).json({ error: 'Import is limited to 500 rows per batch.' });
+          return;
+        }
+
+        const caller = await resolveCallerRole(req.authUser!);
+        const perm = authorizeRoleAndBranch(caller, EVENT_REG_STAFF_ROLES, branchId, {
+          allowAllForNonHq: true,
+        });
+        if (!perm.allowed) {
+          res.status(403).json({ error: perm.reason || 'Forbidden.' });
+          return;
+        }
+
+        const sanitized = items
+          .filter((item) => item && typeof item.respondentName === 'string' && item.respondentName.trim())
+          .map((item) => ({
+            respondentName: item.respondentName.trim(),
+            respondentEmail: item.respondentEmail || '',
+            respondentPhone: item.respondentPhone || '',
+            paymentStatus: EVENT_PAYMENT_STATUSES.includes(item.paymentStatus as EventPaymentStatus)
+              ? item.paymentStatus
+              : 'unpaid',
+            amountPaidGHS:
+              typeof item.amountPaidGHS === 'number' && Number.isFinite(item.amountPaidGHS)
+                ? Math.max(0, item.amountPaidGHS)
+                : 0,
+            paymentReference: item.paymentReference || '',
+            submittedAt: item.submittedAt || new Date().toISOString(),
+            answers: Array.isArray(item.answers) ? item.answers.slice(0, 40) : [],
+          }));
+
+        const created = await createOrImportRegistrationsSql({
+          eventId,
+          branchId: branchId || 'headquarters',
+          source: 'csv_import',
+          actorUid: req.authUser!.uid,
+          items: sanitized,
+        });
+
+        await insertActivityLogSql({
+          branchId: branchId || 'headquarters',
+          actorUid: req.authUser!.uid,
+          actorEmail: req.authUser!.email,
+          action: 'event_registrations_imported',
+          targetType: 'event',
+          targetId: eventId,
+          summary: `Imported ${created.length} event registration record(s) from CSV.`,
+        }).catch(() => undefined);
+
+        const registrations = await listEventRegistrationsSql(eventId);
+        res.json({ ok: true, importedCount: created.length, registrations });
+      } catch (err) {
+        console.error('POST /api/events/:eventId/registrations/import-csv error:', err);
+        res.status(500).json({ error: 'Failed to import event registrations.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/events/:eventId/registrations',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const eventId = String(req.params.eventId || '').trim();
+        const {
+          branchId = 'headquarters',
+          respondentName = '',
+          respondentEmail = '',
+          respondentPhone = '',
+          paymentStatus = 'unpaid',
+          amountPaidGHS = 0,
+          paymentMethod = '',
+          paymentReference = '',
+          verificationStatus = 'pending',
+          notes = '',
+        } = (req.body || {}) as {
+          branchId?: string;
+          respondentName?: string;
+          respondentEmail?: string;
+          respondentPhone?: string;
+          paymentStatus?: EventPaymentStatus;
+          amountPaidGHS?: number;
+          paymentMethod?: string;
+          paymentReference?: string;
+          verificationStatus?: EventVerificationStatus;
+          notes?: string;
+        };
+
+        if (!eventId || !respondentName.trim()) {
+          res.status(400).json({ error: 'Attendee full name is required.' });
+          return;
+        }
+
+        const caller = await resolveCallerRole(req.authUser!);
+        const perm = authorizeRoleAndBranch(caller, EVENT_REG_STAFF_ROLES, branchId, {
+          allowAllForNonHq: true,
+        });
+        if (!perm.allowed) {
+          res.status(403).json({ error: perm.reason || 'Forbidden.' });
+          return;
+        }
+
+        const safePaymentStatus = EVENT_PAYMENT_STATUSES.includes(paymentStatus)
+          ? paymentStatus
+          : 'unpaid';
+        const safeVerification = EVENT_VERIFICATION_STATUSES.includes(verificationStatus)
+          ? verificationStatus
+          : 'pending';
+
+        const created = await createOrImportRegistrationsSql({
+          eventId,
+          branchId: branchId || 'headquarters',
+          source: 'manual',
+          actorUid: req.authUser!.uid,
+          items: [
+            {
+              respondentName: respondentName.trim(),
+              respondentEmail: respondentEmail.trim(),
+              respondentPhone: respondentPhone.trim(),
+              paymentStatus: safePaymentStatus,
+              amountPaidGHS: Number.isFinite(Number(amountPaidGHS))
+                ? Math.max(0, Number(amountPaidGHS))
+                : 0,
+              paymentMethod: paymentMethod.trim(),
+              paymentReference: paymentReference.trim(),
+              verificationStatus: safeVerification,
+              verifiedByName: req.authUser!.name || req.authUser!.email,
+              notes: notes.trim(),
+            },
+          ],
+        });
+
+        res.json({ ok: true, registration: created[0] });
+      } catch (err) {
+        console.error('POST /api/events/:eventId/registrations error:', err);
+        res.status(500).json({ error: 'Failed to add registration record.' });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/events/:eventId/registrations/:registrationId',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const eventId = String(req.params.eventId || '').trim();
+        const registrationId = String(req.params.registrationId || '').trim();
+        const body = (req.body || {}) as {
+          branchId?: string;
+          paymentStatus?: EventPaymentStatus;
+          amountPaidGHS?: number;
+          paymentMethod?: string;
+          paymentReference?: string;
+          verificationStatus?: EventVerificationStatus;
+          notes?: string;
+        };
+
+        const existing = await getEventRegistrationByIdSql(registrationId);
+        if (!existing || existing.eventId !== eventId) {
+          res.status(404).json({ error: 'Registration record not found.' });
+          return;
+        }
+
+        const caller = await resolveCallerRole(req.authUser!);
+        const perm = authorizeRoleAndBranch(
+          caller,
+          EVENT_REG_STAFF_ROLES,
+          existing.branchId || body.branchId || 'headquarters',
+          { allowAllForNonHq: true }
+        );
+        if (!perm.allowed) {
+          res.status(403).json({ error: perm.reason || 'Forbidden.' });
+          return;
+        }
+
+        const nextPayment =
+          body.paymentStatus !== undefined && EVENT_PAYMENT_STATUSES.includes(body.paymentStatus)
+            ? body.paymentStatus
+            : undefined;
+        const nextVerification =
+          body.verificationStatus !== undefined &&
+          EVENT_VERIFICATION_STATUSES.includes(body.verificationStatus)
+            ? body.verificationStatus
+            : undefined;
+
+        const updated = await updateEventRegistrationSql({
+          eventId,
+          registrationId,
+          paymentStatus: nextPayment,
+          amountPaidGHS:
+            typeof body.amountPaidGHS === 'number' && Number.isFinite(body.amountPaidGHS)
+              ? Math.max(0, body.amountPaidGHS)
+              : undefined,
+          paymentMethod: body.paymentMethod,
+          paymentReference: body.paymentReference,
+          verificationStatus: nextVerification,
+          verifiedByUid: req.authUser!.uid,
+          verifiedByName: req.authUser!.name || req.authUser!.email,
+          notes: body.notes,
+        });
+
+        res.json({ ok: true, registration: updated });
+      } catch (err) {
+        console.error('PATCH /api/events/:eventId/registrations/:registrationId error:', err);
+        res.status(500).json({ error: 'Failed to update registration.' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/events/:eventId/registrations/:registrationId',
+    requireFirebaseAuth,
+    async (req: AuthedRequest, res: Response) => {
+      try {
+        const eventId = String(req.params.eventId || '').trim();
+        const registrationId = String(req.params.registrationId || '').trim();
+        const existing = await getEventRegistrationByIdSql(registrationId);
+        if (!existing || existing.eventId !== eventId) {
+          res.status(404).json({ error: 'Registration record not found.' });
+          return;
+        }
+
+        const caller = await resolveCallerRole(req.authUser!);
+        const perm = authorizeRoleAndBranch(caller, EVENT_REG_STAFF_ROLES, existing.branchId, {
+          allowAllForNonHq: true,
+        });
+        if (!perm.allowed) {
+          res.status(403).json({ error: perm.reason || 'Forbidden.' });
+          return;
+        }
+
+        await deleteEventRegistrationSql({ eventId, registrationId });
+        res.json({ ok: true });
+      } catch (err) {
+        console.error('DELETE /api/events/:eventId/registrations/:registrationId error:', err);
+        res.status(500).json({ error: 'Failed to delete registration.' });
+      }
+    }
+  );
+
   return app;
 }
 
 async function startServer() {
   const app = createApp();
+
+  // Always serve OneSignal Web SDK v16 service worker from root as JavaScript
+  // (never fall through to the SPA index.html fallback).
+  app.get('/OneSignalSDKWorker.js', (_req, res) => {
+    const distWorker = path.resolve(__dirname, 'dist', 'OneSignalSDKWorker.js');
+    const publicWorker = path.resolve(__dirname, 'public', 'OneSignalSDKWorker.js');
+    const workerPath = fs.existsSync(distWorker)
+      ? distWorker
+      : fs.existsSync(publicWorker)
+      ? publicWorker
+      : null;
+
+    if (!workerPath) {
+      res.status(404).type('text/plain').send('OneSignalSDKWorker.js not found.');
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    res.sendFile(workerPath);
+  });
 
   // Mount Vite middlewares in development or static dist in production
   if (!isProduction) {
@@ -5385,6 +7093,38 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`GraceLove Chapel server running on http://0.0.0.0:${PORT}`);
+    // Lightweight in-process Africa/Accra daily birthday check (runs every 15 minutes while awake).
+    // Note: Free-tier serverless/scale-to-zero hosts sleep when idle; pair with cron-job.org / GitHub Actions hitting /api/cron/birthdays.
+    let lastCheckedAccraDate = '';
+    const checkAccraBirthdayWindow = async () => {
+      try {
+        const now = new Date();
+        const todayAccra = getAccraDateParts(now);
+        const hourStr = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Africa/Accra',
+          hour: '2-digit',
+          hour12: false,
+        }).format(now);
+        const currentHourAccra = Number(hourStr);
+        const settings = await getBirthdaySettingsSql();
+        if (!settings.enabled) return;
+        if (currentHourAccra !== settings.sendHourAccra) return;
+        if (lastCheckedAccraDate === todayAccra.iso) return;
+        lastCheckedAccraDate = todayAccra.iso;
+        const cronSecret = (process.env.CRON_SECRET || '').trim();
+        if (!cronSecret) return;
+        await fetch(`http://127.0.0.1:${PORT}/api/cron/birthdays`, {
+          method: 'POST',
+          headers: { 'x-cron-secret': cronSecret },
+        });
+      } catch {
+        // Non-fatal; external cron remains primary on scale-to-zero hosts
+      }
+    };
+    const timer = setInterval(() => {
+      void checkAccraBirthdayWindow();
+    }, 15 * 60 * 1000);
+    if (typeof timer.unref === 'function') timer.unref();
   });
 }
 

@@ -40,17 +40,17 @@ export function SaasPageHeader({
   return (
     <header className={cn('space-y-3', className)}>
       {breadcrumbs.length > 0 && (
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-[#64748B]">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-[#64748B] dark:text-[#9BB0A3]">
           {breadcrumbs.map((crumb, idx) => {
             const isLast = idx === breadcrumbs.length - 1;
             return (
               <span key={`${crumb.label}-${idx}`} className="inline-flex items-center gap-1.5 min-w-0">
-                {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-[#94A3B8] shrink-0" aria-hidden="true" />}
+                {idx > 0 && <ChevronRight className="h-3.5 w-3.5 text-[#94A3B8] dark:text-[#6E8477] shrink-0" aria-hidden="true" />}
                 {crumb.onClick && !isLast ? (
                   <button
                     type="button"
                     onClick={crumb.onClick}
-                    className="hover:text-[#06602B] transition-colors cursor-pointer whitespace-nowrap"
+                    className="hover:text-[#06602B] dark:hover:text-[#FEBF29] transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {crumb.label}
                   </button>
@@ -58,7 +58,7 @@ export function SaasPageHeader({
                   <span
                     className={cn(
                       'truncate',
-                      isLast ? 'font-medium text-[#172B18]' : 'text-[#64748B]'
+                      isLast ? 'font-medium text-[#172B18] dark:text-[#EFF6F1]' : 'text-[#64748B] dark:text-[#9BB0A3]'
                     )}
                   >
                     {crumb.label}
@@ -72,10 +72,14 @@ export function SaasPageHeader({
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-[-0.025em] leading-tight text-[#172B18]">
+          <div className="flex items-center gap-1.5 mb-2" aria-hidden="true">
+            <span className="h-1 w-7 rounded-full bg-[#06602B] dark:bg-[#199E4E]" />
+            <span className="h-1 w-2.5 rounded-full bg-[#FEBF29]" />
+          </div>
+          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-[-0.025em] leading-tight text-[#172B18] dark:text-[#EFF6F1]">
             {title}
           </h1>
-          <p className="mt-1 text-sm text-[#64748B] max-w-2xl">{description}</p>
+          <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3] max-w-2xl">{description}</p>
         </div>
 
         {actions && <div className="flex flex-wrap items-center gap-2.5 shrink-0">{actions}</div>}
@@ -96,7 +100,7 @@ interface CollapsibleOverviewCardProps {
 }
 
 /**
- * Airy collapsible Overview container matching the screenshot's rounded white shell,
+ * Airy collapsible Overview container matching the screenshot's rounded shell,
  * toolbar row (period/scope filter pill, updated timestamp, tinted Export button), and bento content.
  */
 export function CollapsibleOverviewCard({
@@ -114,18 +118,21 @@ export function CollapsibleOverviewCard({
   return (
     <section
       className={cn(
-        'bg-white border border-[#E2E8E2] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] overflow-hidden',
+        'bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] overflow-hidden',
         className
       )}
     >
-      <div className="px-5 sm:px-6 py-4 flex items-center justify-between gap-4">
-        <h2 className="text-[15px] font-semibold text-[#172B18]">{title}</h2>
+      <div className="px-5 sm:px-6 py-4 flex items-center justify-between gap-4 border-b border-[#F1F5F2] dark:border-[#20372A]">
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-[#FEBF29] ring-2 ring-[#06602B]/20 dark:ring-[#FEBF29]/25 shrink-0" aria-hidden="true" />
+          <h2 className="text-[15px] font-semibold text-[#172B18] dark:text-[#EFF6F1]">{title}</h2>
+        </div>
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-label={open ? `Collapse ${title}` : `Expand ${title}`}
-          className="h-8 w-8 rounded-full flex items-center justify-center text-[#64748B] hover:bg-[#F5F7F5] hover:text-[#172B18] transition-colors cursor-pointer"
+          className="h-8 w-8 rounded-full flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#F5F7F5] dark:hover:bg-[#182B20] hover:text-[#172B18] dark:hover:text-[#EFF6F1] transition-colors cursor-pointer"
         >
           <ChevronDown
             className={cn('h-4 w-4 transition-transform duration-200', open && 'rotate-180')}
@@ -140,8 +147,8 @@ export function CollapsibleOverviewCard({
               <div className="flex flex-wrap items-center gap-2.5">{filterSlot}</div>
               <div className="flex items-center gap-3 self-end sm:self-auto">
                 {updatedLabel && (
-                  <span className="inline-flex items-center gap-1.5 text-xs text-[#64748B] whitespace-nowrap">
-                    <RefreshCw className="h-3 w-3 text-[#94A3B8]" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">
+                    <RefreshCw className="h-3 w-3 text-[#94A3B8] dark:text-[#6E8477]" aria-hidden="true" />
                     {updatedLabel}
                   </span>
                 )}
@@ -149,7 +156,7 @@ export function CollapsibleOverviewCard({
                   <button
                     type="button"
                     onClick={onExport}
-                    className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[#ECF4EF] hover:bg-[#DFECE4] text-[#06602B] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[#ECF4EF] dark:bg-[#06602B]/30 hover:bg-[#DFECE4] dark:hover:bg-[#06602B]/45 text-[#06602B] dark:text-[#5EE094] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     {exportLabel}
@@ -203,14 +210,14 @@ export function SparklineStatCard({
     <>
       <div className="flex items-start justify-between gap-2 min-w-0">
         <div className="min-w-0">
-          <p className="text-[11px] font-medium text-[#64748B]">{kicker}</p>
-          <p className="mt-0.5 text-[13px] font-semibold text-[#172B18] truncate">{label}</p>
+          <p className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">{kicker}</p>
+          <p className="mt-0.5 text-[13px] font-semibold text-[#172B18] dark:text-[#EFF6F1] truncate">{label}</p>
         </div>
       </div>
 
       <div className="mt-3 flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[26px] font-bold tracking-[-0.03em] leading-none text-[#172B18] tabular-nums truncate">
+          <p className="text-[26px] font-bold tracking-[-0.03em] leading-none text-[#172B18] dark:text-[#EFF6F1] tabular-nums truncate">
             <AnimatedNumber value={value} formatter={formatter} />
           </p>
 
@@ -219,7 +226,7 @@ export function SparklineStatCard({
               <span
                 className={cn(
                   'inline-flex items-center gap-0.5 font-semibold tabular-nums whitespace-nowrap',
-                  isPositive ? 'text-[#06602B]' : 'text-[#B91C1C]'
+                  isPositive ? 'text-[#06602B] dark:text-[#4ADE80]' : 'text-[#B91C1C] dark:text-[#FCA5A5]'
                 )}
               >
                 {isPositive ? '+' : ''}
@@ -231,7 +238,7 @@ export function SparklineStatCard({
                 )}
               </span>
             ) : subtitle ? (
-              <span className="text-[#64748B] truncate">{subtitle}</span>
+              <span className="text-[#64748B] dark:text-[#9BB0A3] truncate">{subtitle}</span>
             ) : null}
           </div>
         </div>
@@ -241,8 +248,8 @@ export function SparklineStatCard({
             <AreaChart data={data} margin={{ top: 4, right: 2, left: 2, bottom: 2 }}>
               <defs>
                 <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor={strokeColor} stopOpacity={0.22} />
-                  <stop offset="95%" stopColor={strokeColor} stopOpacity={0.01} />
+                  <stop offset="5%" stopColor={strokeColor} stopOpacity={0.28} />
+                  <stop offset="95%" stopColor={strokeColor} stopOpacity={0.02} />
                 </linearGradient>
               </defs>
               <Tooltip
@@ -251,9 +258,10 @@ export function SparklineStatCard({
                   fontFamily: '"Plus Jakarta Sans", sans-serif',
                   fontSize: '11px',
                   borderRadius: '8px',
-                  border: '1px solid #E2E8E2',
+                  border: '1px solid var(--glc-border)',
+                  backgroundColor: 'var(--glc-white)',
                   padding: '4px 8px',
-                  color: '#172B18',
+                  color: 'var(--glc-text)',
                 }}
                 formatter={(v) => [
                   formatter ? formatter(Number(v)) : String(v),
@@ -279,7 +287,7 @@ export function SparklineStatCard({
   );
 
   const baseClass =
-    'w-full text-left bg-[#FBFCFB] hover:bg-white border border-[#E2E8E2] rounded-xl p-4 sm:p-5 flex flex-col justify-between transition-colors';
+    'w-full text-left bg-[#FBFCFB] dark:bg-[#15241B] hover:bg-white dark:hover:bg-[#192C21] border border-[#E2E8E2] dark:border-[#20372A] hover:border-[#FEBF29]/75 dark:hover:border-[#FEBF29]/60 rounded-xl p-4 sm:p-5 flex flex-col justify-between transition-colors';
 
   if (onClick) {
     return (
@@ -320,18 +328,18 @@ export function SemicircleBreakdownChart({
   const hasData = segments.some((s) => s.value > 0);
   const displaySegments = hasData
     ? segments
-    : [{ name: 'No data', value: 1, color: '#E8EFEA' }];
+    : [{ name: 'No data', value: 1, color: '#274232' }];
 
   return (
-    <div className="bg-[#FBFCFB] border border-[#E2E8E2] rounded-xl p-5 flex flex-col justify-between h-full">
-      <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E8E2]">
+    <div className="bg-[#FBFCFB] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-5 flex flex-col justify-between h-full">
+      <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E8E2] dark:border-[#20372A]">
         <div>
-          <p className="text-[11px] font-medium text-[#64748B]">{title}</p>
+          <p className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">{title}</p>
           <div className="mt-0.5 flex items-baseline gap-2">
-            <span className="text-2xl font-bold tracking-[-0.025em] text-[#172B18] tabular-nums">
+            <span className="text-2xl font-bold tracking-[-0.025em] text-[#172B18] dark:text-[#EFF6F1] tabular-nums">
               <AnimatedNumber value={total} />
             </span>
-            <span className="text-xs font-medium text-[#64748B]">{totalLabel}</span>
+            <span className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3]">{totalLabel}</span>
           </div>
         </div>
 
@@ -340,7 +348,7 @@ export function SemicircleBreakdownChart({
             <span
               className={cn(
                 'inline-flex items-center gap-1 text-xs font-semibold tabular-nums',
-                deltaPct >= 0 ? 'text-[#06602B]' : 'text-[#B91C1C]'
+                deltaPct >= 0 ? 'text-[#06602B] dark:text-[#4ADE80]' : 'text-[#B91C1C] dark:text-[#FCA5A5]'
               )}
             >
               {deltaPct >= 0 ? '+' : ''}
@@ -359,14 +367,14 @@ export function SemicircleBreakdownChart({
               </span>
             </span>
             {comparisonLabel && (
-              <p className="mt-0.5 text-[10px] text-[#64748B]">{comparisonLabel}</p>
+              <p className="mt-0.5 text-[10px] text-[#64748B] dark:text-[#9BB0A3]">{comparisonLabel}</p>
             )}
           </div>
         )}
       </div>
 
       {/* Legend */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-3 text-xs text-[#64748B]">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-3 text-xs text-[#64748B] dark:text-[#9BB0A3]">
         {segments.map((seg) => (
           <span key={seg.name} className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span
@@ -382,7 +390,7 @@ export function SemicircleBreakdownChart({
       {/* Semicircle Chart */}
       <div className="relative h-[168px] w-full mt-auto overflow-hidden">
         {!hasData ? (
-          <div className="h-full flex items-center justify-center text-xs text-[#64748B]">
+          <div className="h-full flex items-center justify-center text-xs text-[#64748B] dark:text-[#9BB0A3]">
             {emptyLabel}
           </div>
         ) : (
@@ -400,7 +408,7 @@ export function SemicircleBreakdownChart({
                 outerRadius={112}
                 paddingAngle={2}
                 strokeWidth={2}
-                stroke="#FBFCFB"
+                stroke="var(--glc-surface-subtle)"
                 isAnimationActive={!reducedMotion}
                 animationDuration={500}
               >
@@ -412,13 +420,13 @@ export function SemicircleBreakdownChart({
                 contentStyle={{
                   backgroundColor: '#172B18',
                   color: '#FFFFFF',
-                  border: 'none',
+                  border: '1px solid rgba(254, 191, 41, 0.35)',
                   borderRadius: '8px',
                   fontSize: '12px',
                   fontWeight: 600,
                   fontFamily: '"Plus Jakarta Sans", sans-serif',
                   padding: '6px 12px',
-                  boxShadow: '0 8px 20px rgba(23,43,24,0.22)',
+                  boxShadow: '0 8px 20px rgba(0,0,0,0.35)',
                 }}
                 itemStyle={{ color: '#FFFFFF' }}
               />
@@ -458,13 +466,13 @@ export function SemicircleGaugeChart({
   const hasData = segments.some((s) => s.value > 0);
   const displaySegments = hasData
     ? segments
-    : [{ name: 'No records', value: 1, color: '#E8EFEA' }];
+    : [{ name: 'No records', value: 1, color: '#274232' }];
 
   return (
-    <div className="bg-[#FBFCFB] border border-[#E2E8E2] rounded-xl p-5 flex flex-col justify-between h-full">
-      <div className="pb-3 border-b border-[#E2E8E2]">
-        <p className="text-[11px] font-medium text-[#64748B]">{kicker}</p>
-        <p className="mt-0.5 text-[14px] font-semibold text-[#172B18]">{title}</p>
+    <div className="bg-[#FBFCFB] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-5 flex flex-col justify-between h-full">
+      <div className="pb-3 border-b border-[#E2E8E2] dark:border-[#20372A]">
+        <p className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">{kicker}</p>
+        <p className="mt-0.5 text-[14px] font-semibold text-[#172B18] dark:text-[#EFF6F1]">{title}</p>
       </div>
 
       <div className="relative h-[168px] w-full my-2 flex items-center justify-center">
@@ -495,7 +503,7 @@ export function SemicircleGaugeChart({
                 contentStyle={{
                   backgroundColor: '#172B18',
                   color: '#FFFFFF',
-                  border: 'none',
+                  border: '1px solid rgba(254, 191, 41, 0.35)',
                   borderRadius: '8px',
                   fontSize: '12px',
                   fontFamily: '"Plus Jakarta Sans", sans-serif',
@@ -508,14 +516,14 @@ export function SemicircleGaugeChart({
         </ResponsiveContainer>
 
         <div className="pointer-events-none absolute inset-x-0 bottom-5 flex flex-col items-center justify-center text-center">
-          <span className="text-[11px] text-[#64748B]">{centerLabel}</span>
-          <span className="mt-0.5 text-[28px] font-bold tracking-[-0.03em] leading-none text-[#172B18] tabular-nums">
+          <span className="text-[11px] text-[#64748B] dark:text-[#9BB0A3]">{centerLabel}</span>
+          <span className="mt-0.5 text-[28px] font-bold tracking-[-0.03em] leading-none text-[#172B18] dark:text-[#EFF6F1] tabular-nums">
             <AnimatedNumber value={centerValue} formatter={centerFormatter} />
           </span>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2E8E2] text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2E8E2] dark:border-[#20372A] text-xs">
         {footerItems.map((item) => (
           <div key={item.label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span
@@ -523,8 +531,8 @@ export function SemicircleGaugeChart({
               style={{ backgroundColor: item.color }}
               aria-hidden="true"
             />
-            <span className="text-[#64748B]">{item.label}</span>
-            <span className="font-semibold text-[#172B18] tabular-nums">{item.value}</span>
+            <span className="text-[#64748B] dark:text-[#9BB0A3]">{item.label}</span>
+            <span className="font-semibold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">{item.value}</span>
           </div>
         ))}
       </div>
@@ -535,10 +543,10 @@ export function SemicircleGaugeChart({
 type StatusTone = 'green' | 'gold' | 'red' | 'slate';
 
 const STATUS_TONE_CLASSES: Record<StatusTone, string> = {
-  green: 'bg-[#ECF4EF] text-[#06602B] border-[#C9E2D2]',
-  gold: 'bg-[#FFF8E3] text-[#8A6100] border-[#F5DF9A]',
-  red: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]',
-  slate: 'bg-[#F1F5F3] text-[#475569] border-[#E2E8E2]',
+  green: 'bg-[#ECF4EF] text-[#06602B] border-[#C9E2D2] dark:bg-[#06602B]/30 dark:text-[#5EE094] dark:border-[#199E4E]/45',
+  gold: 'bg-[#FFF8E3] text-[#8A6100] border-[#F5DF9A] dark:bg-[#FEBF29]/15 dark:text-[#FEBF29] dark:border-[#FEBF29]/40',
+  red: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA] dark:bg-[#991B1B]/25 dark:text-[#FCA5A5] dark:border-[#F87171]/40',
+  slate: 'bg-[#F1F5F3] text-[#475569] border-[#E2E8E2] dark:bg-[#15241B] dark:text-[#B4C6BB] dark:border-[#20372A]',
 };
 
 export function SoftStatusLabel({

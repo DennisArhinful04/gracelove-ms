@@ -1,6 +1,10 @@
 import type { ButtonHTMLAttributes, MouseEvent } from 'react';
 import { Loader2 } from 'lucide-react';
-import { triggerHaptic, type HapticType } from '../../lib/haptics';
+import {
+  markHapticEventHandled,
+  triggerHapticDetailed,
+  type HapticType,
+} from '../../lib/haptics';
 import { cn } from '../../lib/utils';
 
 type ButtonVariant = 'primary' | 'gold' | 'outline' | 'ghost' | 'danger';
@@ -21,7 +25,7 @@ const variantClasses: Record<ButtonVariant, string> = {
   outline:
     'glc-liquid-btn glc-liquid-btn-outline hover:-translate-y-[0.5px] hover:scale-[1.01] active:translate-y-0 active:scale-[0.975] focus-visible:ring-[#06602B]/25',
   ghost:
-    'bg-transparent text-[#172B18] border border-transparent hover:bg-[#ECF4EF]/80 hover:backdrop-blur-md hover:text-[#06602B] active:scale-[0.975] focus-visible:ring-[#06602B]/25',
+    'bg-transparent text-[#172B18] dark:text-[#ECF5EF] border border-transparent hover:bg-[#ECF4EF]/80 dark:hover:bg-[#193022] hover:backdrop-blur-md hover:text-[#06602B] dark:hover:text-[#FEBF29] active:scale-[0.975] focus-visible:ring-[#06602B]/25',
   danger:
     'glc-liquid-btn glc-liquid-btn-danger hover:-translate-y-[0.5px] active:translate-y-0 active:scale-[0.975] focus-visible:ring-[#B91C1C]/25',
 };
@@ -36,7 +40,7 @@ export function Button({
   variant = 'primary',
   size = 'md',
   loading = false,
-  haptic = false,
+  haptic,
   className,
   type = 'button',
   disabled,
@@ -45,10 +49,22 @@ export function Button({
   ...props
 }: ButtonProps) {
   const isDisabled = Boolean(disabled || loading);
+  const resolvedHaptic: HapticType | false =
+    haptic !== undefined
+      ? haptic
+      : variant === 'danger'
+      ? 'warning'
+      : 'light';
 
   const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
-    if (!isDisabled && haptic) {
-      triggerHaptic(haptic);
+    if (!isDisabled) {
+      markHapticEventHandled(e.nativeEvent);
+      if (resolvedHaptic) {
+        triggerHapticDetailed(resolvedHaptic, {
+          target: e.currentTarget,
+          event: e.nativeEvent,
+        });
+      }
     }
     onClick?.(e);
   };

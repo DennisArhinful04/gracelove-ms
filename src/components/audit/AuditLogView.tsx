@@ -70,10 +70,10 @@ export function AuditLogView({ logs, branches, loading, onRefresh }: AuditLogVie
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#172B18]">
+          <h1 className="text-2xl font-bold tracking-tight text-[#172B18] dark:text-[#EFF6F1]">
             Administrative Audit Log
           </h1>
-          <p className="mt-1 text-sm text-[#64748B]">
+          <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
             Append-only history of sensitive organization, branch, and access-control actions.
           </p>
         </div>
@@ -88,14 +88,14 @@ export function AuditLogView({ logs, branches, loading, onRefresh }: AuditLogVie
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] animate-pulse" />
+              <div key={n} className="h-12 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
             ))}
           </div>
         ) : logs.length === 0 ? (
           <div className="p-12 text-center">
-            <History className="h-6 w-6 text-[#64748B] mx-auto mb-2" />
-            <h2 className="text-base font-semibold text-[#172B18]">No audit entries yet</h2>
-            <p className="mt-1 text-sm text-[#64748B]">
+            <History className="h-6 w-6 text-[#64748B] dark:text-[#9BB0A3] mx-auto mb-2" />
+            <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">No audit entries yet</h2>
+            <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
               Actions performed in your authorized branch scope will be logged permanently here.
             </p>
           </div>
@@ -103,7 +103,7 @@ export function AuditLogView({ logs, branches, loading, onRefresh }: AuditLogVie
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                   <th className="px-5 py-3.5 whitespace-nowrap">Timestamp</th>
                   <th className="px-4 py-3.5 whitespace-nowrap">Action</th>
                   <th className="px-4 py-3.5">Summary</th>
@@ -111,22 +111,22 @@ export function AuditLogView({ logs, branches, loading, onRefresh }: AuditLogVie
                   <th className="px-5 py-3.5 whitespace-nowrap">Actor</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8E2]">
+              <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                 {logs.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-[#F5F7F5]/65">
-                    <td className="px-5 py-3.5 text-xs text-[#64748B] tabular-nums whitespace-nowrap">
+                  <tr key={entry.id} className="hover:bg-[#F5F7F5]/65 dark:hover:bg-[#15241B]/70">
+                    <td className="px-5 py-3.5 text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums whitespace-nowrap">
                       {formatTimestamp(entry.createdAt)}
                     </td>
-                    <td className="px-4 py-3.5 text-xs font-semibold text-[#06602B] whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-xs font-semibold text-[#06602B] dark:text-[#5EE094] whitespace-nowrap">
                       {ACTION_LABELS[entry.action] || entry.action}
                     </td>
-                    <td className="px-4 py-3.5 text-[#172B18] min-w-[240px]">
+                    <td className="px-4 py-3.5 text-[#172B18] dark:text-[#EFF6F1] min-w-[240px]">
                       {entry.summary}
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-[#172B18] whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-xs text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">
                       {resolveBranchLabel(entry.branchId)}
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-[#64748B] whitespace-nowrap">
+                    <td className="px-5 py-3.5 text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">
                       {entry.actorName || entry.actorEmail}
                     </td>
                   </tr>

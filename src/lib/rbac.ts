@@ -1,6 +1,8 @@
 import type { Branch, UserProfile, UserRole } from '../types/chms';
+import { isNewConvertsDepartment } from './phase34Utils';
 
 const HQ_ADMIN_ROLES: ReadonlySet<UserRole> = new Set(['super_admin']);
+const HQ_VIEWER_ROLES: ReadonlySet<UserRole> = new Set(['super_admin', 'head_pastor']);
 
 const FINANCE_ROLES: ReadonlySet<UserRole> = new Set([
   'financial_secretary',
@@ -16,6 +18,7 @@ const LOCAL_ASSIGNABLE_ROLES: UserRole[] = [
 
 const HQ_ASSIGNABLE_ROLES: UserRole[] = [
   'super_admin',
+  'head_pastor',
   'branch_pastor',
   'financial_secretary',
   'general_secretary',
@@ -31,12 +34,24 @@ export function isActiveAccount(user: UserProfile | null | undefined): boolean {
   return Boolean(user && isApprovedStatus(user.accountStatus));
 }
 
-export function isHQAdmin(user: UserProfile | null | undefined): boolean {
+export function isSuperAdmin(user: UserProfile | null | undefined): boolean {
   return Boolean(user && isActiveAccount(user) && HQ_ADMIN_ROLES.has(user.role));
 }
 
+export function isHQAdmin(user: UserProfile | null | undefined): boolean {
+  return isSuperAdmin(user);
+}
+
+export function isHeadPastor(user: UserProfile | null | undefined): boolean {
+  return Boolean(user && isActiveAccount(user) && user.role === 'head_pastor');
+}
+
 export function isHQViewer(user: UserProfile | null | undefined): boolean {
-  return isHQAdmin(user);
+  return Boolean(user && isActiveAccount(user) && HQ_VIEWER_ROLES.has(user.role));
+}
+
+export function canBypassAdminAccessPassword(user: UserProfile | null | undefined): boolean {
+  return isSuperAdmin(user) || isHeadPastor(user);
 }
 
 export function isBranchPastor(user: UserProfile | null | undefined): boolean {
@@ -67,6 +82,14 @@ export function canManageUsers(user: UserProfile | null | undefined): boolean {
   return isHQAdmin(user) || isBranchPastor(user);
 }
 
+export function canConfigureAdminAccess(user: UserProfile | null | undefined): boolean {
+  return isSuperAdmin(user);
+}
+
+export function canViewAdminAccessAuditLogs(user: UserProfile | null | undefined): boolean {
+  return isSuperAdmin(user);
+}
+
 export function canAssignLocalRoles(user: UserProfile | null | undefined): boolean {
   return isHQAdmin(user) || isBranchPastor(user);
 }
@@ -80,7 +103,7 @@ export function canApproveUser(
   if (actor.uid === target.uid) return false;
   if (HQ_ADMIN_ROLES.has(actor.role)) return true;
   if (actor.role === 'branch_pastor') {
-    return !['super_admin', 'branch_pastor'].includes(target.role);
+    return !['super_admin', 'head_pastor', 'branch_pastor'].includes(target.role);
   }
   return false;
 }
@@ -123,7 +146,7 @@ export function getAccessibleBranches(
   allBranches: Branch[]
 ): Branch[] {
   if (!user || !isActiveAccount(user)) return [];
-  if (HQ_ADMIN_ROLES.has(user.role)) return allBranches;
+  if (HQ_VIEWER_ROLES.has(user.role)) return allBranches;
   const assigned = new Set(user.branchIds);
   return allBranches.filter((b) => assigned.has(b.branchId));
 }
@@ -137,7 +160,7 @@ export function getSelectableHeaderBranches(
 
 export function canExportData(user: UserProfile | null | undefined): boolean {
   if (!user || !isActiveAccount(user)) return false;
-  return isHQAdmin(user) || user.canExport;
+  return isHQViewer(user) || user.canExport;
 }
 
 export function canManageMembers(user: UserProfile | null | undefined): boolean {
@@ -153,20 +176,28 @@ export function canManageRegistrationBatches(user: UserProfile | null | undefine
   return canManageMembers(user);
 }
 
+export function canOpenDepartmentsModule(user: UserProfile | null | undefined): boolean {
+  return isActiveAccount(user);
+}
+
 export function canViewDepartments(user: UserProfile | null | undefined): boolean {
   if (!user || !isActiveAccount(user)) return false;
   if (isFinancialSecretary(user)) return false;
-  if (HQ_ADMIN_ROLES.has(user.role)) return true;
+  if (HQ_VIEWER_ROLES.has(user.role)) return true;
   return user.role !== 'general_member';
 }
 
 export function canAccessDepartment(
   user: UserProfile | null | undefined,
-  departmentId: string
+  departmentId: string,
+  departmentMeta?: { name?: string | null }
 ): boolean {
   if (!user || !isActiveAccount(user)) return false;
+  if (isNewConvertsDepartment({ id: departmentId, name: departmentMeta?.name })) {
+    return true;
+  }
   if (isFinancialSecretary(user)) return false;
-  if (HQ_ADMIN_ROLES.has(user.role)) return true;
+  if (HQ_VIEWER_ROLES.has(user.role)) return true;
   if (user.role === 'branch_pastor' || user.role === 'general_secretary') {
     return true;
   }
@@ -181,7 +212,7 @@ export function canViewPastoralNotes(user: UserProfile | null | undefined): bool
   if (!user || !isActiveAccount(user)) return false;
   if (isFinancialSecretary(user)) return false;
   return (
-    HQ_ADMIN_ROLES.has(user.role) ||
+    HQ_VIEWER_ROLES.has(user.role) ||
     user.role === 'branch_pastor' ||
     user.role === 'general_secretary'
   );
@@ -194,7 +225,7 @@ export function canManageDepartmentEmails(
   if (!user || !isActiveAccount(user)) return false;
   if (isFinancialSecretary(user)) return false;
   if (HQ_ADMIN_ROLES.has(user.role)) return true;
-  if (user.role === 'branch_pastor' || user.role === 'general_secretary') {
+  if (user.role === 'head_pastor' || user.role === 'branch_pastor' || user.role === 'general_secretary') {
     return user.canCreate || user.canEdit;
   }
   if (user.role === 'department_head' && (user.canCreate || user.canEdit)) {
@@ -209,7 +240,8 @@ export function canManageCommunications(user: UserProfile | null | undefined): b
   if (isFinancialSecretary(user)) return false;
   if (HQ_ADMIN_ROLES.has(user.role)) return true;
   return (
-    (user.role === 'branch_pastor' ||
+    (user.role === 'head_pastor' ||
+      user.role === 'branch_pastor' ||
       user.role === 'general_secretary' ||
       user.role === 'department_head') &&
     (user.canCreate || user.canEdit)
@@ -232,7 +264,7 @@ export function canViewFinance(user: UserProfile | null | undefined): boolean {
   if (user.role === 'general_secretary' || user.role === 'department_head') {
     return false;
   }
-  if (HQ_ADMIN_ROLES.has(user.role)) return true;
+  if (HQ_VIEWER_ROLES.has(user.role)) return true;
   return FINANCE_ROLES.has(user.role) && user.canView;
 }
 
@@ -261,7 +293,8 @@ export function canManageAnnouncements(user: UserProfile | null | undefined): bo
   if (isFinancialSecretary(user)) return false;
   if (HQ_ADMIN_ROLES.has(user.role)) return true;
   return (
-    (user.role === 'branch_pastor' ||
+    (user.role === 'head_pastor' ||
+      user.role === 'branch_pastor' ||
       user.role === 'general_secretary' ||
       user.role === 'department_head') &&
     (user.canCreate || user.canEdit)
@@ -274,7 +307,7 @@ export function canPublishChurchWideAnnouncement(user: UserProfile | null | unde
 
 export function canViewExecutiveReports(user: UserProfile | null | undefined): boolean {
   if (!user || !isActiveAccount(user)) return false;
-  if (HQ_ADMIN_ROLES.has(user.role)) return true;
+  if (HQ_VIEWER_ROLES.has(user.role)) return true;
   return user.canView && user.role !== 'general_member';
 }
 
@@ -282,14 +315,14 @@ export function canManageFollowUpTemplates(user: UserProfile | null | undefined)
   if (!user || !isActiveAccount(user)) return false;
   if (HQ_ADMIN_ROLES.has(user.role)) return true;
   return (
-    (user.role === 'branch_pastor' || user.role === 'general_secretary') &&
+    (user.role === 'head_pastor' || user.role === 'branch_pastor' || user.role === 'general_secretary') &&
     (user.canCreate || user.canEdit)
   );
 }
 
 export function canViewInactivityAlerts(user: UserProfile | null | undefined): boolean {
   if (!user || !isActiveAccount(user)) return false;
-  if (HQ_ADMIN_ROLES.has(user.role)) return true;
+  if (HQ_VIEWER_ROLES.has(user.role)) return true;
   return user.role === 'branch_pastor' || user.role === 'general_secretary';
 }
 

@@ -40,17 +40,18 @@ export const INITIAL_BRANCH_SEEDS = [
 export const ALL_BRANCHES_ID = 'all';
 
 /**
- * Canonical 5 leadership roles for GraceLove Chapel ChMS.
+ * Canonical leadership roles for GraceLove Chapel ChMS.
+ * Super Administrator (super_admin) and Head Pastor (head_pastor) are strictly separated.
  * Legacy role identifiers (head_office_admin, general_overseer, branch_admin,
- * treasurer, attendance_officer) are mapped cleanly to these 5 roles via normalizeUserRole.
+ * treasurer, attendance_officer) are mapped cleanly via normalizeUserRole.
  */
 export const ROLE_DEFINITIONS: RoleDefinition[] = [
   {
     id: 'super_admin',
-    label: 'Head Pastor (Global Admin)',
+    label: 'Super Administrator',
     scope: 'Headquarters',
     description:
-      'Full access across all branches and all modules. Can create/manage branches and assign or revoke Branch Pastors.',
+      'Highest level of system authority across all branches and modules. Manages users, role assignments, church settings, integrations, notifications, Admin Access, and system audit logs.',
     defaultPermissions: {
       canView: true,
       canCreate: true,
@@ -61,11 +62,26 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
     },
   },
   {
+    id: 'head_pastor',
+    label: 'Head Pastor',
+    scope: 'Headquarters',
+    description:
+      'Senior church-wide pastoral oversight across all branches. Views members, departments, attendance, reports, birthdays, announcements, and financial summaries. Cannot alter system settings, roles, or Admin Access configuration.',
+    defaultPermissions: {
+      canView: true,
+      canCreate: true,
+      canEdit: true,
+      canApprove: true,
+      canExport: true,
+      canArchive: false,
+    },
+  },
+  {
     id: 'branch_pastor',
-    label: 'Branch Pastor (Branch Admin)',
+    label: 'Branch Pastor',
     scope: 'Branch',
     description:
-      'Full access strictly scoped to their branch. Manages local departments, QR/manual member registration, communications, and local branch roles.',
+      'Full branch operations strictly scoped to their branch. Manages local departments, QR/manual member registration, communications, and local branch roles.',
     defaultPermissions: {
       canView: true,
       canCreate: true,
@@ -124,9 +140,9 @@ export const ROLE_DEFINITIONS: RoleDefinition[] = [
 
 export const PENDING_MEMBER_ROLE_DEFINITION: RoleDefinition = {
   id: 'general_member',
-  label: 'Unassigned / Revoked (No Admin Access)',
+  label: 'Ordinary Member',
   scope: 'Member',
-  description: 'Signed-in account without an active leadership role assignment.',
+  description: 'Registered member account without administrative privileges.',
   defaultPermissions: {
     canView: false,
     canCreate: false,

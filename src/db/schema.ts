@@ -307,7 +307,7 @@ export const birthdaySettings = pgTable('birthday_settings', {
   churchId: text('church_id').notNull().unique().default('gracelove-chapel'),
   enabled: boolean('enabled').notNull().default(true),
   reminderDaysJson: text('reminder_days_json').notNull().default('[7,3,0]'),
-  sendHourAccra: integer('send_hour_accra').notNull().default(7),
+  sendHourAccra: integer('send_hour_accra').notNull().default(6),
   includeAge: boolean('include_age').notNull().default(false),
   updatedByUid: text('updated_by_uid').notNull().default(''),
   updatedByName: text('updated_by_name').notNull().default(''),
@@ -345,7 +345,30 @@ export const userNotificationPreferences = pgTable('user_notification_preference
   birthdayRemindersEnabled: boolean('birthday_reminders_enabled').notNull().default(true),
   pushNotificationsEnabled: boolean('push_notifications_enabled').notNull().default(true),
   inAppRemindersEnabled: boolean('in_app_reminders_enabled').notNull().default(true),
+  churchAnnouncementsEnabled: boolean('church_announcements_enabled').notNull().default(true),
+  departmentAnnouncementsEnabled: boolean('department_announcements_enabled').notNull().default(true),
+  meetingRemindersEnabled: boolean('meeting_reminders_enabled').notNull().default(true),
+  eventRemindersEnabled: boolean('event_reminders_enabled').notNull().default(true),
+  adminAlertsEnabled: boolean('admin_alerts_enabled').notNull().default(true),
+  memberAdminAlertsEnabled: boolean('member_admin_alerts_enabled').notNull().default(true),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const pushNotificationLogs = pgTable('push_notification_logs', {
+  id: serial('id').primaryKey(),
+  category: text('category').notNull().default('birthday'),
+  title: text('title').notNull(),
+  message: text('message').notNull(),
+  recipientUid: text('recipient_uid').notNull().default(''),
+  recipientRole: text('recipient_role').notNull().default(''),
+  branchId: text('branch_id').notNull().default('headquarters'),
+  departmentId: text('department_id').notNull().default(''),
+  provider: text('provider').notNull().default('onesignal'),
+  providerMessageId: text('provider_message_id').notNull().default(''),
+  status: text('status').notNull().default('pending'), // 'sent' | 'failed' | 'not_configured' | 'skipped'
+  errorMessage: text('error_message').notNull().default(''),
+  createdByUid: text('created_by_uid').notNull().default('system'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
 export const userDeviceTokens = pgTable('user_device_tokens', {
@@ -376,6 +399,73 @@ export const imagekitUploadLogs = pgTable('imagekit_upload_logs', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+export const adminAccessConfig = pgTable('admin_access_config', {
+  id: serial('id').primaryKey(),
+  churchId: text('church_id').notNull().unique().default('gracelove-chapel'),
+  enabled: boolean('enabled').notNull().default(true),
+  passwordHash: text('password_hash').notNull().default(''),
+  sessionDurationMinutes: integer('session_duration_minutes').notNull().default(30),
+  enabledSectionsJson: text('enabled_sections_json')
+    .notNull()
+    .default('["overview","directory","activity","audit"]'),
+  eligibleRolesJson: text('eligible_roles_json')
+    .notNull()
+    .default('["general_secretary","department_head","branch_pastor","financial_secretary","general_member"]'),
+  updatedByUid: text('updated_by_uid').notNull().default(''),
+  updatedByName: text('updated_name').notNull().default(''),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const adminAccessSessions = pgTable('admin_access_sessions', {
+  id: serial('id').primaryKey(),
+  sessionTokenHash: text('session_token_hash').notNull().unique(),
+  uid: text('uid').notNull(),
+  email: text('email').notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+  revoked: boolean('revoked').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const adminAccessAuditLogs = pgTable('admin_access_audit_logs', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull(),
+  email: text('email').notNull(),
+  displayName: text('display_name').notNull().default(''),
+  originalRole: text('original_role').notNull().default(''),
+  elevatedStatus: text('elevated_status').notNull().default(''),
+  success: boolean('success').notNull(),
+  reason: text('reason').notNull().default(''),
+  ipAddress: text('ip_address').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const eventRegistrations = pgTable('event_registrations', {
+  id: serial('id').primaryKey(),
+  registrationId: text('registration_id').notNull().unique(),
+  eventId: text('event_id').notNull(),
+  branchId: text('branch_id').notNull().default('headquarters'),
+  source: text('source').notNull().default('manual'), // 'google_form' | 'csv_import' | 'manual'
+  googleResponseId: text('google_response_id').notNull().default(''),
+  respondentName: text('respondent_name').notNull(),
+  respondentEmail: text('respondent_email').notNull().default(''),
+  respondentPhone: text('respondent_phone').notNull().default(''),
+  paymentStatus: text('payment_status').notNull().default('unpaid'), // 'paid' | 'unpaid' | 'waived' | 'not_required'
+  amountPaidGHS: text('amount_paid_ghs').notNull().default('0'),
+  paymentMethod: text('payment_method').notNull().default(''),
+  paymentReference: text('payment_reference').notNull().default(''),
+  verificationStatus: text('verification_status').notNull().default('pending'), // 'pending' | 'verified' | 'rejected'
+  verifiedByUid: text('verified_by_uid').notNull().default(''),
+  verifiedByName: text('verified_by_name').notNull().default(''),
+  verifiedAt: text('verified_at').notNull().default(''),
+  answersJson: text('answers_json').notNull().default('[]'),
+  notes: text('notes').notNull().default(''),
+  submittedAt: text('submitted_at').notNull().default(''),
+  createdByUid: text('created_by_uid').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 
 export const branchesRelations = relations(branches, ({ many }) => ({
   departments: many(departments),

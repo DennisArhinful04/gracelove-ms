@@ -188,7 +188,9 @@ export async function getMemberBranchInSql(memberId: string): Promise<string | n
 export async function listMembersGrowthSql(args: {
   branchIds?: string[] | null;
   includeTithe: boolean;
+  includeEvaluationDetails?: boolean;
 }): Promise<MemberGrowthProfile[]> {
+  const showEval = args.includeEvaluationDetails !== false;
   const rows =
     args.branchIds && args.branchIds.length > 0
       ? await db
@@ -206,14 +208,14 @@ export async function listMembersGrowthSql(args: {
     conversionDate: r.conversionDate || '',
     invitedByMemberId: r.invitedByMemberId || '',
     invitedByName: r.invitedByName || '',
-    assignedOfficerId: r.assignedOfficerId || '',
+    assignedOfficerId: showEval ? r.assignedOfficerId || '' : '',
     discipleshipCount: r.discipleshipCount ?? 0,
     membershipStage: normalizeMembershipStage(r.membershipStage),
     ...(args.includeTithe
       ? { titheCommitmentStatus: normalizeTitheCommitmentStatus(r.titheCommitmentStatus) }
       : {}),
-    workerEvaluationScore: clampWorkerEvaluationScore(r.workerEvaluationScore),
-    workerEvaluationNotes: r.workerEvaluationNotes || '',
+    workerEvaluationScore: showEval ? clampWorkerEvaluationScore(r.workerEvaluationScore) : 5,
+    workerEvaluationNotes: showEval ? r.workerEvaluationNotes || '' : '',
     trainingSessionsCount: r.trainingSessionsCount ?? 0,
     spiritualPipeline: normalizeSpiritualPipeline(r.spiritualPipelineJson),
     updatedAt: r.updatedAt ? r.updatedAt.toISOString() : undefined,

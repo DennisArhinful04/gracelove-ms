@@ -174,8 +174,8 @@ export function EventPublicPortal({
       : '';
 
   return (
-    <div className="min-h-screen bg-[#F5F7F5] flex flex-col items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-xl bg-white rounded-2xl border border-[#E2E8E2] shadow-sm overflow-hidden">
+    <div className="min-h-screen bg-[#F5F7F5] dark:bg-[#08100B] flex flex-col items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-xl bg-white dark:bg-[#101C15] rounded-2xl border border-[#E2E8E2] dark:border-[#20372A] shadow-sm overflow-hidden">
         <div className="bg-[#06602B] px-6 py-5 border-b-4 border-[#FEBF29] flex flex-col items-start sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="bg-white rounded-lg px-2.5 py-1.5">
             <BrandLogo size="sm" />
@@ -186,14 +186,14 @@ export function EventPublicPortal({
         <div className="p-6 sm:p-8 space-y-5">
           {loading ? (
             <div className="py-12 text-center space-y-2">
-              <div className="h-6 w-6 border-2 border-[#06602B] border-t-transparent rounded-full animate-spin mx-auto" />
-              <p className="text-sm text-[#64748B]">Verifying secure invitation link…</p>
+              <div className="h-6 w-6 border-2 border-[#06602B] dark:border-[#5EE094] border-t-transparent rounded-full animate-spin mx-auto" />
+              <p className="text-sm text-[#64748B] dark:text-[#9BB0A3]">Verifying secure invitation link…</p>
             </div>
           ) : error ? (
             <div className="text-center space-y-4 py-6">
-              <Lock className="h-8 w-8 text-[#8A6100] mx-auto" />
-              <h1 className="text-lg font-bold text-[#172B18]">Link Verification Notice</h1>
-              <p className="text-sm text-[#64748B] leading-relaxed">{error}</p>
+              <Lock className="h-8 w-8 text-[#8A6100] dark:text-[#FEBF29] mx-auto" />
+              <h1 className="text-lg font-bold text-[#172B18] dark:text-[#EFF6F1]">Link Verification Notice</h1>
+              <p className="text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">{error}</p>
               <Button variant="primary" onClick={onReturnHome}>
                 Return to {CHURCH_NAME}
               </Button>
@@ -201,22 +201,22 @@ export function EventPublicPortal({
           ) : payload?.typ === 'rsvp' ? (
             <>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B]">
+                <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#06602B] dark:text-[#5EE094]">
                   Event RSVP
                 </p>
-                <h1 className="mt-1 text-2xl font-bold text-[#172B18]">
+                <h1 className="mt-1 text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1]">
                   {payload.eventTitle || 'GraceLove Chapel Event'}
                 </h1>
-                <p className="mt-1 text-sm text-[#64748B]">
-                  Invited: <strong className="text-[#172B18]">{payload.memberName}</strong> ({payload.emailMasked})
+                <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
+                  Invited: <strong className="text-[#172B18] dark:text-[#EFF6F1]">{payload.memberName}</strong> ({payload.emailMasked})
                 </p>
               </div>
 
-              <div className="rounded-xl bg-[#F5F7F5] border border-[#E2E8E2] p-4 space-y-1.5 text-sm">
-                <p><span className="text-[#64748B]">Date:</span> <strong>{payload.eventDate}</strong></p>
-                <p><span className="text-[#64748B]">Time:</span> <strong>{formatEventTimeWindow(payload.eventStartTime, payload.eventEndTime)}</strong></p>
-                {payload.eventVenue && <p><span className="text-[#64748B]">Venue:</span> <strong>{payload.eventVenue}</strong></p>}
-                {payload.branchName && <p><span className="text-[#64748B]">Branch:</span> <strong>{payload.branchName}</strong></p>}
+              <div className="rounded-xl bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] p-4 space-y-1.5 text-sm text-[#172B18] dark:text-[#EFF6F1]">
+                <p><span className="text-[#64748B] dark:text-[#9BB0A3]">Date:</span> <strong>{payload.eventDate}</strong></p>
+                <p><span className="text-[#64748B] dark:text-[#9BB0A3]">Time:</span> <strong>{formatEventTimeWindow(payload.eventStartTime, payload.eventEndTime)}</strong></p>
+                {payload.eventVenue && <p><span className="text-[#64748B] dark:text-[#9BB0A3]">Venue:</span> <strong>{payload.eventVenue}</strong></p>}
+                {payload.branchName && <p><span className="text-[#64748B] dark:text-[#9BB0A3]">Branch:</span> <strong>{payload.branchName}</strong></p>}
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -237,16 +237,16 @@ export function EventPublicPortal({
                 </Button>
               </div>
 
-              <div className="pt-4 border-t border-[#E2E8E2] space-y-3">
+              <div className="pt-4 border-t border-[#E2E8E2] dark:border-[#20372A] space-y-3">
                 {savedMessage ? (
-                  <div className="rounded-lg bg-[#ECF4EF] border border-[#06602B]/25 p-4 flex items-center gap-2.5 text-sm text-[#06602B] font-medium">
+                  <div className="rounded-lg bg-[#ECF4EF] dark:bg-[#172B1F] border border-[#06602B]/25 dark:border-[#264232] p-4 flex items-center gap-2.5 text-sm text-[#06602B] dark:text-[#5EE094] font-medium">
                     <CheckCircle2 className="h-5 w-5 shrink-0" />
                     {savedMessage}
                   </div>
                 ) : !authUid ? (
                   <div className="space-y-3">
-                    <p className="text-xs text-[#64748B] flex items-center gap-1.5">
-                      <ShieldCheck className="h-4 w-4 text-[#06602B] shrink-0" />
+                    <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] flex items-center gap-1.5">
+                      <ShieldCheck className="h-4 w-4 text-[#06602B] dark:text-[#5EE094] shrink-0" />
                       Sign in with your verified Google account to record or update your RSVP securely.
                     </p>
                     <Button onClick={() => void onRequestGoogleSignIn()}>
@@ -270,7 +270,7 @@ export function EventPublicPortal({
                           className={`h-10 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
                             selectedRsvp === opt.id
                               ? 'bg-[#06602B] text-white border-[#06602B]'
-                              : 'bg-white text-[#172B18] border-[#E2E8E2] hover:bg-[#F5F7F5]'
+                              : 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] border-[#E2E8E2] dark:border-[#264232] hover:bg-[#F5F7F5] dark:hover:bg-[#15241B]'
                           }`}
                         >
                           {opt.label}
@@ -282,7 +282,7 @@ export function EventPublicPortal({
                       value={rsvpNote}
                       onChange={(e) => setRsvpNote(e.target.value)}
                       placeholder="Optional note for the organizer..."
-                      className="w-full h-10 px-3 rounded-lg border border-[#E2E8E2] text-sm"
+                      className="w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587]"
                     />
                     <Button onClick={() => void handleSaveRsvp()} loading={saving}>
                       Submit RSVP Response
@@ -294,23 +294,23 @@ export function EventPublicPortal({
           ) : payload ? (
             <>
               <div className="flex items-start gap-3">
-                <Mail className="h-6 w-6 text-[#06602B] shrink-0 mt-0.5" />
+                <Mail className="h-6 w-6 text-[#06602B] dark:text-[#5EE094] shrink-0 mt-0.5" />
                 <div>
-                  <h1 className="text-xl font-bold text-[#172B18]">Email Notification Preferences</h1>
-                  <p className="mt-1 text-xs text-[#64748B]">
+                  <h1 className="text-xl font-bold text-[#172B18] dark:text-[#EFF6F1]">Email Notification Preferences</h1>
+                  <p className="mt-1 text-xs text-[#64748B] dark:text-[#9BB0A3]">
                     Account: {payload.emailMasked}
                   </p>
                 </div>
               </div>
 
               {savedMessage ? (
-                <div className="rounded-lg bg-[#ECF4EF] border border-[#06602B]/25 p-4 flex items-center gap-2.5 text-sm text-[#06602B] font-medium">
+                <div className="rounded-lg bg-[#ECF4EF] dark:bg-[#172B1F] border border-[#06602B]/25 dark:border-[#264232] p-4 flex items-center gap-2.5 text-sm text-[#06602B] dark:text-[#5EE094] font-medium">
                   <CheckCircle2 className="h-5 w-5 shrink-0" />
                   {savedMessage}
                 </div>
               ) : !authUid ? (
                 <div className="space-y-3 pt-2">
-                  <p className="text-xs text-[#64748B]">
+                  <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
                     Verify your identity with Google to update your email notification settings securely.
                   </p>
                   <Button onClick={() => void onRequestGoogleSignIn()}>
@@ -328,7 +328,7 @@ export function EventPublicPortal({
                   ].map((item) => (
                     <label
                       key={item.key}
-                      className="flex items-center gap-3 p-3 rounded-lg border border-[#E2E8E2] text-sm text-[#172B18] cursor-pointer hover:bg-[#F5F7F5]"
+                      className="flex items-center gap-3 p-3 rounded-lg border border-[#E2E8E2] dark:border-[#20372A] text-sm text-[#172B18] dark:text-[#EFF6F1] cursor-pointer hover:bg-[#F5F7F5] dark:hover:bg-[#15241B]"
                     >
                       <input
                         type="checkbox"
@@ -350,11 +350,11 @@ export function EventPublicPortal({
           ) : null}
 
           {!error && (
-            <div className="pt-4 border-t border-[#E2E8E2] text-center">
+            <div className="pt-4 border-t border-[#E2E8E2] dark:border-[#20372A] text-center">
               <button
                 type="button"
                 onClick={onReturnHome}
-                className="text-xs font-medium text-[#06602B] hover:underline cursor-pointer"
+                className="text-xs font-medium text-[#06602B] dark:text-[#5EE094] hover:underline cursor-pointer"
               >
                 Open GraceLove Chapel Portal
               </button>

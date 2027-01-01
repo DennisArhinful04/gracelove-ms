@@ -6,9 +6,11 @@ import {
   Calendar,
   ClipboardCheck,
   Coins,
+  Compass,
   FileBarChart2,
   HandCoins,
   History,
+  KeyRound,
   LayoutDashboard,
   Megaphone,
   Receipt,
@@ -39,6 +41,7 @@ interface GlobalSearchModalProps {
 const CORE_ROUTES: Array<{ id: ModuleId; label: string; group: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard Overview', group: 'Overview', icon: LayoutDashboard },
   { id: 'members', label: 'Members Directory', group: 'Church Management', icon: UsersRound },
+  { id: 'spiritual-pipeline', label: 'Spiritual Development Pipeline', group: 'Church Management', icon: Compass },
   { id: 'visitors', label: 'Visitors & Follow-Ups', group: 'Church Management', icon: UserPlus },
   { id: 'departments', label: 'Departments & Ministries', group: 'Church Management', icon: Building2 },
   { id: 'attendance', label: 'Service Attendance', group: 'Church Management', icon: ClipboardCheck },
@@ -51,6 +54,7 @@ const CORE_ROUTES: Array<{ id: ModuleId; label: string; group: string; icon: typ
   { id: 'finance-pledges', label: 'Pledges & Campaigns', group: 'Finance', icon: HandCoins },
   { id: 'finance-reports', label: 'Budgets & Financial Reports', group: 'Finance', icon: Receipt },
   { id: 'branches', label: 'Branch Directory & Comparison', group: 'Administration', icon: Building2 },
+  { id: 'admin-access', label: 'Admin Access', group: 'Quick Access', icon: KeyRound },
   { id: 'users', label: 'Users & Permissions', group: 'Administration', icon: Users },
   { id: 'reports', label: 'Executive Reporting Centre', group: 'Administration', icon: FileBarChart2 },
   { id: 'audit', label: 'Administrative Audit Log', group: 'Administration', icon: History },
@@ -135,7 +139,7 @@ export function GlobalSearchModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: prefersReduced ? 0 : 0.16, ease: GLC_EASE }}
-          className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-[#172B18]/45 backdrop-blur-[3px] no-print"
+          className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-[#172B18]/45 dark:bg-black/70 backdrop-blur-[3px] no-print"
           role="dialog"
           aria-modal="true"
           aria-label="Global workspace search"
@@ -149,11 +153,11 @@ export function GlobalSearchModal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
             transition={{ duration: prefersReduced ? 0 : 0.2, ease: GLC_EASE }}
-            className="w-full max-w-xl bg-white rounded-2xl border border-[#E2E8E2] overflow-hidden"
+            className="w-full max-w-xl bg-white dark:bg-[#101C15] rounded-2xl border border-[#E2E8E2] dark:border-[#20372A] overflow-hidden"
             style={{ boxShadow: 'var(--glc-shadow-modal)' }}
           >
-            <div className="flex items-center gap-3 px-4 h-14 border-b border-[#E2E8E2]">
-              <Search className="h-4 w-4 text-[#06602B] shrink-0" aria-hidden="true" />
+            <div className="flex items-center gap-3 px-4 h-14 border-b border-[#E2E8E2] dark:border-[#20372A]">
+              <Search className="h-4 w-4 text-[#06602B] dark:text-[#FEBF29] shrink-0" aria-hidden="true" />
               <input
                 ref={inputRef}
                 type="search"
@@ -161,13 +165,13 @@ export function GlobalSearchModal({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search branches, pages, or activity logs…"
                 aria-label="Search GraceLove Chapel portal"
-                className="flex-1 bg-transparent text-sm text-[#172B18] placeholder:text-[#94A3B8] focus:outline-none"
+                className="flex-1 bg-transparent text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#789082] focus:outline-none"
               />
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Close search"
-                className="h-8 w-8 rounded-lg flex items-center justify-center text-[#64748B] hover:bg-[#F5F7F5] hover:text-[#172B18] cursor-pointer"
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#F5F7F5] dark:hover:bg-[#182B20] hover:text-[#172B18] dark:hover:text-[#EFF6F1] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -176,8 +180,8 @@ export function GlobalSearchModal({
             <div className="max-h-[58vh] overflow-y-auto p-2 space-y-3">
               {totalMatches === 0 ? (
                 <div className="py-10 text-center">
-                  <p className="text-sm font-medium text-[#172B18]">No matching results</p>
-                  <p className="mt-1 text-xs text-[#64748B]">
+                  <p className="text-sm font-medium text-[#172B18] dark:text-[#EFF6F1]">No matching results</p>
+                  <p className="mt-1 text-xs text-[#64748B] dark:text-[#9BB0A3]">
                     Try searching for “Duase”, “KNUST”, “Branches”, or “Settings”.
                   </p>
                 </div>
@@ -185,7 +189,7 @@ export function GlobalSearchModal({
                 <>
                   {matchingBranches.length > 0 && (
                     <div>
-                      <p className="px-3 py-1.5 text-[11px] font-semibold text-[#64748B]">
+                      <p className="px-3 py-1.5 text-[11px] font-semibold text-[#64748B] dark:text-[#9BB0A3]">
                         Branches
                       </p>
                       <div className="space-y-0.5">
@@ -197,22 +201,22 @@ export function GlobalSearchModal({
                               onSelectBranchAndView(branch.branchId);
                               onClose();
                             }}
-                            className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-left hover:bg-[#ECF4EF] transition-colors cursor-pointer group"
+                            className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-left hover:bg-[#ECF4EF] dark:hover:bg-[#183022] transition-colors cursor-pointer group"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <div className="h-8 w-8 rounded-lg bg-[#ECF4EF] text-[#06602B] font-semibold text-xs flex items-center justify-center shrink-0">
+                              <div className="h-8 w-8 rounded-lg bg-[#ECF4EF] dark:bg-[#06602B]/35 text-[#06602B] dark:text-[#FEBF29] font-semibold text-xs flex items-center justify-center shrink-0">
                                 {branch.name.slice(0, 2).toUpperCase()}
                               </div>
                               <div className="min-w-0">
-                                <p className="text-sm font-medium text-[#172B18] truncate">
+                                <p className="text-sm font-medium text-[#172B18] dark:text-[#EFF6F1] truncate">
                                   {branch.name}
                                 </p>
-                                <p className="text-xs text-[#64748B] truncate tabular-nums">
+                                <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] truncate tabular-nums">
                                   {branch.code} · {branch.location || 'Location pending'}
                                 </p>
                               </div>
                             </div>
-                            <ArrowRight className="h-4 w-4 text-[#64748B] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                            <ArrowRight className="h-4 w-4 text-[#64748B] dark:text-[#9BB0A3] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                           </button>
                         ))}
                       </div>
@@ -221,7 +225,7 @@ export function GlobalSearchModal({
 
                   {matchingRoutes.length > 0 && (
                     <div>
-                      <p className="px-3 py-1.5 text-[11px] font-semibold text-[#64748B]">
+                      <p className="px-3 py-1.5 text-[11px] font-semibold text-[#64748B] dark:text-[#9BB0A3]">
                         Navigation
                       </p>
                       <div className="space-y-0.5">
@@ -235,15 +239,15 @@ export function GlobalSearchModal({
                                 onNavigateModule(route.id);
                                 onClose();
                               }}
-                              className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-lg text-left hover:bg-[#F5F7F5] transition-colors cursor-pointer group"
+                              className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-lg text-left hover:bg-[#F5F7F5] dark:hover:bg-[#15241B] transition-colors cursor-pointer group"
                             >
                               <span className="flex items-center gap-3 min-w-0">
-                                <Icon className="h-4 w-4 text-[#06602B] shrink-0" />
-                                <span className="text-sm text-[#172B18] truncate">
+                                <Icon className="h-4 w-4 text-[#06602B] dark:text-[#5EE094] shrink-0" />
+                                <span className="text-sm text-[#172B18] dark:text-[#EFF6F1] truncate">
                                   {route.label}
                                 </span>
                               </span>
-                              <span className="text-[11px] text-[#64748B] shrink-0">
+                              <span className="text-[11px] text-[#64748B] dark:text-[#9BB0A3] shrink-0">
                                 {route.group}
                               </span>
                             </button>
@@ -255,7 +259,7 @@ export function GlobalSearchModal({
 
                   {matchingLogs.length > 0 && (
                     <div>
-                      <p className="px-3 py-1.5 text-[11px] font-semibold text-[#64748B]">
+                      <p className="px-3 py-1.5 text-[11px] font-semibold text-[#64748B] dark:text-[#9BB0A3]">
                         Audit Activity
                       </p>
                       <div className="space-y-0.5">
@@ -267,11 +271,11 @@ export function GlobalSearchModal({
                               onNavigateModule('audit');
                               onClose();
                             }}
-                            className="w-full flex items-start justify-between gap-3 px-3 py-2 rounded-lg text-left hover:bg-[#F5F7F5] transition-colors cursor-pointer"
+                            className="w-full flex items-start justify-between gap-3 px-3 py-2 rounded-lg text-left hover:bg-[#F5F7F5] dark:hover:bg-[#15241B] transition-colors cursor-pointer"
                           >
                             <div className="min-w-0">
-                              <p className="text-sm text-[#172B18] truncate">{log.summary}</p>
-                              <p className="text-xs text-[#64748B] tabular-nums">
+                              <p className="text-sm text-[#172B18] dark:text-[#EFF6F1] truncate">{log.summary}</p>
+                              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
                                 {log.actorName || log.actorEmail} · {formatTimestamp(log.createdAt)}
                               </p>
                             </div>
@@ -284,7 +288,7 @@ export function GlobalSearchModal({
               )}
             </div>
 
-            <div className="px-4 py-2.5 border-t border-[#E2E8E2] bg-[#F9FAF9] flex items-center justify-between text-[11px] text-[#64748B]">
+            <div className="px-4 py-2.5 border-t border-[#E2E8E2] dark:border-[#20372A] bg-[#F9FAF9] dark:bg-[#15241B] flex items-center justify-between text-[11px] text-[#64748B] dark:text-[#9BB0A3]">
               <span>GraceLove Chapel Quick Jump</span>
               <span>Press Esc to close</span>
             </div>

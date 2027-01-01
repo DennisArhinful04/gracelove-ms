@@ -5,8 +5,11 @@ export interface CallerContext {
   departmentIds?: string[];
 }
 
+export const HQ_OVERSIGHT_ROLES = ['super_admin', 'head_pastor'] as const;
+
 export const STAFF_COMM_ROLES = [
   'super_admin',
+  'head_pastor',
   'branch_pastor',
   'general_secretary',
   'department_head',
@@ -14,14 +17,37 @@ export const STAFF_COMM_ROLES = [
 
 export const STAFF_LEADERSHIP_ROLES = [
   'super_admin',
+  'head_pastor',
   'branch_pastor',
   'general_secretary',
 ] as const;
 
 export const ADMIN_ROLES = ['super_admin', 'branch_pastor'] as const;
 
+export const ALL_ACTIVE_ROLES = [
+  'super_admin',
+  'head_pastor',
+  'branch_pastor',
+  'financial_secretary',
+  'general_secretary',
+  'department_head',
+  'general_member',
+] as const;
+
 export function isCallerApprovedStatus(accountStatus: string | null | undefined): boolean {
   return accountStatus === 'active' || accountStatus === 'approved';
+}
+
+export function isSuperAdminRole(role: string | null | undefined): boolean {
+  return role === 'super_admin';
+}
+
+export function isHeadPastorRole(role: string | null | undefined): boolean {
+  return role === 'head_pastor';
+}
+
+export function isBypassAdminAccessRole(role: string | null | undefined): boolean {
+  return role === 'super_admin' || role === 'head_pastor';
 }
 
 export function authorizeRoleAndBranch(
@@ -42,7 +68,7 @@ export function authorizeRoleAndBranch(
       reason: 'Your role does not have permission to perform this action.',
     };
   }
-  if (caller.role === 'super_admin') {
+  if (caller.role === 'super_admin' || caller.role === 'head_pastor') {
     return { allowed: true };
   }
 
@@ -59,7 +85,7 @@ export function authorizeRoleAndBranch(
     }
     return {
       allowed: false,
-      reason: 'Church-wide (all branches) actions are restricted to the Head Pastor.',
+      reason: 'Church-wide (all branches) actions are restricted to the Super Administrator and Head Pastor.',
     };
   }
   if (!caller.branchIds.includes(branch)) {
@@ -78,11 +104,19 @@ export function authorizeDepartmentAccess(
   if (!isCallerApprovedStatus(caller.accountStatus)) {
     return { allowed: false, reason: 'Account approval required.' };
   }
-  if (caller.role === 'super_admin' || caller.role === 'branch_pastor' || caller.role === 'general_secretary') {
+  const dept = (departmentId || '').trim();
+  if (/^dept-[a-z0-9_-]+-new-converts$/i.test(dept)) {
+    return { allowed: true };
+  }
+  if (
+    caller.role === 'super_admin' ||
+    caller.role === 'head_pastor' ||
+    caller.role === 'branch_pastor' ||
+    caller.role === 'general_secretary'
+  ) {
     return { allowed: true };
   }
   if (caller.role === 'department_head') {
-    const dept = (departmentId || '').trim();
     const assigned = (caller.departmentIds || []).filter(Boolean);
     if (assigned.length === 0) {
       return { allowed: true };
@@ -90,7 +124,7 @@ export function authorizeDepartmentAccess(
     if (!dept || !assigned.includes(dept)) {
       return {
         allowed: false,
-        reason: 'Department Heads may only manage their assigned department(s).',
+        reason: 'Department Leaders may only manage their assigned department(s).',
       };
     }
     return { allowed: true };
@@ -109,7 +143,7 @@ export function authorizeCommunicationDispatch(
     if (args.audienceType !== 'department') {
       return {
         allowed: false,
-        reason: 'Department Heads may only send communications to a specific department.',
+        reason: 'Department Leaders may only send communications to a specific department.',
       };
     }
     const deptPerm = authorizeDepartmentAccess(caller, args.departmentId);
@@ -136,7 +170,7 @@ export function authorizeProfilePhotoMutation(
     }
     return {
       allowed: false,
-      reason: 'Only the account owner or a Head Pastor can manage this user photograph.',
+      reason: 'Only the account owner or the Super Administrator can manage this user photograph.',
     };
   }
   if (target.ownerType === 'member') {

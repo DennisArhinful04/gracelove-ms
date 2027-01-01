@@ -37,7 +37,7 @@ interface ConfirmationState {
 }
 
 const inputClass =
-  'w-full h-11 px-3.5 rounded-xl border border-[#E2E8E2] bg-white text-sm text-[#172B18] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]';
+  'w-full h-11 px-3.5 rounded-xl border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]';
 
 const DEFAULT_ERROR_MESSAGE =
   'This QR link is invalid or has closed. Please contact an usher or church desk for assistance.';
@@ -312,22 +312,22 @@ export function PublicQrRegistrationPage({
   // STATE 1 — Standalone Friendly Error Screen (zero portal/login links)
   if (!loading && (errorMessage || !target)) {
     return (
-      <div className="min-h-screen w-full bg-[#F5F7F5] flex items-center justify-center p-4">
-        <div className="bg-white border border-[#E2E8E2] rounded-3xl shadow-xl overflow-hidden w-full max-w-md mx-auto">
+      <div className="min-h-screen w-full bg-[#F5F7F5] dark:bg-[#08100B] flex items-center justify-center p-4">
+        <div className="bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-3xl shadow-xl overflow-hidden w-full max-w-md mx-auto">
           <div className="bg-[#06602B] border-b-4 border-[#FEBF29] px-6 py-5 flex items-center justify-center">
             <div className="bg-white rounded-xl px-3.5 py-2 inline-flex">
               <BrandLogo size="xs" className="w-[116px]" />
             </div>
           </div>
           <div className="px-6 py-10 text-center space-y-4">
-            <div className="mx-auto h-14 w-14 rounded-full bg-[#FEF2F2] text-[#B91C1C] flex items-center justify-center">
+            <div className="mx-auto h-14 w-14 rounded-full bg-[#FEF2F2] dark:bg-[#2A1415] text-[#B91C1C] dark:text-[#FCA5A5] flex items-center justify-center">
               <AlertCircle className="h-8 w-8" />
             </div>
-            <h1 className="text-xl font-bold text-[#172B18]">Registration Unavailable</h1>
-            <p className="text-sm text-[#64748B] leading-relaxed">
+            <h1 className="text-xl font-bold text-[#172B18] dark:text-[#EFF6F1]">Registration Unavailable</h1>
+            <p className="text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">
               {errorMessage || DEFAULT_ERROR_MESSAGE}
             </p>
-            <p className="pt-2 text-xs text-[#06602B] font-medium">
+            <p className="pt-2 text-xs text-[#06602B] dark:text-[#5EE094] font-medium">
               {CHURCH_NAME} · {CHURCH_TAGLINE}
             </p>
           </div>
@@ -337,7 +337,7 @@ export function PublicQrRegistrationPage({
   }
 
   const cardBody = (
-    <div className="bg-white border border-[#E2E8E2] rounded-3xl shadow-xl overflow-hidden w-full max-w-md mx-auto">
+    <div className="bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-3xl shadow-xl overflow-hidden w-full max-w-md mx-auto">
       <div className="bg-[#06602B] border-b-4 border-[#FEBF29] px-6 py-5 flex items-center justify-between gap-3">
         <div className="bg-white rounded-xl px-3 py-1.5 inline-flex">
           <BrandLogo size="xs" className="w-[104px]" />
@@ -356,37 +356,37 @@ export function PublicQrRegistrationPage({
 
       <div className="p-6">
         {loading ? (
-          <div className="py-12 flex flex-col items-center gap-3 text-sm text-[#64748B]">
-            <Loader2 className="h-6 w-6 animate-spin text-[#06602B]" />
+          <div className="py-12 flex flex-col items-center gap-3 text-sm text-[#64748B] dark:text-[#9BB0A3]">
+            <Loader2 className="h-6 w-6 animate-spin text-[#06602B] dark:text-[#5EE094]" />
             <span>Opening registration form…</span>
           </div>
         ) : confirmation ? (
           // STATE 3 — Confirmation Screen (zero portal/login links)
           <div className="py-6 text-center space-y-4">
-            <div className="mx-auto h-14 w-14 rounded-full bg-[#ECF4EF] text-[#06602B] flex items-center justify-center">
+            <div className="mx-auto h-14 w-14 rounded-full bg-[#ECF4EF] dark:bg-[#172B1F] text-[#06602B] dark:text-[#5EE094] flex items-center justify-center">
               <CheckCircle2 className="h-8 w-8" />
             </div>
-            <h1 className="text-xl font-bold text-[#172B18]">You&apos;re Registered!</h1>
-            <p className="text-sm text-[#64748B] leading-relaxed">
-              Welcome, <strong className="text-[#172B18]">{confirmation.fullName}</strong>. Your
-              registration for <strong className="text-[#172B18]">{confirmation.branchName}</strong>{' '}
+            <h1 className="text-xl font-bold text-[#172B18] dark:text-[#EFF6F1]">You&apos;re Registered!</h1>
+            <p className="text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">
+              Welcome, <strong className="text-[#172B18] dark:text-[#EFF6F1]">{confirmation.fullName}</strong>. Your
+              registration for <strong className="text-[#172B18] dark:text-[#EFF6F1]">{confirmation.branchName}</strong>{' '}
               has been received successfully.
             </p>
-            <div className="rounded-2xl border border-[#E2E8E2] bg-[#F5F7F5] px-4 py-3 text-center">
-              <p className="text-[11px] uppercase tracking-wider font-semibold text-[#64748B]">
+            <div className="rounded-2xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#F5F7F5] dark:bg-[#15241B] px-4 py-3 text-center">
+              <p className="text-[11px] uppercase tracking-wider font-semibold text-[#64748B] dark:text-[#9BB0A3]">
                 Reference Code
               </p>
-              <p className="text-base font-bold font-mono text-[#06602B] mt-0.5 tracking-wide">
+              <p className="text-base font-bold font-mono text-[#06602B] dark:text-[#5EE094] mt-0.5 tracking-wide">
                 {confirmation.referenceCode}
               </p>
             </div>
             {confirmation.duplicate && (
-              <div className="rounded-xl border border-[#FEBF29]/70 bg-[#FFF8E3] px-3.5 py-2.5 text-xs text-[#8A6100]">
+              <div className="rounded-xl border border-[#FEBF29]/70 bg-[#FFF8E3] dark:bg-[#261E0A] px-3.5 py-2.5 text-xs text-[#8A6100] dark:text-[#FEBF29]">
                 We noticed a matching phone or email already on file for this branch. Our church
                 desk will review and avoid duplicate entries.
               </div>
             )}
-            <p className="text-xs text-[#06602B] font-medium">
+            <p className="text-xs text-[#06602B] dark:text-[#5EE094] font-medium">
               {CHURCH_NAME} · {CHURCH_TAGLINE}
             </p>
             <div className="pt-2">
@@ -399,15 +399,15 @@ export function PublicQrRegistrationPage({
           // STATE 2 — Mobile-First Registration Form
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4" noValidate>
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#06602B]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#06602B] dark:text-[#5EE094]">
                 {CHURCH_NAME} · {target?.branchName}
               </p>
-              <h1 className="text-lg font-bold text-[#172B18] mt-0.5">
+              <h1 className="text-lg font-bold text-[#172B18] dark:text-[#EFF6F1] mt-0.5">
                 {mode === 'batch'
                   ? target?.batchTitle || 'Batch Registration'
                   : 'Member Self-Registration'}
               </h1>
-              <p className="text-xs text-[#64748B] mt-0.5">
+              <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] mt-0.5">
                 {mode === 'batch'
                   ? 'Please complete your details below to check in for this cohort.'
                   : 'Welcome to GraceLove Chapel! Kindly fill in your details below.'}
@@ -415,13 +415,13 @@ export function PublicQrRegistrationPage({
             </div>
 
             {formError && (
-              <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3.5 py-2.5 text-xs text-[#B91C1C]">
+              <div className="rounded-xl bg-[#FEF2F2] dark:bg-[#2A1415] border border-[#FECACA] dark:border-[#5C2022] px-3.5 py-2.5 text-xs text-[#B91C1C] dark:text-[#FCA5A5]">
                 {formError}
               </div>
             )}
 
             <div>
-              <label htmlFor="qr-fullname" className="block text-xs font-medium text-[#172B18] mb-1">
+              <label htmlFor="qr-fullname" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                 Full Name *
               </label>
               <input
@@ -437,7 +437,7 @@ export function PublicQrRegistrationPage({
             </div>
 
             <div>
-              <label htmlFor="qr-phone" className="block text-xs font-medium text-[#172B18] mb-1">
+              <label htmlFor="qr-phone" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                 Phone Number *
               </label>
               <input
@@ -453,7 +453,7 @@ export function PublicQrRegistrationPage({
             </div>
 
             <div>
-              <label htmlFor="qr-email" className="block text-xs font-medium text-[#172B18] mb-1">
+              <label htmlFor="qr-email" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                 Email Address (optional)
               </label>
               <input
@@ -469,7 +469,7 @@ export function PublicQrRegistrationPage({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="qr-gender" className="block text-xs font-medium text-[#172B18] mb-1">
+                <label htmlFor="qr-gender" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                   Gender
                 </label>
                 <select
@@ -485,7 +485,7 @@ export function PublicQrRegistrationPage({
               </div>
 
               <div>
-                <label htmlFor="qr-dept" className="block text-xs font-medium text-[#172B18] mb-1">
+                <label htmlFor="qr-dept" className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">
                   Department of Interest
                 </label>
                 <select
@@ -508,7 +508,7 @@ export function PublicQrRegistrationPage({
               {submitting ? 'Submitting…' : 'Complete Registration'}
             </Button>
 
-            <p className="text-[11px] text-center text-[#64748B]">
+            <p className="text-[11px] text-center text-[#64748B] dark:text-[#9BB0A3]">
               Protected under Ghana’s Data Protection Act, 2012 (Act 843).
             </p>
           </form>
@@ -520,14 +520,14 @@ export function PublicQrRegistrationPage({
   // Single QR opens a clean pop-up modal over a simple church welcome screen
   if (mode === 'single') {
     return (
-      <div className="min-h-screen w-full relative bg-gradient-to-br from-[#F5F7F5] via-white to-[#ECF4EF] flex items-center justify-center p-4">
+      <div className="min-h-screen w-full relative bg-gradient-to-br from-[#F5F7F5] via-white to-[#ECF4EF] dark:from-[#08100B] dark:via-[#0E1913] dark:to-[#13241A] flex items-center justify-center p-4">
         <div className="text-center space-y-5 max-w-md mx-auto">
           <div className="inline-flex bg-white rounded-2xl px-5 py-3 shadow-sm border border-[#E2E8E2]">
             <BrandLogo size="sm" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-2xl font-bold text-[#172B18]">Welcome to {CHURCH_NAME}</h2>
-            <p className="text-sm text-[#64748B]">
+            <h2 className="text-2xl font-bold text-[#172B18] dark:text-[#EFF6F1]">Welcome to {CHURCH_NAME}</h2>
+            <p className="text-sm text-[#64748B] dark:text-[#9BB0A3]">
               {target?.branchName || 'Member Self-Registration'} · {CHURCH_TAGLINE}
             </p>
           </div>
@@ -543,7 +543,7 @@ export function PublicQrRegistrationPage({
             role="dialog"
             aria-modal="true"
             aria-label="Member self-registration modal"
-            className="fixed inset-0 z-50 bg-[#172B18]/45 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+            className="fixed inset-0 z-50 bg-[#172B18]/45 dark:bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
           >
             {cardBody}
           </div>
@@ -553,7 +553,7 @@ export function PublicQrRegistrationPage({
   }
 
   return (
-    <div className="min-h-screen w-full bg-[#F5F7F5] flex items-center justify-center p-4">
+    <div className="min-h-screen w-full bg-[#F5F7F5] dark:bg-[#08100B] flex items-center justify-center p-4">
       {cardBody}
     </div>
   );

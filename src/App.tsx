@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
 import {
   onAuthStateChanged,
@@ -6,7 +6,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { toast } from 'sonner';
+import { Toaster, toast } from 'sonner';
 import { ALL_BRANCHES_ID } from './lib/constants';
 import { auth, googleProvider, testConnection } from './lib/firebase';
 import { triggerHaptic } from './lib/haptics';
@@ -61,6 +61,7 @@ import {
 } from './services/phase5Service';
 import type {
   AccountStatus,
+  AdminAccessSessionState,
   Announcement,
   AppNotification,
   AttendanceSession,
@@ -84,31 +85,138 @@ import type {
   UserRole,
   Visitor,
 } from './types/chms';
-import { AnnouncementsView } from './components/announcements/AnnouncementsView';
-import { AttendanceView } from './components/attendance/AttendanceView';
-import { AuditLogView } from './components/audit/AuditLogView';
+import type { SettingsTabId } from './components/settings/SettingsView';
+import {
+  checkAdminAccessSessionStatus,
+  lockAdminAccessSession,
+} from './services/adminAccessService';
+import { isSessionExpired } from './lib/adminAccessUtils';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { PendingAccessScreen } from './components/auth/PendingAccessScreen';
-import { BirthdaysView } from './components/birthdays/BirthdaysView';
-import { BranchesView } from './components/branches/BranchesView';
 import { DashboardView } from './components/dashboard/DashboardView';
-import { DepartmentEmailSchedulerView } from './components/departments/DepartmentEmailSchedulerView';
-import { DepartmentsView } from './components/departments/DepartmentsView';
-import { EventPublicPortal } from './components/events/EventPublicPortal';
-import { EventsView } from './components/events/EventsView';
-import { FinanceWorkspaceView } from './components/finance/FinanceWorkspaceView';
 import { AppShell } from './components/layout/AppShell';
-import { MembersView } from './components/members/MembersView';
-import { PublicQrRegistrationPage } from './components/members/PublicQrRegistrationPage';
-import { QrRegistrationCenter } from './components/members/QrRegistrationCenter';
-import { ReportsView } from './components/reports/ReportsView';
-import { SettingsView } from './components/settings/SettingsView';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
-import { GlobalSearchModal } from './components/ui/GlobalSearchModal';
 import { LoadingScreen } from './components/ui/LoadingScreen';
-import { PageTransition } from './components/ui/MotionPrimitives';
-import { UsersAccessView } from './components/users/UsersAccessView';
-import { VisitorsView } from './components/visitors/VisitorsView';
+import { PageTransition, Skeleton } from './components/ui/MotionPrimitives';
+
+const AnnouncementsView = lazy(() =>
+  import('./components/announcements/AnnouncementsView').then((m) => ({
+    default: m.AnnouncementsView,
+  }))
+);
+const AttendanceView = lazy(() =>
+  import('./components/attendance/AttendanceView').then((m) => ({
+    default: m.AttendanceView,
+  }))
+);
+const AuditLogView = lazy(() =>
+  import('./components/audit/AuditLogView').then((m) => ({
+    default: m.AuditLogView,
+  }))
+);
+const BirthdaysView = lazy(() =>
+  import('./components/birthdays/BirthdaysView').then((m) => ({
+    default: m.BirthdaysView,
+  }))
+);
+const BranchesView = lazy(() =>
+  import('./components/branches/BranchesView').then((m) => ({
+    default: m.BranchesView,
+  }))
+);
+const DepartmentEmailSchedulerView = lazy(() =>
+  import('./components/departments/DepartmentEmailSchedulerView').then((m) => ({
+    default: m.DepartmentEmailSchedulerView,
+  }))
+);
+const DepartmentsView = lazy(() =>
+  import('./components/departments/DepartmentsView').then((m) => ({
+    default: m.DepartmentsView,
+  }))
+);
+const SpiritualPipelineView = lazy(() =>
+  import('./components/departments/SpiritualPipelineView').then((m) => ({
+    default: m.SpiritualPipelineView,
+  }))
+);
+const EventPublicPortal = lazy(() =>
+  import('./components/events/EventPublicPortal').then((m) => ({
+    default: m.EventPublicPortal,
+  }))
+);
+const EventsView = lazy(() =>
+  import('./components/events/EventsView').then((m) => ({
+    default: m.EventsView,
+  }))
+);
+const FinanceWorkspaceView = lazy(() =>
+  import('./components/finance/FinanceWorkspaceView').then((m) => ({
+    default: m.FinanceWorkspaceView,
+  }))
+);
+const MembersView = lazy(() =>
+  import('./components/members/MembersView').then((m) => ({
+    default: m.MembersView,
+  }))
+);
+const PublicQrRegistrationPage = lazy(() =>
+  import('./components/members/PublicQrRegistrationPage').then((m) => ({
+    default: m.PublicQrRegistrationPage,
+  }))
+);
+const QrRegistrationCenter = lazy(() =>
+  import('./components/members/QrRegistrationCenter').then((m) => ({
+    default: m.QrRegistrationCenter,
+  }))
+);
+const ReportsView = lazy(() =>
+  import('./components/reports/ReportsView').then((m) => ({
+    default: m.ReportsView,
+  }))
+);
+const SettingsView = lazy(() =>
+  import('./components/settings/SettingsView').then((m) => ({
+    default: m.SettingsView,
+  }))
+);
+const GlobalSearchModal = lazy(() =>
+  import('./components/ui/GlobalSearchModal').then((m) => ({
+    default: m.GlobalSearchModal,
+  }))
+);
+const UsersAccessView = lazy(() =>
+  import('./components/users/UsersAccessView').then((m) => ({
+    default: m.UsersAccessView,
+  }))
+);
+const VisitorsView = lazy(() =>
+  import('./components/visitors/VisitorsView').then((m) => ({
+    default: m.VisitorsView,
+  }))
+);
+const AdminAccessPage = lazy(() =>
+  import('./components/admin-access/AdminAccessPage').then((m) => ({
+    default: m.AdminAccessPage,
+  }))
+);
+
+function ModuleLoadingFallback() {
+  return (
+    <div className="glc-card p-6 space-y-4" role="status" aria-label="Loading module">
+      <div className="flex items-center gap-2">
+        <span className="h-1 w-7 rounded-full bg-[#06602B]" />
+        <span className="h-1 w-2.5 rounded-full bg-[#FEBF29]" />
+      </div>
+      <Skeleton className="h-7 w-56" />
+      <Skeleton className="h-4 w-80 max-w-full" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+        <Skeleton className="h-28 w-full" />
+        <Skeleton className="h-28 w-full" />
+        <Skeleton className="h-28 w-full" />
+      </div>
+    </div>
+  );
+}
 
 function GraceLovePortal() {
   const [authReady, setAuthReady] = useState(false);
@@ -120,13 +228,104 @@ function GraceLovePortal() {
   const [church, setChurch] = useState<Church | null>(null);
   const [allBranches, setAllBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<string>(ALL_BRANCHES_ID);
-  const [activeModule, setActiveModule] = useState<ModuleId>(() => {
-    if (typeof window !== 'undefined' && window.location.pathname === '/admin/members/new') {
-      return 'members-new';
+  const [activeModule, setActiveModuleState] = useState<ModuleId>(() => {
+    if (typeof window !== 'undefined') {
+      if (window.location.pathname === '/admin/members/new') {
+        return 'members-new';
+      }
+      if (window.location.pathname === '/admin-access') {
+        return 'admin-access';
+      }
     }
     return 'dashboard';
   });
+  const [adminSession, setAdminSession] = useState<AdminAccessSessionState | null>(null);
   const [qrCenterTab, setQrCenterTab] = useState<'batch' | 'single' | 'manual'>('batch');
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('profile');
+
+  const setActiveModule = useCallback((next: ModuleId) => {
+    if (next !== 'settings') {
+      setSettingsTab('profile');
+    }
+    setActiveModuleState(next);
+    if (typeof window !== 'undefined') {
+      const targetPath =
+        next === 'admin-access'
+          ? '/admin-access'
+          : next === 'members-new'
+          ? '/admin/members/new'
+          : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({ module: next }, '', targetPath);
+      }
+    }
+  }, []);
+
+  const openAdminAccessSettings = useCallback(() => {
+    setSettingsTab('admin-access');
+    setActiveModule('settings');
+  }, [setActiveModule]);
+
+  // Browser back/forward navigation support for /admin-access
+  useEffect(() => {
+    const onPopState = () => {
+      if (window.location.pathname === '/admin-access') {
+        setActiveModuleState('admin-access');
+      } else if (window.location.pathname === '/admin/members/new') {
+        setActiveModuleState('members-new');
+      } else {
+        setActiveModuleState('dashboard');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const handleLockAdminAccess = useCallback(
+    async (reason: 'manual' | 'expired' | 'revoked' = 'manual') => {
+      const currentToken = adminSession?.sessionToken || '';
+      setAdminSession(null);
+      if (currentToken) {
+        await lockAdminAccessSession(currentToken);
+      }
+      setActiveModule('dashboard');
+      if (reason === 'expired') {
+        toast.info('Your Admin Access session expired. Please unlock again to continue.');
+      } else if (reason === 'revoked') {
+        toast.info('Admin Access was locked or revoked by the administrator.');
+      } else {
+        toast.success('Admin Access locked.');
+      }
+    },
+    [adminSession?.sessionToken, setActiveModule]
+  );
+
+  // Automatic client-side expiry timer synced with server-issued expiresAt
+  useEffect(() => {
+    if (!adminSession) return;
+    if (isSessionExpired(adminSession.expiresAt)) {
+      void handleLockAdminAccess('expired');
+      return;
+    }
+    const msLeft = Math.max(0, Date.parse(adminSession.expiresAt) - Date.now());
+    const timer = window.setTimeout(() => {
+      void handleLockAdminAccess('expired');
+    }, msLeft + 250);
+
+    // Periodically re-verify live DB session so remote revocations take effect quickly
+    const interval = window.setInterval(() => {
+      void checkAdminAccessSessionStatus(adminSession.sessionToken).then((status) => {
+        if (!status.unlocked) {
+          void handleLockAdminAccess('revoked');
+        }
+      });
+    }, 60_000);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
+  }, [adminSession, handleLockAdminAccess]);
 
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -142,6 +341,7 @@ function GraceLovePortal() {
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [events, setEvents] = useState<ChurchEvent[]>([]);
   const [loadingPhase3, setLoadingPhase3] = useState(false);
+  const [refreshSignal, setRefreshSignal] = useState(0);
 
   // Phase 4 state
   const [transactions, setTransactions] = useState<FinanceTransaction[]>([]);
@@ -411,6 +611,7 @@ function GraceLovePortal() {
 
   const refreshPhase3AndAudit = useCallback(async () => {
     await Promise.all([loadPhase3Data(), loadAuditLogs()]);
+    setRefreshSignal((v) => v + 1);
   }, [loadPhase3Data, loadAuditLogs]);
 
   const refreshPhase4AndAudit = useCallback(async () => {
@@ -454,22 +655,24 @@ function GraceLovePortal() {
   const handleOpenMemberProfile = useCallback((memberId: string) => {
     setHighlightMemberId(memberId);
     setActiveModule('members');
-  }, []);
+  }, [setActiveModule]);
 
   const handleOpenNotification = useCallback(
     (ntf: AppNotification) => {
       if (profile) {
-        const next = new Set(readNotificationIds);
-        next.add(ntf.id);
-        setReadNotificationIds(next);
-        try {
-          localStorage.setItem(
-            `glc_read_notifications_${profile.uid}`,
-            JSON.stringify(Array.from(next))
-          );
-        } catch {
-          // Ignore storage quota errors
-        }
+        setReadNotificationIds((prev) => {
+          const next = new Set(prev);
+          next.add(ntf.id);
+          try {
+            localStorage.setItem(
+              `glc_read_notifications_${profile.uid}`,
+              JSON.stringify(Array.from(next))
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+          return next;
+        });
       }
       if (ntf.memberId) {
         setHighlightMemberId(ntf.memberId);
@@ -478,7 +681,7 @@ function GraceLovePortal() {
       }
       setActiveModule(ntf.targetModule);
     },
-    [profile, readNotificationIds]
+    [profile, setActiveModule]
   );
 
   useEffect(() => {
@@ -519,6 +722,10 @@ function GraceLovePortal() {
   };
 
   const handleSignOut = async () => {
+    if (adminSession?.sessionToken) {
+      await lockAdminAccessSession(adminSession.sessionToken);
+    }
+    setAdminSession(null);
     await signOut(auth);
     setActiveModule('dashboard');
     setSelectedBranchId(ALL_BRANCHES_ID);
@@ -708,13 +915,62 @@ function GraceLovePortal() {
   }, []);
   const [dismissedPortal, setDismissedPortal] = useState(false);
 
+  const branchScopedList = useMemo(
+    () =>
+      selectedBranchId === ALL_BRANCHES_ID
+        ? accessibleBranches
+        : accessibleBranches.filter((b) => b.branchId === selectedBranchId),
+    [selectedBranchId, accessibleBranches]
+  );
+
+  const isAllScope = selectedBranchId === ALL_BRANCHES_ID;
+  const scopedMembers = useMemo(
+    () => members.filter((m) => isAllScope || m.branchId === selectedBranchId),
+    [members, isAllScope, selectedBranchId]
+  );
+  const scopedVisitors = useMemo(
+    () => visitors.filter((v) => isAllScope || v.branchId === selectedBranchId),
+    [visitors, isAllScope, selectedBranchId]
+  );
+  const scopedAttendance = useMemo(
+    () => attendanceSessions.filter((s) => isAllScope || s.branchId === selectedBranchId),
+    [attendanceSessions, isAllScope, selectedBranchId]
+  );
+  const scopedAllEvents = useMemo(
+    () => events.filter((e) => isAllScope || e.branchId === 'all' || e.branchId === selectedBranchId),
+    [events, isAllScope, selectedBranchId]
+  );
+  const scopedEvents = useMemo(
+    () => scopedAllEvents.filter((e) => e.status === 'upcoming'),
+    [scopedAllEvents]
+  );
+  const scopedTransactions = useMemo(
+    () => transactions.filter((t) => isAllScope || t.branchId === selectedBranchId),
+    [transactions, isAllScope, selectedBranchId]
+  );
+  const scopedNotifications = useMemo(
+    () => notifications.filter((n) => isAllScope || n.branchId === 'all' || n.branchId === selectedBranchId),
+    [notifications, isAllScope, selectedBranchId]
+  );
+  const canFinance = canViewFinance(profile);
+  const financeSummary = useMemo(
+    () => (canFinance ? computeFinanceSummary(scopedTransactions) : null),
+    [canFinance, scopedTransactions]
+  );
+  const attendanceSummary = useMemo(
+    () => computeAttendanceSummary(scopedAttendance),
+    [scopedAttendance]
+  );
+
   // Public self-registration QR route (100% unauthenticated — even missing/invalid tokens stay on Error Screen)
   if (publicRoute.qrMode) {
     return (
-      <PublicQrRegistrationPage
-        mode={publicRoute.qrMode}
-        tokenOrBranchCode={publicRoute.qrKey}
-      />
+      <Suspense fallback={<LoadingScreen />}>
+        <PublicQrRegistrationPage
+          mode={publicRoute.qrMode}
+          tokenOrBranchCode={publicRoute.qrKey}
+        />
+      </Suspense>
     );
   }
 
@@ -726,20 +982,22 @@ function GraceLovePortal() {
   // Verified RSVP or Email Preferences portal route (?rsvp=... or ?prefs=...)
   if (!dismissedPortal && (publicRoute.rsvp || publicRoute.prefs)) {
     return (
-      <EventPublicPortal
-        rsvpToken={publicRoute.rsvp}
-        prefsToken={publicRoute.prefs}
-        authEmail={authUser?.email || null}
-        authUid={authUser?.uid || null}
-        profile={profile}
-        onRequestGoogleSignIn={handleGoogleSignIn}
-        onReturnHome={() => {
-          setDismissedPortal(true);
-          if (typeof window !== 'undefined') {
-            window.history.replaceState({}, '', window.location.pathname);
-          }
-        }}
-      />
+      <Suspense fallback={<LoadingScreen />}>
+        <EventPublicPortal
+          rsvpToken={publicRoute.rsvp}
+          prefsToken={publicRoute.prefs}
+          authEmail={authUser?.email || null}
+          authUid={authUser?.uid || null}
+          profile={profile}
+          onRequestGoogleSignIn={handleGoogleSignIn}
+          onReturnHome={() => {
+            setDismissedPortal(true);
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -764,24 +1022,13 @@ function GraceLovePortal() {
     );
   }
 
-  const branchScopedList =
-    selectedBranchId === ALL_BRANCHES_ID
-      ? accessibleBranches
-      : accessibleBranches.filter((b) => b.branchId === selectedBranchId);
-
-  const isAllScope = selectedBranchId === ALL_BRANCHES_ID;
-  const scopedMembers = members.filter((m) => isAllScope || m.branchId === selectedBranchId);
-  const scopedVisitors = visitors.filter((v) => isAllScope || v.branchId === selectedBranchId);
-  const scopedAttendance = attendanceSessions.filter((s) => isAllScope || s.branchId === selectedBranchId);
-  const scopedEvents = events.filter(
-    (e) => e.status === 'upcoming' && (isAllScope || e.branchId === 'all' || e.branchId === selectedBranchId)
-  );
-  const scopedTransactions = transactions.filter((t) => isAllScope || t.branchId === selectedBranchId);
-  const scopedNotifications = notifications.filter(
-    (n) => isAllScope || n.branchId === 'all' || n.branchId === selectedBranchId
-  );
-  const financeSummary = canViewFinance(profile) ? computeFinanceSummary(scopedTransactions) : null;
-  const attendanceSummary = computeAttendanceSummary(scopedAttendance);
+  const handleDashboardNavigate = (mod: ModuleId) => {
+    if (mod === 'settings' && isHQAdmin(profile)) {
+      openAdminAccessSettings();
+      return;
+    }
+    setActiveModule(mod);
+  };
 
   const renderActiveView = () => {
     switch (activeModule) {
@@ -803,14 +1050,16 @@ function GraceLovePortal() {
             members={scopedMembers}
             visitors={scopedVisitors}
             attendanceSessions={scopedAttendance}
-            events={events.filter((e) => isAllScope || e.branchId === 'all' || e.branchId === selectedBranchId)}
-            transactions={canViewFinance(profile) ? scopedTransactions : []}
+            events={scopedAllEvents}
+            transactions={canFinance ? scopedTransactions : []}
             notifications={scopedNotifications}
             memberships={departmentMemberships}
             loadingAudit={loadingAudit}
             initializing={initializing}
+            adminSession={adminSession}
+            onLockAdminAccess={() => handleLockAdminAccess('manual')}
             onInitializeOrg={handleInitializeOrg}
-            onNavigate={setActiveModule}
+            onNavigate={handleDashboardNavigate}
             onOpenMemberProfile={handleOpenMemberProfile}
           />
         );
@@ -874,6 +1123,7 @@ function GraceLovePortal() {
             loading={loadingPhase3}
             onRefresh={refreshPhase3AndAudit}
             onOpenScheduler={() => setActiveModule('email-scheduler')}
+            onNavigatePipeline={() => setActiveModule('spiritual-pipeline')}
           />
         );
       case 'email-scheduler':
@@ -885,6 +1135,17 @@ function GraceLovePortal() {
             memberships={departmentMemberships}
             members={members}
             selectedBranchId={selectedBranchId}
+          />
+        );
+      case 'spiritual-pipeline':
+        return (
+          <SpiritualPipelineView
+            profile={profile}
+            branches={accessibleBranches}
+            selectedBranchId={selectedBranchId}
+            members={members}
+            onRefresh={refreshPhase3AndAudit}
+            refreshSignal={refreshSignal}
           />
         );
       case 'attendance':
@@ -1026,6 +1287,18 @@ function GraceLovePortal() {
             onExportLogged={loadAuditLogs}
           />
         );
+      case 'admin-access':
+        return (
+          <AdminAccessPage
+            church={church}
+            profile={profile}
+            session={adminSession}
+            onUnlocked={(next) => setAdminSession(next)}
+            onLock={handleLockAdminAccess}
+            onReturnDashboard={() => setActiveModule('dashboard')}
+            onOpenSettings={isHQAdmin(profile) ? openAdminAccessSettings : undefined}
+          />
+        );
       case 'settings':
         return (
           <SettingsView
@@ -1033,10 +1306,12 @@ function GraceLovePortal() {
             profile={profile}
             branchCount={accessibleBranches.length}
             auditCount={auditLogs.length}
+            initialTab={settingsTab}
             onSaveChurch={handleSaveChurch}
             onProfileUpdated={(patch) =>
               setProfile((prev) => (prev ? { ...prev, ...patch } : prev))
             }
+            onAdminSessionsRevoked={() => setAdminSession(null)}
           />
         );
       default:
@@ -1057,14 +1332,16 @@ function GraceLovePortal() {
             members={scopedMembers}
             visitors={scopedVisitors}
             attendanceSessions={scopedAttendance}
-            events={events.filter((e) => isAllScope || e.branchId === 'all' || e.branchId === selectedBranchId)}
-            transactions={canViewFinance(profile) ? scopedTransactions : []}
+            events={scopedAllEvents}
+            transactions={canFinance ? scopedTransactions : []}
             notifications={scopedNotifications}
             memberships={departmentMemberships}
             loadingAudit={loadingAudit}
             initializing={initializing}
+            adminSession={adminSession}
+            onLockAdminAccess={() => handleLockAdminAccess('manual')}
             onInitializeOrg={handleInitializeOrg}
-            onNavigate={setActiveModule}
+            onNavigate={handleDashboardNavigate}
             onOpenMemberProfile={handleOpenMemberProfile}
           />
         );
@@ -1101,40 +1378,71 @@ function GraceLovePortal() {
         onMarkNotificationsRead={handleMarkNotificationsRead}
         onOpenNotification={handleOpenNotification}
         isOnline={isOnline}
+        adminSession={adminSession}
+        onLockAdminAccess={() => handleLockAdminAccess('manual')}
         onQuickAction={handleQuickAction}
         onSignOut={handleSignOut}
       >
         <PageTransition transitionKey={`${activeModule}:${selectedBranchId}`}>
-          {renderActiveView()}
+          <Suspense fallback={<ModuleLoadingFallback />}>
+            {renderActiveView()}
+          </Suspense>
         </PageTransition>
       </AppShell>
 
-      <GlobalSearchModal
-        open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        branches={accessibleBranches}
-        auditLogs={auditLogs}
-        onNavigateModule={(mod) => {
-          triggerHaptic('light');
-          setActiveModule(mod);
-        }}
-        onSelectBranchAndView={(branchId) => {
-          triggerHaptic('medium');
-          setSelectedBranchId(branchId);
-          setActiveModule('branches');
-        }}
-      />
+      {searchOpen && (
+        <Suspense fallback={null}>
+          <GlobalSearchModal
+            open={searchOpen}
+            onClose={() => setSearchOpen(false)}
+            branches={accessibleBranches}
+            auditLogs={auditLogs}
+            onNavigateModule={(mod) => {
+              triggerHaptic('light');
+              setActiveModule(mod);
+            }}
+            onSelectBranchAndView={(branchId) => {
+              triggerHaptic('medium');
+              setSelectedBranchId(branchId);
+              setActiveModule('branches');
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
 }
 
 function ConfiguredMotionRoot() {
-  const { effectiveReducedMotion } = useInteractionPreferences();
+  const { effectiveReducedMotion, isDark } = useInteractionPreferences();
   return (
     <MotionConfig reducedMotion={effectiveReducedMotion ? 'always' : 'never'}>
       <ErrorBoundary>
         <GraceLovePortal />
       </ErrorBoundary>
+      <Toaster
+        position="bottom-right"
+        theme={isDark ? 'dark' : 'light'}
+        toastOptions={{
+          style: isDark
+            ? {
+                fontFamily: '"Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif',
+                border: '1px solid rgba(254, 191, 41, 0.28)',
+                color: '#EFF6F1',
+                background: 'rgba(16, 28, 21, 0.92)',
+                backdropFilter: 'blur(18px) saturate(160%)',
+                boxShadow: '0 14px 34px -8px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255,255,255,0.08)',
+              }
+            : {
+                fontFamily: '"Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif',
+                border: '1px solid rgba(255, 255, 255, 0.85)',
+                color: '#172B18',
+                background: 'rgba(255, 255, 255, 0.86)',
+                backdropFilter: 'blur(18px) saturate(160%)',
+                boxShadow: '0 12px 32px -8px rgba(23, 43, 24, 0.16), inset 0 1px 0 rgba(255,255,255,0.9)',
+              },
+        }}
+      />
     </MotionConfig>
   );
 }

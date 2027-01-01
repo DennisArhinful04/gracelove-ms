@@ -17,6 +17,7 @@ import {
   isFinancialSecretary,
 } from '../../lib/rbac';
 import { formatDateOnly } from '../../lib/utils';
+import { TechnicalDetailsAccordion } from '../ui/TechnicalDetailsAccordion';
 import {
   createScheduledEmail,
   dispatchDepartmentEmailNow,
@@ -49,7 +50,7 @@ interface DepartmentEmailSchedulerViewProps {
 }
 
 const inputClass =
-  'w-full h-10 px-3.5 rounded-xl border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B]';
+  'w-full h-10 px-3.5 rounded-xl border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25 focus:border-[#06602B] dark:focus:border-[#5EE094]';
 
 export function DepartmentEmailSchedulerView({
   profile,
@@ -145,9 +146,9 @@ export function DepartmentEmailSchedulerView({
           description="Automated department meeting reminders."
         />
         <div className="glc-card p-10 text-center max-w-2xl">
-          <Shield className="h-8 w-8 text-[#06602B] mx-auto mb-3" />
-          <h2 className="text-base font-semibold text-[#172B18]">Blocked for Financial Secretary</h2>
-          <p className="mt-1.5 text-sm text-[#64748B]">
+          <Shield className="h-8 w-8 text-[#06602B] dark:text-[#5EE094] mx-auto mb-3" />
+          <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">Blocked for Financial Secretary</h2>
+          <p className="mt-1.5 text-sm text-[#64748B] dark:text-[#9BB0A3]">
             Department coordination and automated department meeting emails are restricted to Head Pastors,
             Branch Pastors, General Secretaries, and assigned Department Leaders.
           </p>
@@ -209,7 +210,9 @@ export function DepartmentEmailSchedulerView({
         }
       );
       toast.success(
-        `Sent ${res.sentCount} email(s) via Brevo${res.queuedCount > 0 ? ` · ${res.queuedCount} queued for next reset` : ''}.`
+        `Sent ${res.sentCount} department reminder email(s)${
+          res.queuedCount > 0 ? ` · ${res.queuedCount} queued for scheduled delivery` : ''
+        }.`
       );
       await loadJobs();
     } finally {
@@ -249,8 +252,8 @@ export function DepartmentEmailSchedulerView({
         );
       }
       toast.success(
-        `Processed ${res.jobResults.length} due job(s): ${res.sentCount} sent via Brevo${
-          res.deferredCount > 0 ? `, ${res.deferredCount} deferred (free quota)` : ''
+        `Processed ${res.jobResults.length} due reminder(s): ${res.sentCount} sent${
+          res.deferredCount > 0 ? `, ${res.deferredCount} deferred` : ''
         }.`
       );
       await loadJobs();
@@ -268,7 +271,7 @@ export function DepartmentEmailSchedulerView({
           { label: 'Department Email Scheduler' },
         ]}
         title="Department Email Scheduler"
-        description="Schedule one-off or recurring (weekly/monthly) department meeting reminders dispatched securely via Brevo Free Plan."
+        description="Schedule one-off or recurring (weekly/monthly) department meeting reminders for your branch."
         actions={
           <>
             {canSchedule && (
@@ -301,30 +304,30 @@ export function DepartmentEmailSchedulerView({
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2, 3].map((n) => (
-              <div key={n} className="h-14 rounded-xl bg-[#F5F7F5] animate-pulse" />
+              <div key={n} className="h-14 rounded-xl bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
             ))}
           </div>
         ) : filteredJobs.length === 0 ? (
           <div className="p-12 text-center space-y-2">
-            <Mail className="h-8 w-8 text-[#06602B] mx-auto opacity-80" />
-            <h2 className="text-base font-semibold text-[#172B18]">No scheduled department emails</h2>
-            <p className="text-sm text-[#64748B] max-w-md mx-auto">
+            <Mail className="h-8 w-8 text-[#06602B] dark:text-[#5EE094] mx-auto opacity-80" />
+            <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">No scheduled department emails</h2>
+            <p className="text-sm text-[#64748B] dark:text-[#9BB0A3] max-w-md mx-auto">
               Create a weekly, monthly, or one-off meeting reminder targeting a specific department within your branch.
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-[#E2E8E2]">
+          <div className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
             {filteredJobs.map((job) => {
               const recipients = resolveDepartmentRecipients(job.departmentId, memberships, members);
               const isDue = isScheduledJobDue(job);
               return (
                 <div
                   key={job.id}
-                  className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#F5F7F5]/60 transition-colors"
+                  className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#F5F7F5]/60 dark:hover:bg-[#15241B]/70 transition-colors"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-semibold text-[#172B18]">{job.subject}</p>
+                      <p className="text-sm font-semibold text-[#172B18] dark:text-[#EFF6F1]">{job.subject}</p>
                       <SoftStatusLabel
                         tone={
                           job.status === 'active'
@@ -347,11 +350,11 @@ export function DepartmentEmailSchedulerView({
                           : job.status}
                       </SoftStatusLabel>
                     </div>
-                    <p className="text-xs text-[#64748B]">
-                      {branchName(job.branchId)} · <strong>{job.departmentName}</strong> ·{' '}
+                    <p className="text-xs text-[#64748B] dark:text-[#9BB0A3]">
+                      {branchName(job.branchId)} · <strong className="text-[#172B18] dark:text-[#EFF6F1]">{job.departmentName}</strong> ·{' '}
                       {recipients.length} eligible email recipient{recipients.length === 1 ? '' : 's'}
                     </p>
-                    <p className="text-xs text-[#64748B] tabular-nums">
+                    <p className="text-xs text-[#64748B] dark:text-[#9BB0A3] tabular-nums">
                       Meeting: {formatDateOnly(job.meetingDate)} at {job.meetingTime} GMT ·{' '}
                       Next run: {formatDateOnly(job.nextRunAt)}
                       {job.lastSentAt ? ` · Last sent ${job.lastSentCount ?? 0} email(s)` : ''}
@@ -400,22 +403,26 @@ export function DepartmentEmailSchedulerView({
         )}
       </div>
 
-      {/* Cron Reference Strip */}
-      <div className="glc-card p-4 text-xs text-[#64748B] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <span>
-          Automated cron endpoint:{' '}
-          <code className="px-2 py-0.5 rounded bg-[#F5F7F5] border border-[#E2E8E2] text-[#172B18] font-mono">
-            POST /api/cron/send-department-emails
-          </code>
-        </span>
-        <span>Protected by <strong className="text-[#172B18]">CRON_SECRET</strong> · Brevo Free Plan (300/day max)</span>
-      </div>
+      {/* Super Admin Only: Collapsed Technical / Automation Details */}
+      <TechnicalDetailsAccordion profile={profile}>
+        <div className="text-xs text-[#64748B] dark:text-[#9BB0A3] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span>
+            Automated cron endpoint:{' '}
+            <code className="px-2 py-0.5 rounded bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] text-[#172B18] dark:text-[#EFF6F1] font-mono">
+              POST /api/cron/send-department-emails
+            </code>
+          </span>
+          <span>
+            Protected by <strong className="text-[#172B18] dark:text-[#EFF6F1]">CRON_SECRET</strong> · Brevo Free Plan (300/day max)
+          </span>
+        </div>
+      </TechnicalDetailsAccordion>
 
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title="Schedule Department Meeting Email"
-        description="Resolves all active members in the selected department and dispatches via Brevo."
+        description="Sends a meeting reminder email to all active members in the selected department."
         size="md"
         footer={
           <>
@@ -431,7 +438,7 @@ export function DepartmentEmailSchedulerView({
         <form id="glc-schedule-email-form" onSubmit={(e) => void handleCreate(e)} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1">Branch *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Branch *</label>
               <select
                 value={values.branchId}
                 onChange={(e) => setValues((p) => ({ ...p, branchId: e.target.value, departmentId: '' }))}
@@ -443,7 +450,7 @@ export function DepartmentEmailSchedulerView({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1">Department *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Department *</label>
               <select
                 required
                 value={values.departmentId}
@@ -458,7 +465,7 @@ export function DepartmentEmailSchedulerView({
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1">Email Subject *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Email Subject *</label>
             <input
               type="text"
               required
@@ -468,18 +475,18 @@ export function DepartmentEmailSchedulerView({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1">Message *</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Message *</label>
             <textarea
               rows={3}
               required
               value={values.message}
               onChange={(e) => setValues((p) => ({ ...p, message: e.target.value }))}
-              className="w-full px-3.5 py-2 rounded-xl border border-[#E2E8E2] text-sm focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+              className="w-full px-3.5 py-2 rounded-xl border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25"
             />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1">Meeting Date</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Meeting Date</label>
               <input
                 type="date"
                 required
@@ -489,7 +496,7 @@ export function DepartmentEmailSchedulerView({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1">Time (GMT)</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Time (GMT)</label>
               <input
                 type="time"
                 required
@@ -499,7 +506,7 @@ export function DepartmentEmailSchedulerView({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1">Recurrence</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Recurrence</label>
               <select
                 value={values.recurrence}
                 onChange={(e) =>
@@ -514,7 +521,7 @@ export function DepartmentEmailSchedulerView({
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#172B18] mb-1">Venue</label>
+            <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1">Venue</label>
             <input
               type="text"
               value={values.venue}

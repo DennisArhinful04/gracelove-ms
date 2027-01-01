@@ -27,9 +27,9 @@ interface DepartmentReportsPanelProps {
 }
 
 const inputClass =
-  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5]';
+  'w-full h-10 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25 focus:border-[#06602B] dark:focus:border-[#5EE094] disabled:bg-[#F5F7F5] dark:disabled:bg-[#15241B]';
 const textareaClass =
-  'w-full px-3 py-2 rounded-lg border border-[#E2E8E2] bg-white text-sm text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 focus:border-[#06602B] disabled:bg-[#F5F7F5]';
+  'w-full px-3 py-2 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#64748B] dark:placeholder:text-[#7D9587] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25 focus:border-[#06602B] dark:focus:border-[#5EE094] disabled:bg-[#F5F7F5] dark:disabled:bg-[#15241B]';
 
 export function DepartmentReportsPanel({
   profile,
@@ -230,16 +230,16 @@ export function DepartmentReportsPanel({
     <div className="space-y-4">
       <div className="glc-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] border border-[#E2E8E2]">
+          <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A]">
             {(['ALL', 'DRAFT', 'SUBMITTED', 'REVIEWED'] as const).map((st) => (
               <button
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   statusFilter === st
-                    ? 'bg-white text-[#172B18] shadow-xs'
-                    : 'text-[#64748B] hover:text-[#172B18]'
+                    ? 'bg-white dark:bg-[#101C15] text-[#172B18] dark:text-[#EFF6F1] shadow-xs'
+                    : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
                 }`}
               >
                 {st === 'ALL' ? 'All Statuses' : st === 'DRAFT' ? 'Draft' : st === 'SUBMITTED' ? 'Submitted' : 'Reviewed'}
@@ -252,14 +252,14 @@ export function DepartmentReportsPanel({
             aria-label="Filter by month"
             value={monthFilter}
             onChange={(e) => setMonthFilter(e.target.value)}
-            className="h-9 px-3 rounded-lg border border-[#E2E8E2] bg-white text-xs text-[#172B18] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+            className="h-9 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-xs text-[#172B18] dark:text-[#EFF6F1] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25"
           />
 
           <select
             aria-label="Filter by department"
             value={departmentFilter}
             onChange={(e) => setDepartmentFilter(e.target.value)}
-            className="h-9 px-3 rounded-lg border border-[#E2E8E2] bg-white text-xs text-[#172B18] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25"
+            className="h-9 px-3 rounded-lg border border-[#E2E8E2] dark:border-[#264232] bg-white dark:bg-[#101C15] text-xs text-[#172B18] dark:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 dark:focus:ring-[#5EE094]/25"
           >
             <option value="ALL">All Departments</option>
             {accessibleDepartments.map((d) => (
@@ -290,21 +290,21 @@ export function DepartmentReportsPanel({
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2, 3].map((n) => (
-              <div key={n} className="h-11 rounded-lg bg-[#F5F7F5] animate-pulse" />
+              <div key={n} className="h-11 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] animate-pulse" />
             ))}
           </div>
         ) : loadError ? (
           <div className="p-8 text-center">
-            <p className="text-sm font-medium text-[#B91C1C]">{loadError}</p>
+            <p className="text-sm font-medium text-[#B91C1C] dark:text-[#FCA5A5]">{loadError}</p>
             <Button variant="outline" size="sm" className="mt-3" onClick={() => void loadReports()}>
               Retry
             </Button>
           </div>
         ) : filteredReports.length === 0 ? (
           <div className="p-12 text-center">
-            <FileText className="h-6 w-6 text-[#06602B] mx-auto mb-2" />
-            <h3 className="text-base font-semibold text-[#172B18]">No departmental monthly reports yet</h3>
-            <p className="mt-1 text-sm text-[#64748B]">
+            <FileText className="h-6 w-6 text-[#06602B] dark:text-[#5EE094] mx-auto mb-2" />
+            <h3 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">No departmental monthly reports yet</h3>
+            <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3]">
               Department heads can submit monthly activities, attendance, evangelism, and next-month plans for pastoral review.
             </p>
             {accessibleDepartments.length > 0 && (
@@ -318,7 +318,7 @@ export function DepartmentReportsPanel({
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E2E8E2] bg-[#FAFBFA] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                <tr className="border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#FAFBFA] dark:bg-[#15241B] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#64748B] dark:text-[#9BB0A3]">
                   <th className="px-5 py-3.5">Month</th>
                   <th className="px-4 py-3.5">Department</th>
                   <th className="px-4 py-3.5">Branch</th>
@@ -327,19 +327,19 @@ export function DepartmentReportsPanel({
                   <th className="px-5 py-3.5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8E2]">
+              <tbody className="divide-y divide-[#E2E8E2] dark:divide-[#20372A]">
                 {filteredReports.map((r) => (
-                  <tr key={r.reportId} className="hover:bg-[#F5F7F5]/75">
-                    <td className="px-5 py-3.5 font-mono text-xs font-semibold text-[#172B18] tabular-nums whitespace-nowrap">
+                  <tr key={r.reportId} className="hover:bg-[#F5F7F5]/75 dark:hover:bg-[#15241B]/70">
+                    <td className="px-5 py-3.5 font-mono text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] tabular-nums whitespace-nowrap">
                       {r.monthYear}
                     </td>
-                    <td className="px-4 py-3.5 font-medium text-[#172B18] whitespace-nowrap">
+                    <td className="px-4 py-3.5 font-medium text-[#172B18] dark:text-[#EFF6F1] whitespace-nowrap">
                       {deptName(r.departmentId)}
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-[#64748B] whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">
                       {branchName(r.branchId)}
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-[#64748B] whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">
                       {r.submittedByName || 'Department Desk'}
                       {r.reviewedByName ? ` · Reviewed by ${r.reviewedByName}` : ''}
                     </td>
@@ -347,10 +347,10 @@ export function DepartmentReportsPanel({
                       <span
                         className={
                           r.status === 'REVIEWED'
-                            ? 'text-[#06602B]'
+                            ? 'text-[#06602B] dark:text-[#5EE094]'
                             : r.status === 'SUBMITTED'
-                              ? 'text-[#8A6100]'
-                              : 'text-[#64748B]'
+                              ? 'text-[#8A6100] dark:text-[#FEBF29]'
+                              : 'text-[#64748B] dark:text-[#9BB0A3]'
                         }
                       >
                         {r.status === 'REVIEWED'
@@ -413,7 +413,7 @@ export function DepartmentReportsPanel({
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Department *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Department *</label>
               <select
                 value={formState.departmentId}
                 onChange={(e) => {
@@ -434,7 +434,7 @@ export function DepartmentReportsPanel({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Reporting Month *</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Reporting Month *</label>
               <input
                 type="month"
                 value={formState.monthYear}
@@ -443,19 +443,19 @@ export function DepartmentReportsPanel({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">Branch</label>
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Branch</label>
               <input
                 type="text"
                 readOnly
                 value={branchName(formState.branchId)}
-                className={`${inputClass} bg-[#F5F7F5] text-[#64748B]`}
+                className={`${inputClass} bg-[#F5F7F5] dark:bg-[#15241B] text-[#64748B] dark:text-[#9BB0A3]`}
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Ministry Activities & Services Held *
               </label>
               <textarea
@@ -467,7 +467,7 @@ export function DepartmentReportsPanel({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Attendance & Punctuality Summary *
               </label>
               <textarea
@@ -484,7 +484,7 @@ export function DepartmentReportsPanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Evangelism & Soul-Winning Impact
               </label>
               <textarea
@@ -498,7 +498,7 @@ export function DepartmentReportsPanel({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Departmental Financial / Welfare Summary
               </label>
               <textarea
@@ -515,7 +515,7 @@ export function DepartmentReportsPanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Key Challenges / Prayer Requests
               </label>
               <textarea
@@ -526,7 +526,7 @@ export function DepartmentReportsPanel({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Plans for Next Month
               </label>
               <textarea
@@ -541,8 +541,8 @@ export function DepartmentReportsPanel({
           </div>
 
           {(access.canReviewDepartmentReport || formState.reviewRemarks) && (
-            <div className="pt-2 border-t border-[#E2E8E2]">
-              <label className="block text-xs font-medium text-[#172B18] mb-1.5">
+            <div className="pt-2 border-t border-[#E2E8E2] dark:border-[#20372A]">
+              <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 Pastoral / Secretariat Review Remarks
               </label>
               <textarea

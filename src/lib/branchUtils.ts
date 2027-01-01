@@ -186,7 +186,7 @@ export function isDefaultBranch(
 }
 
 /**
- * Head Pastor (super_admin) can delete non-default custom/test branches only.
+ * Super Administrator (super_admin) can delete non-default custom/test branches only.
  */
 export function canDeleteBranch(
   profile: { role?: string; accountStatus?: string } | null | undefined,
