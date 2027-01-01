@@ -37,25 +37,15 @@
         } catch (e) {}
       })();
     </script>
-    <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
-    <script>
-      window.OneSignalDeferred = window.OneSignalDeferred || [];
-      OneSignalDeferred.push(async function(OneSignal) {
-        if (window.__glcOneSignalInitAppId === "3127aa8e-7262-4195-9dbd-d15d3d6074a3") return;
-        window.__glcOneSignalInitAppId = "3127aa8e-7262-4195-9dbd-d15d3d6074a3";
-        try {
-          await OneSignal.init({
-            appId: "3127aa8e-7262-4195-9dbd-d15d3d6074a3",
-            serviceWorkerPath: "OneSignalSDKWorker.js",
-            serviceWorkerParam: { scope: "/" },
-            notifyButton: { enable: false },
-            allowLocalhostAsSecureOrigin: window.location.hostname === "localhost",
-          });
-        } catch (e) {
-          window.__glcOneSignalInitAppId = undefined;
-        }
-      });
-    </script>
+   <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+<script>
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+  OneSignalDeferred.push(async function(OneSignal) {
+    await OneSignal.init({
+      appId: "5b18d409-efe4-4b71-8a0e-eb84f1e370d2",
+    });
+  });
+</script>
   </head>
   <body>
     <div id="root"></div>
