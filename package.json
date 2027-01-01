@@ -54,3 +54,6 @@
     "typescript": "^7.0.2"
   }
 }
+"dependencies": {
+  "react-onesignal": "^3.0.0"
+}
