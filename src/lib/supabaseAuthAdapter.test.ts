@@ -46,6 +46,9 @@ test('mapSupabaseAuthError translates common Supabase messages safely', () => {
   assert.match(mapSupabaseAuthError({ message: 'Email not confirmed' }), /verify your email/);
   assert.match(mapSupabaseAuthError({ message: 'User already registered' }), /already exists/);
   assert.match(mapSupabaseAuthError({ message: 'Unsupported provider: provider is not enabled' }), /Google sign-in is not enabled/);
+  assert.match(mapSupabaseAuthError({ message: 'Invalid API key' }), /public key was rejected/);
+  assert.match(mapSupabaseAuthError({ message: 'Database error saving new user' }), /database profile trigger/);
+  assert.match(mapSupabaseAuthError({ message: 'Redirect URL is not allowed' }), /Supabase Redirect URLs/);
 });
 
 test('mapSupabaseProfileRowToUserProfile preserves role, status, branches, and permissions cleanly', () => {

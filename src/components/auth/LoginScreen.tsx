@@ -97,6 +97,8 @@ export function LoginScreen({
     setSubmitting('google');
     try {
       await onGoogleSignIn();
+    } catch {
+      // Error message is surfaced via errorMessage from the auth provider.
     } finally {
       setSubmitting(null);
     }
@@ -136,6 +138,8 @@ export function LoginScreen({
           );
         }
       }
+    } catch {
+      // Error message is surfaced via errorMessage from the auth provider.
     } finally {
       setSubmitting(null);
     }

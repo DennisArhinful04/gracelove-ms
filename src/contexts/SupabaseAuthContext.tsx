@@ -90,19 +90,52 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
 
     let mounted = true;
 
-    void supabase.auth.getSession().then(async ({ data }) => {
+    // Surface OAuth callback errors returned via query string or hash fragment
+    if (typeof window !== 'undefined') {
+      const searchParams = new URLSearchParams(window.location.search);
+      const hashRaw = window.location.hash.startsWith('#')
+        ? window.location.hash.slice(1)
+        : window.location.hash;
+      const hashParams = new URLSearchParams(hashRaw);
+      const oauthError =
+        searchParams.get('error_description') ||
+        hashParams.get('error_description') ||
+        searchParams.get('error') ||
+        hashParams.get('error');
+      if (oauthError) {
+        const decoded = oauthError.replace(/\+/g, ' ');
+        setError(mapSupabaseAuthError({ message: decoded }));
+        searchParams.delete('error');
+        searchParams.delete('error_code');
+        searchParams.delete('error_description');
+        hashParams.delete('error');
+        hashParams.delete('error_code');
+        hashParams.delete('error_description');
+        const nextQuery = searchParams.toString();
+        const nextHash = hashParams.toString();
+        const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${nextHash ? `#${nextHash}` : ''}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    }
+
+    void supabase.auth.getSession().then(async ({ data, error: sessionError }) => {
       if (!mounted) return;
+      if (sessionError) {
+        setError(mapSupabaseAuthError(sessionError));
+      }
       setSession(data.session);
       setUser(data.session?.user ?? null);
       await loadProfile(data.session?.user ?? null);
       if (mounted) setReady(true);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
       if (!mounted) return;
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
-      setError(null);
+      if (event === 'SIGNED_IN' || event === 'PASSWORD_RECOVERY' || nextSession) {
+        setError(null);
+      }
       await loadProfile(nextSession?.user ?? null);
       if (mounted) setReady(true);
     });

@@ -76,6 +76,24 @@ export function mapSupabaseAuthError(error: unknown): string {
   if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Too many attempts. Please wait a few minutes and try again.';
   }
+  if (lower.includes('invalid api key') || lower.includes('no api key found')) {
+    return 'The configured Supabase public key was rejected. Check that VITE_SUPABASE_ANON_KEY matches your project anon/publishable key and redeploy.';
+  }
+  if (lower.includes('database error saving new user')) {
+    return 'Account creation failed in the database profile trigger. Check Supabase Auth & Postgres logs for handle_new_auth_user.';
+  }
+  if (lower.includes('redirect') && (lower.includes('not allowed') || lower.includes('mismatch') || lower.includes('invalid'))) {
+    return 'This site URL is not allowed in Supabase Redirect URLs yet. Add your exact Vercel URL under Supabase Auth → URL Configuration.';
+  }
+  if (lower.includes('signups not allowed') || lower.includes('signup is disabled')) {
+    return 'New account sign-ups are currently disabled in Supabase Auth settings.';
+  }
+  if (lower.includes('invalid_client') || lower.includes('unauthorized_client')) {
+    return 'Google OAuth credentials in Supabase do not match your Google Cloud client. Recheck the Client ID and Client Secret.';
+  }
+  if (lower.includes('access_denied')) {
+    return 'Sign-in was cancelled or denied by the identity provider.';
+  }
   if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
     return 'Google sign-in is not enabled in Supabase Auth yet. Please complete the Google OAuth setup step.';
   }
