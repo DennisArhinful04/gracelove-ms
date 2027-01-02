@@ -5,6 +5,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { auth } from './firebase';
+import { getConfiguredAuthProvider } from './supabase';
 
 export const GOOGLE_FORMS_SCOPES = [
   'https://www.googleapis.com/auth/forms.body.readonly',
@@ -22,11 +23,13 @@ formsProvider.setCustomParameters({
 // Store Google Workspace access token strictly in memory — never in localStorage or sessionStorage.
 let cachedFormsAccessToken: string | null = null;
 
-onAuthStateChanged(auth, (user: User | null) => {
-  if (!user) {
-    cachedFormsAccessToken = null;
-  }
-});
+if (typeof window !== 'undefined' && getConfiguredAuthProvider() === 'firebase') {
+  onAuthStateChanged(auth, (user: User | null) => {
+    if (!user) {
+      cachedFormsAccessToken = null;
+    }
+  });
+}
 
 export function getCachedGoogleFormsAccessToken(): string | null {
   return cachedFormsAccessToken;

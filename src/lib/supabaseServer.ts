@@ -20,12 +20,25 @@ function cleanServerEnv(raw: string | undefined): string {
   return trimmed;
 }
 
+function normalizeSupabaseServerUrl(raw: string | undefined): string {
+  const cleaned = cleanServerEnv(raw);
+  if (!cleaned) return '';
+  const suffixRe = /\/(?:auth|rest|storage|realtime|functions)\/v1(?:\/callback)?(?:\/.*)?$/i;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return `${parsed.origin}${parsed.pathname.replace(suffixRe, '').replace(/\/+$/, '')}`;
+  } catch {
+    return cleaned.replace(suffixRe, '').replace(/\/+$/, '');
+  }
+}
+
 function readSupabaseServerConfig() {
-  const url = cleanServerEnv(
+  const url = normalizeSupabaseServerUrl(
     process.env.SUPABASE_URL ||
       process.env.NEXT_PUBLIC_SUPABASE_URL ||
       process.env.VITE_SUPABASE_URL
-  ).replace(/\/+$/, '');
+  );
   const anonKey = cleanServerEnv(
     process.env.SUPABASE_ANON_KEY ||
       process.env.SUPABASE_PUBLISHABLE_KEY ||

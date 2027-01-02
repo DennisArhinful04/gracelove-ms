@@ -42,11 +42,38 @@ const runtimeEnv: SupabaseEnvInput = {
     typeof process !== 'undefined' ? process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY : undefined,
 };
 
+const SUPABASE_API_SUFFIX_RE =
+  /\/(?:auth|rest|storage|realtime|functions)\/v1(?:\/callback)?(?:\/.*)?$/i;
+
+/**
+ * Normalizes a Supabase project URL to its base origin (or reverse-proxy prefix).
+ * Strips accidentally pasted API or OAuth callback suffixes such as
+ * `/auth/v1/callback` or `/auth/v1` (which cause `signInWithOAuth` to hit
+ * `/auth/v1/callback/auth/v1/authorize` and fail with "OAuth state parameter missing").
+ */
+export function normalizeSupabaseProjectUrl(raw: string | undefined | null): string {
+  const cleaned = cleanEnvValue(raw);
+  if (!cleaned) return '';
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    const strippedPath = parsed.pathname
+      .replace(SUPABASE_API_SUFFIX_RE, '')
+      .replace(/\/+$/, '');
+    return `${parsed.origin}${strippedPath}`;
+  } catch {
+    return cleaned.replace(SUPABASE_API_SUFFIX_RE, '').replace(/\/+$/, '');
+  }
+}
+
 export function resolveSupabasePublicConfig(input: SupabaseEnvInput = runtimeEnv): {
   url: string;
   anonKey: string;
 } {
-  const url = cleanEnvValue(input.viteSupabaseUrl || input.nextPublicSupabaseUrl).replace(/\/+$/, '');
+  const rawUrl = cleanEnvValue(input.viteSupabaseUrl || input.nextPublicSupabaseUrl);
+  const url = normalizeSupabaseProjectUrl(rawUrl);
   const anonKey = cleanEnvValue(
     input.viteSupabaseAnonKey ||
       input.viteSupabasePublishableKey ||
@@ -57,6 +84,18 @@ export function resolveSupabasePublicConfig(input: SupabaseEnvInput = runtimeEnv
 }
 
 export const { url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY } = resolveSupabasePublicConfig();
+
+if (typeof window !== 'undefined') {
+  const rawConfiguredUrl = cleanEnvValue(
+    runtimeEnv.viteSupabaseUrl || runtimeEnv.nextPublicSupabaseUrl
+  );
+  if (rawConfiguredUrl && SUPABASE_API_SUFFIX_RE.test(rawConfiguredUrl)) {
+    console.warn(
+      '[Supabase] Configured project URL included an API/callback path suffix and was normalized to ' +
+        `${SUPABASE_URL}. Set VITE_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_URL to the base project URL only.`
+    );
+  }
+}
 
 export function isSupabaseConfigured(
   url: string = SUPABASE_URL,

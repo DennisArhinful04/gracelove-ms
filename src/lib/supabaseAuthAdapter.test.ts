@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  extractOAuthCallbackError,
   getSafeAppRedirectUrl,
   isSupabaseUserEmailVerified,
   mapSupabaseAuthError,
@@ -10,6 +11,7 @@ import {
 } from './supabaseAuthAdapter';
 import {
   cleanEnvValue,
+  normalizeSupabaseProjectUrl,
   resolveActiveAuthProvider,
   resolveSupabasePublicConfig,
 } from './supabase';
@@ -128,4 +130,80 @@ test('resolveActiveAuthProvider honors explicit firebase rollback and auto-enabl
     'supabase'
   );
   assert.equal(resolveActiveAuthProvider({}), 'firebase');
+});
+
+test('normalizeSupabaseProjectUrl strips accidental /auth/v1/callback and API suffixes', () => {
+  assert.equal(
+    normalizeSupabaseProjectUrl('https://bhhxeereugstifjmfzry.supabase.co/auth/v1/callback'),
+    'https://bhhxeereugstifjmfzry.supabase.co'
+  );
+  assert.equal(
+    normalizeSupabaseProjectUrl('  "https://bhhxeereugstifjmfzry.supabase.co/auth/v1/callback/"  '),
+    'https://bhhxeereugstifjmfzry.supabase.co'
+  );
+  assert.equal(
+    normalizeSupabaseProjectUrl('https://bhhxeereugstifjmfzry.supabase.co/auth/v1'),
+    'https://bhhxeereugstifjmfzry.supabase.co'
+  );
+  assert.equal(
+    normalizeSupabaseProjectUrl('https://bhhxeereugstifjmfzry.supabase.co/rest/v1?foo=bar'),
+    'https://bhhxeereugstifjmfzry.supabase.co'
+  );
+  assert.equal(
+    normalizeSupabaseProjectUrl('https://proxy.example.org/supabase/auth/v1/callback'),
+    'https://proxy.example.org/supabase'
+  );
+  assert.equal(normalizeSupabaseProjectUrl('javascript:alert(1)'), '');
+
+  const resolved = resolveSupabasePublicConfig({
+    nextPublicSupabaseUrl: 'https://bhhxeereugstifjmfzry.supabase.co/auth/v1/callback',
+    nextPublicSupabasePublishableKey: 'sb_publishable_abc',
+  });
+  assert.equal(resolved.url, 'https://bhhxeereugstifjmfzry.supabase.co');
+});
+
+test('mapSupabaseAuthError explains missing OAuth state and bad_oauth_callback clearly', () => {
+  assert.match(
+    mapSupabaseAuthError({
+      code: 'bad_oauth_callback',
+      message: 'OAuth state parameter missing',
+    }),
+    /without the required OAuth state parameter/i
+  );
+  assert.match(
+    mapSupabaseAuthError({
+      code: 'bad_oauth_state',
+      message: 'OAuth state parameter is invalid',
+    }),
+    /callback failed/i
+  );
+});
+
+test('extractOAuthCallbackError strips only error params and preserves PKCE/state/app params', () => {
+  const queryErr = extractOAuthCallbackError({
+    pathname: '/',
+    search:
+      '?error=invalid_request&error_code=bad_oauth_callback&error_description=OAuth+state+parameter+missing&next=dashboard',
+    hash: '',
+  });
+  assert.ok(queryErr);
+  assert.equal(queryErr.code, 'bad_oauth_callback');
+  assert.equal(queryErr.message, 'OAuth state parameter missing');
+  assert.equal(queryErr.cleanUrl, '/?next=dashboard');
+
+  const noErr = extractOAuthCallbackError({
+    pathname: '/',
+    search: '?code=pkce-code&state=abc-123&sb_flow_id=flow-9',
+    hash: '',
+  });
+  assert.equal(noErr, null);
+
+  const hashErr = extractOAuthCallbackError({
+    pathname: '/login',
+    search: '?code=pkce-code',
+    hash: '#error=access_denied&error_description=User+cancelled&tab=signin',
+  });
+  assert.ok(hashErr);
+  assert.equal(hashErr.message, 'User cancelled');
+  assert.equal(hashErr.cleanUrl, '/login?code=pkce-code#tab=signin');
 });

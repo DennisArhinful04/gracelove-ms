@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -17,6 +18,7 @@ import {
 } from '../lib/rbac';
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
 import {
+  extractOAuthCallbackError,
   fetchSupabaseProfile,
   isSupabaseUserEmailVerified,
   mapSupabaseAuthError,
@@ -70,6 +72,7 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const oauthInFlightRef = useRef(false);
 
   const loadProfile = useCallback(async (nextUser: User | null) => {
     if (!nextUser || !isSupabaseUserEmailVerified(nextUser)) {
@@ -94,35 +97,51 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
     let mounted = true;
 
     // Surface OAuth callback errors returned via query string or hash fragment
+    // without touching PKCE/state parameters (`code`, `state`, `sb_flow_id`).
     if (typeof window !== 'undefined') {
-      const searchParams = new URLSearchParams(window.location.search);
-      const hashRaw = window.location.hash.startsWith('#')
-        ? window.location.hash.slice(1)
-        : window.location.hash;
-      const hashParams = new URLSearchParams(hashRaw);
-      const oauthError =
-        searchParams.get('error_description') ||
-        hashParams.get('error_description') ||
-        searchParams.get('error') ||
-        hashParams.get('error');
-      if (oauthError) {
-        const decoded = oauthError.replace(/\+/g, ' ');
-        setError(mapSupabaseAuthError({ message: decoded }));
-        searchParams.delete('error');
-        searchParams.delete('error_code');
-        searchParams.delete('error_description');
-        hashParams.delete('error');
-        hashParams.delete('error_code');
-        hashParams.delete('error_description');
-        const nextQuery = searchParams.toString();
-        const nextHash = hashParams.toString();
-        const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${nextHash ? `#${nextHash}` : ''}`;
-        window.history.replaceState({}, '', cleanUrl);
+      if (import.meta.env.DEV) {
+        const sp = new URLSearchParams(window.location.search);
+        const hasCode = sp.has('code');
+        const hasError = sp.has('error') || sp.has('error_code') || sp.has('error_description');
+        if (hasCode || hasError) {
+          console.info('[Auth Debug] SupabaseAuthContext: callback URL detected', {
+            pathname: window.location.pathname,
+            hasCode,
+            hasError,
+            errorCode: sp.get('error_code') || null,
+          });
+        }
+      }
+      const callbackError = extractOAuthCallbackError({
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: window.location.hash,
+      });
+      if (callbackError) {
+        if (import.meta.env.DEV) {
+          console.error('[Auth Debug] SupabaseAuthContext: OAuth callback error', {
+            code: callbackError.code ?? null,
+            message: callbackError.message,
+          });
+        }
+        setError(
+          mapSupabaseAuthError({
+            message: callbackError.message,
+            code: callbackError.code,
+          })
+        );
+        window.history.replaceState(window.history.state, '', callbackError.cleanUrl);
       }
     }
 
     void supabase.auth.getSession().then(async ({ data, error: sessionError }) => {
       if (!mounted) return;
+      if (import.meta.env.DEV) {
+        console.info('[Auth Debug] SupabaseAuthContext: getSession completed', {
+          hasSession: Boolean(data.session),
+          errorMessage: sessionError?.message ?? null,
+        });
+      }
       if (sessionError) {
         setError(mapSupabaseAuthError(sessionError));
       }
@@ -134,6 +153,12 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
 
     const { data: listener } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
       if (!mounted) return;
+      if (import.meta.env.DEV) {
+        console.info('[Auth Debug] SupabaseAuthContext: onAuthStateChange', {
+          event,
+          hasSession: Boolean(nextSession),
+        });
+      }
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       if (event === 'SIGNED_IN' || event === 'PASSWORD_RECOVERY' || nextSession) {
@@ -143,8 +168,16 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
       if (mounted) setReady(true);
     });
 
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        oauthInFlightRef.current = false;
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+
     return () => {
       mounted = false;
+      window.removeEventListener('pageshow', onPageShow);
       listener.subscription.unsubscribe();
     };
   }, [loadProfile]);
@@ -191,10 +224,23 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signInWithGoogle = useCallback(async () => {
+    if (oauthInFlightRef.current) return;
+    oauthInFlightRef.current = true;
     setError(null);
+    setNotice(null);
+    if (import.meta.env.DEV) {
+      console.info('[Auth Debug] SupabaseAuthContext.signInWithGoogle: starting Google OAuth');
+    }
     try {
       await supabaseSignInWithGoogle();
     } catch (err) {
+      oauthInFlightRef.current = false;
+      if (import.meta.env.DEV) {
+        console.error(
+          '[Auth Debug] SupabaseAuthContext.signInWithGoogle error:',
+          err instanceof Error ? err.message : String(err)
+        );
+      }
       setError(mapSupabaseAuthError(err));
       throw err;
     }
@@ -248,10 +294,12 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await supabaseSignOut();
+    oauthInFlightRef.current = false;
     setSession(null);
     setUser(null);
     setProfile(null);
     setError(null);
+    setNotice(null);
   }, []);
 
   const value = useMemo<SupabaseAuthContextValue>(

@@ -59,7 +59,11 @@ export function mapSupabaseAuthError(error: unknown): string {
     typeof error === 'object' && error !== null && 'message' in error
       ? String((error as { message?: unknown }).message ?? '')
       : String(error ?? '');
-  const lower = rawMessage.toLowerCase();
+  const rawCode =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const lower = `${rawCode} ${rawMessage}`.toLowerCase();
 
   if (lower.includes('invalid login credentials')) {
     return 'Incorrect email or password. Please check your details and try again.';
@@ -100,6 +104,9 @@ export function mapSupabaseAuthError(error: unknown): string {
   if (lower.includes('code verifier') || lower.includes('both auth code and code verifier')) {
     return 'Sign-in session could not be verified across redirects. Try signing in again from the same browser tab and domain.';
   }
+  if (lower.includes('state parameter missing') || lower.includes('oauth state missing')) {
+    return 'Google sign-in returned without the required OAuth state parameter. Confirm your Supabase project URL has no /auth/v1/callback suffix, then start a fresh sign-in in the same tab.';
+  }
   if (lower.includes('bad_oauth_callback') || lower.includes('bad_oauth_state') || lower.includes('unable to exchange external code')) {
     return 'Google sign-in callback failed in Supabase. Recheck your Google Client ID, Client Secret, and Supabase callback URI.';
   }
@@ -124,6 +131,56 @@ export function mapSupabaseAuthError(error: unknown): string {
   return safeDetail
     ? `Authentication could not be completed (${safeDetail}).`
     : 'Authentication could not be completed. Please try again.';
+}
+
+export interface ExtractedOAuthCallbackError {
+  message: string;
+  code?: string;
+  cleanUrl: string;
+}
+
+/**
+ * Extracts OAuth error parameters (`error`, `error_code`, `error_description`) from
+ * the query string or hash fragment without stripping PKCE/state params (`code`,
+ * `state`, `sb_flow_id`) or unrelated application query parameters.
+ */
+export function extractOAuthCallbackError(locationLike: {
+  pathname: string;
+  search: string;
+  hash: string;
+}): ExtractedOAuthCallbackError | null {
+  const searchParams = new URLSearchParams(locationLike.search);
+  const hashRaw = locationLike.hash.startsWith('#')
+    ? locationLike.hash.slice(1)
+    : locationLike.hash;
+  const hashParams = new URLSearchParams(hashRaw);
+
+  const errorCode =
+    searchParams.get('error_code') || hashParams.get('error_code') || undefined;
+  const rawMessage =
+    searchParams.get('error_description') ||
+    hashParams.get('error_description') ||
+    searchParams.get('error') ||
+    hashParams.get('error');
+
+  if (!rawMessage && !errorCode) return null;
+
+  searchParams.delete('error');
+  searchParams.delete('error_code');
+  searchParams.delete('error_description');
+  hashParams.delete('error');
+  hashParams.delete('error_code');
+  hashParams.delete('error_description');
+
+  const nextQuery = searchParams.toString();
+  const nextHash = hashParams.toString();
+  const cleanUrl = `${locationLike.pathname}${nextQuery ? `?${nextQuery}` : ''}${nextHash ? `#${nextHash}` : ''}`;
+
+  return {
+    message: (rawMessage || errorCode || '').replace(/\+/g, ' '),
+    code: errorCode ? errorCode.replace(/\+/g, ' ') : undefined,
+    cleanUrl,
+  };
 }
 
 export interface SupabaseProfileRow {
@@ -227,15 +284,45 @@ export async function supabaseSignInWithEmail(params: {
 
 export async function supabaseSignInWithGoogle(redirectTo?: string): Promise<void> {
   const supabase = requireClient();
-  const { error } = await supabase.auth.signInWithOAuth({
+  const targetRedirect = redirectTo || getSafeAppRedirectUrl();
+  const isDev = Boolean(
+    (import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV
+  );
+
+  if (isDev) {
+    console.info('[Auth Debug] supabaseAuthAdapter.supabaseSignInWithGoogle: calling signInWithOAuth', {
+      redirectTo: targetRedirect,
+    });
+  }
+
+  const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: redirectTo || getSafeAppRedirectUrl(),
+      redirectTo: targetRedirect,
       queryParams: {
         prompt: 'select_account',
       },
     },
   });
+
+  if (isDev) {
+    let safeTargetEndpoint: string | null = null;
+    if (data?.url) {
+      try {
+        const parsed = new URL(data.url);
+        safeTargetEndpoint = `${parsed.origin}${parsed.pathname}`;
+      } catch {
+        safeTargetEndpoint = '[unparseable URL]';
+      }
+    }
+    console.info('[Auth Debug] supabaseAuthAdapter.supabaseSignInWithGoogle: response', {
+      provider: data?.provider ?? 'google',
+      targetEndpoint: safeTargetEndpoint,
+      hasError: Boolean(error),
+      errorMessage: error?.message ?? null,
+    });
+  }
+
   if (error) throw error;
 }
 
@@ -253,7 +340,7 @@ export async function supabaseResendVerificationEmail(email: string, redirectTo?
 
 export async function supabaseSendPasswordReset(email: string, redirectTo?: string): Promise<void> {
   const supabase = requireClient();
-  const base = redirectTo || getSafeAppRedirectUrl();
+  const base = (redirectTo || getSafeAppRedirectUrl()).replace(/\/+$/, '');
   const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
     redirectTo: base ? `${base}/?authMode=recovery` : undefined,
   });

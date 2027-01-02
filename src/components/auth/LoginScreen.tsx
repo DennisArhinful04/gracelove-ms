@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Building2, Eye, EyeOff, Lock, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { CHURCH_NAME, CHURCH_TAGLINE } from '../../lib/constants';
@@ -72,6 +72,7 @@ export function LoginScreen({
   noticeMessage,
 }: LoginScreenProps) {
   const [submitting, setSubmitting] = useState<'google' | 'email' | null>(null);
+  const submitLockRef = useRef(false);
   const [mode, setMode] = useState<AuthFormMode>('signin');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -94,21 +95,33 @@ export function LoginScreen({
   };
 
   const handleSignIn = async () => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    if (import.meta.env.DEV) {
+      console.info('[Auth Debug] LoginScreen.handleSignIn: Google Sign-In button clicked');
+    }
     setLocalError(null);
     setResetSentMessage(null);
     setSubmitting('google');
     try {
       await onGoogleSignIn();
-    } catch {
+    } catch (err) {
+      if (import.meta.env.DEV) {
+        console.error(
+          '[Auth Debug] LoginScreen.handleSignIn failed:',
+          err instanceof Error ? err.message : String(err)
+        );
+      }
       // Error message is surfaced via errorMessage from the auth provider.
     } finally {
+      submitLockRef.current = false;
       setSubmitting(null);
     }
   };
 
   const handleEmailSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!hasEmailAuth) return;
+    if (!hasEmailAuth || submitLockRef.current) return;
 
     setLocalError(null);
     setResetSentMessage(null);
@@ -126,6 +139,7 @@ export function LoginScreen({
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting('email');
     try {
       if (mode === 'signin' && onEmailSignIn) {
@@ -143,6 +157,7 @@ export function LoginScreen({
     } catch {
       // Error message is surfaced via errorMessage from the auth provider.
     } finally {
+      submitLockRef.current = false;
       setSubmitting(null);
     }
   };
