@@ -1,4 +1,8 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
   "headers": [
     {
       "source": "/(.*)",
@@ -8,6 +12,30 @@
           "value": "same-origin-allow-popups"
         }
       ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.ts"
+    },
+    {
+      "source": "/((?!api/.*).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/birthdays",
+      "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/cron/attendance-automations",
+      "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/send-department-emails",
+      "schedule": "0 8 * * *"
     }
   ]
 }

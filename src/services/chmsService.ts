@@ -519,7 +519,7 @@ export async function fetchUsers(actor?: UserProfile): Promise<UserProfile[]> {
       const q = query(
         collection(db, path),
         where('churchId', '==', CHURCH_ID),
-        limit(100)
+        limit(1000)
       );
       const snap = await getDocs(q);
       return snap.docs
@@ -537,7 +537,7 @@ export async function fetchUsers(actor?: UserProfile): Promise<UserProfile[]> {
           collection(db, path),
           where('churchId', '==', CHURCH_ID),
           where('role', '==', 'general_member'),
-          limit(100)
+          limit(1000)
         ),
       ];
       if (actor.branchIds.length > 0) {
@@ -546,7 +546,7 @@ export async function fetchUsers(actor?: UserProfile): Promise<UserProfile[]> {
             collection(db, path),
             where('churchId', '==', CHURCH_ID),
             where('branchIds', 'array-contains-any', actor.branchIds.slice(0, 10)),
-            limit(100)
+            limit(1000)
           )
         );
       }

@@ -1,12 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import { Toaster, toast } from 'sonner';
+import { mapFirebaseAuthError, normalizeAuthEmail } from './lib/authUtils';
 import { ALL_BRANCHES_ID } from './lib/constants';
 import { auth, googleProvider, testConnection } from './lib/firebase';
 import { triggerHaptic } from './lib/haptics';
@@ -93,6 +99,7 @@ import {
 import { isSessionExpired } from './lib/adminAccessUtils';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { PendingAccessScreen } from './components/auth/PendingAccessScreen';
+import { VerifyEmailScreen } from './components/auth/VerifyEmailScreen';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -221,6 +228,7 @@ function ModuleLoadingFallback() {
 function GraceLovePortal() {
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -380,12 +388,38 @@ function GraceLovePortal() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const loadAuthenticatedProfile = useCallback(async (user: User) => {
+    setProfileLoading(true);
+    try {
+      const userProfile = await ensureUserProfile(user);
+      setProfile(userProfile);
+      setAuthError(null);
+    } catch (err) {
+      console.error('Failed to load user profile:', err);
+      const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+      const isOfflineError =
+        msg.includes('client is offline') ||
+        msg.includes('could not reach cloud firestore') ||
+        msg.includes('unavailable');
+      setAuthError(
+        isOfflineError
+          ? 'Could not reach the Cloud Firestore database (connection timed out or offline). Please check your internet connection and reload the page.'
+          : 'Unable to verify your user profile. Please confirm your email is verified and try again.'
+      );
+      setProfile(null);
+    } finally {
+      setProfileLoading(false);
+      setAuthReady(true);
+    }
+  }, []);
+
   // Auth readiness gate
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
       setAuthError(null);
       if (!user) {
+        setIsEmailVerified(false);
         setProfile(null);
         setChurch(null);
         setAllBranches([]);
@@ -408,41 +442,30 @@ function GraceLovePortal() {
         return;
       }
 
-      setProfileLoading(true);
-      try {
-        const userProfile = await ensureUserProfile(user);
-        setProfile(userProfile);
-      } catch (err) {
-        console.error('Failed to load user profile:', err);
-        const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
-        const isOfflineError =
-          msg.includes('client is offline') ||
-          msg.includes('could not reach cloud firestore') ||
-          msg.includes('unavailable');
-        setAuthError(
-          isOfflineError
-            ? 'Could not reach the Cloud Firestore database (connection timed out or offline). Please check your internet connection and reload the page.'
-            : 'Unable to verify your user profile. Please confirm your email is verified and try again.'
-        );
+      if (!user.emailVerified) {
+        setIsEmailVerified(false);
         setProfile(null);
-      } finally {
         setProfileLoading(false);
         setAuthReady(true);
+        return;
       }
+
+      setIsEmailVerified(true);
+      await loadAuthenticatedProfile(user);
     });
     return unsubscribe;
-  }, []);
+  }, [loadAuthenticatedProfile]);
 
   // Live listener on current user profile so admin approval/rejection/suspension updates immediately
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || !isEmailVerified) return;
     const unsubscribe = subscribeCurrentUserProfile(authUser.uid, (liveProfile) => {
       if (liveProfile) {
         setProfile(liveProfile);
       }
     });
     return unsubscribe;
-  }, [authUser]);
+  }, [authUser, isEmailVerified]);
 
   // Load church organization profile once active user is ready
   const loadChurch = useCallback(async () => {
@@ -714,11 +737,77 @@ function GraceLovePortal() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const code = (err as { code?: string })?.code;
-      if (code === 'auth/popup-closed-by-user') return;
+      const message = mapFirebaseAuthError(err);
+      if (!message) return;
       console.error('Google Sign-In failed:', err);
-      setAuthError('Sign-in could not be completed. Please allow popups and try again.');
+      setAuthError(message);
     }
+  };
+
+  const handleEmailSignIn = async (rawEmail: string, password: string) => {
+    setAuthError(null);
+    try {
+      await signInWithEmailAndPassword(auth, normalizeAuthEmail(rawEmail), password);
+    } catch (err) {
+      const message = mapFirebaseAuthError(err);
+      console.error('Email Sign-In failed:', err);
+      setAuthError(message || 'Sign-in could not be completed. Please try again.');
+    }
+  };
+
+  const handleEmailSignUp = async (rawEmail: string, password: string, displayName: string) => {
+    setAuthError(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(
+        auth,
+        normalizeAuthEmail(rawEmail),
+        password
+      );
+      const trimmedName = displayName.trim();
+      if (trimmedName) {
+        await updateProfile(cred.user, { displayName: trimmedName });
+      }
+      await sendEmailVerification(cred.user);
+      toast.success('Account created! Please verify your email address to continue.');
+    } catch (err) {
+      const message = mapFirebaseAuthError(err);
+      console.error('Email Sign-Up failed:', err);
+      setAuthError(message || 'Account creation could not be completed. Please try again.');
+    }
+  };
+
+  const handlePasswordReset = async (rawEmail: string): Promise<boolean> => {
+    setAuthError(null);
+    try {
+      await sendPasswordResetEmail(auth, normalizeAuthEmail(rawEmail));
+      return true;
+    } catch (err) {
+      const message = mapFirebaseAuthError(err);
+      console.error('Password reset failed:', err);
+      setAuthError(message || 'Could not send reset link. Please try again.');
+      return false;
+    }
+  };
+
+  const handleRefreshVerification = async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    await current.reload();
+    if (!current.emailVerified) {
+      return false;
+    }
+    await current.getIdToken(true);
+    setAuthUser(current);
+    setIsEmailVerified(true);
+    await loadAuthenticatedProfile(current);
+    toast.success('Email verified successfully!');
+    return true;
+  };
+
+  const handleResendVerification = async () => {
+    const current = auth.currentUser;
+    if (!current) return;
+    await sendEmailVerification(current);
   };
 
   const handleSignOut = async () => {
@@ -1001,11 +1090,27 @@ function GraceLovePortal() {
     );
   }
 
+  // Signed in via Email/Password but email not verified yet
+  if (authUser && !isEmailVerified) {
+    return (
+      <VerifyEmailScreen
+        email={authUser.email || ''}
+        onRefreshVerification={handleRefreshVerification}
+        onResendVerification={handleResendVerification}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
   // Unauthenticated -> Official Sign-In Website Screen
   if (!authUser || !profile) {
     return (
       <LoginScreen
         onGoogleSignIn={handleGoogleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
+        onClearError={() => setAuthError(null)}
         errorMessage={authError}
       />
     );

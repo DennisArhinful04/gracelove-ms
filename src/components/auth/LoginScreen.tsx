@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { Building2, Lock, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Building2, Eye, EyeOff, Lock, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { CHURCH_NAME, CHURCH_TAGLINE } from '../../lib/constants';
+import { validateEmailAuthInput, type AuthFormMode } from '../../lib/authUtils';
 import { useInteractionPreferences } from '../../contexts/InteractionPreferencesContext';
 import { BrandLogo } from '../ui/BrandLogo';
 import { Button } from '../ui/Button';
@@ -9,6 +10,10 @@ import { GLC_EASE } from '../ui/MotionPrimitives';
 
 interface LoginScreenProps {
   onGoogleSignIn: () => Promise<void>;
+  onEmailSignIn?: (email: string, password: string) => Promise<void>;
+  onEmailSignUp?: (email: string, password: string, displayName: string) => Promise<void>;
+  onPasswordReset?: (email: string) => Promise<boolean>;
+  onClearError?: () => void;
   errorMessage: string | null;
 }
 
@@ -56,17 +61,83 @@ const FEATURES = [
   },
 ];
 
-export function LoginScreen({ onGoogleSignIn, errorMessage }: LoginScreenProps) {
-  const [submitting, setSubmitting] = useState(false);
+export function LoginScreen({
+  onGoogleSignIn,
+  onEmailSignIn,
+  onEmailSignUp,
+  onPasswordReset,
+  onClearError,
+  errorMessage,
+}: LoginScreenProps) {
+  const [submitting, setSubmitting] = useState<'google' | 'email' | null>(null);
+  const [mode, setMode] = useState<AuthFormMode>('signin');
+  const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [resetSentMessage, setResetSentMessage] = useState<string | null>(null);
   const { themeMode, setThemeMode } = useInteractionPreferences();
   const prefersReduced = useReducedMotion();
 
+  const hasEmailAuth = Boolean(onEmailSignIn && onEmailSignUp && onPasswordReset);
+  const activeError = localError || errorMessage;
+
+  const switchMode = (nextMode: AuthFormMode) => {
+    setMode(nextMode);
+    setLocalError(null);
+    setResetSentMessage(null);
+    onClearError?.();
+  };
+
   const handleSignIn = async () => {
-    setSubmitting(true);
+    setLocalError(null);
+    setResetSentMessage(null);
+    setSubmitting('google');
     try {
       await onGoogleSignIn();
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
+    }
+  };
+
+  const handleEmailSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!hasEmailAuth) return;
+
+    setLocalError(null);
+    setResetSentMessage(null);
+    onClearError?.();
+
+    const validationError = validateEmailAuthInput({
+      mode,
+      email,
+      password,
+      confirmPassword: mode === 'signup' ? confirmPassword : undefined,
+      displayName: mode === 'signup' ? displayName : undefined,
+    });
+    if (validationError) {
+      setLocalError(validationError);
+      return;
+    }
+
+    setSubmitting('email');
+    try {
+      if (mode === 'signin' && onEmailSignIn) {
+        await onEmailSignIn(email, password);
+      } else if (mode === 'signup' && onEmailSignUp) {
+        await onEmailSignUp(email, password, displayName);
+      } else if (mode === 'reset' && onPasswordReset) {
+        const sent = await onPasswordReset(email);
+        if (sent) {
+          setResetSentMessage(
+            `Password reset link sent to ${email.trim().toLowerCase()}. Check your inbox and spam folder.`
+          );
+        }
+      }
+    } finally {
+      setSubmitting(null);
     }
   };
 
@@ -217,33 +288,235 @@ export function LoginScreen({ onGoogleSignIn, errorMessage }: LoginScreenProps) 
             </div>
 
             <h2 className="text-2xl font-bold tracking-[-0.02em] text-[#172B18] dark:text-[#EFF6F1]">
-              Sign in to continue
+              {mode === 'signup'
+                ? 'Create an account'
+                : mode === 'reset'
+                ? 'Reset password'
+                : 'Sign in to continue'}
             </h2>
             <p className="mt-2 text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">
-              Use your verified Google account to access the {CHURCH_NAME} Church Management System.
+              {mode === 'signup'
+                ? `Register with your email address to request access to the ${CHURCH_NAME} Church Management System.`
+                : mode === 'reset'
+                ? 'Enter the email address for your account and we will send you a password reset link.'
+                : `Sign in with your email and password or Google account to access the ${CHURCH_NAME} Church Management System.`}
             </p>
 
-            {errorMessage && (
+            {hasEmailAuth && mode !== 'reset' && (
+              <div
+                role="tablist"
+                aria-label="Account access mode"
+                className="mt-5 grid grid-cols-2 rounded-lg bg-[#F1F5F2] dark:bg-[#0B140F] p-1 border border-[#E2E8E2] dark:border-[#20372A]"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'signin'}
+                  onClick={() => switchMode('signin')}
+                  className={`h-8 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    mode === 'signin'
+                      ? 'bg-white dark:bg-[#17281E] text-[#172B18] dark:text-[#EFF6F1] shadow-xs'
+                      : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
+                  }`}
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'signup'}
+                  onClick={() => switchMode('signup')}
+                  className={`h-8 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    mode === 'signup'
+                      ? 'bg-white dark:bg-[#17281E] text-[#172B18] dark:text-[#EFF6F1] shadow-xs'
+                      : 'text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1]'
+                  }`}
+                >
+                  Create account
+                </button>
+              </div>
+            )}
+
+            {activeError && (
               <div
                 role="alert"
                 className="mt-5 rounded-lg border border-[#FECACA] dark:border-[#F87171]/40 bg-[#FEF2F2] dark:bg-[#991B1B]/25 px-4 py-3 text-sm text-[#B91C1C] dark:text-[#FCA5A5]"
               >
-                {errorMessage}
+                {activeError}
               </div>
             )}
 
-            <div className="mt-7">
-              <Button
-                variant="outline"
-                size="lg"
-                onClick={handleSignIn}
-                disabled={submitting}
-                className="w-full h-11 font-medium"
+            {resetSentMessage && (
+              <div
+                role="status"
+                className="mt-5 rounded-lg border border-[#06602B]/25 dark:border-[#199E4E]/40 bg-[#ECF4EF] dark:bg-[#06602B]/25 px-4 py-3 text-sm text-[#06602B] dark:text-[#5EE094]"
               >
-                <GoogleMark />
-                <span>{submitting ? 'Signing in…' : 'Sign in with Google'}</span>
-              </Button>
-            </div>
+                {resetSentMessage}
+              </div>
+            )}
+
+            {hasEmailAuth && (
+              <form onSubmit={(e) => void handleEmailSubmit(e)} className="mt-5 space-y-3.5" noValidate>
+                {mode === 'signup' && (
+                  <div>
+                    <label
+                      htmlFor="auth-full-name"
+                      className="block text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] mb-1.5"
+                    >
+                      Full name
+                    </label>
+                    <input
+                      id="auth-full-name"
+                      type="text"
+                      autoComplete="name"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Kwame Mensah"
+                      disabled={submitting !== null}
+                      className="w-full h-10 rounded-lg border border-[#D4DDD5] dark:border-[#254031] bg-white dark:bg-[#0C1510] px-3.5 text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/30 focus:border-[#06602B]"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="auth-email"
+                    className="block text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] mb-1.5"
+                  >
+                    Email address
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    disabled={submitting !== null}
+                    className="w-full h-10 rounded-lg border border-[#D4DDD5] dark:border-[#254031] bg-white dark:bg-[#0C1510] px-3.5 text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/30 focus:border-[#06602B]"
+                  />
+                </div>
+
+                {mode !== 'reset' && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label
+                        htmlFor="auth-password"
+                        className="block text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1]"
+                      >
+                        Password
+                      </label>
+                      {mode === 'signin' && (
+                        <button
+                          type="button"
+                          onClick={() => switchMode('reset')}
+                          className="text-xs font-medium text-[#06602B] dark:text-[#5EE094] hover:underline cursor-pointer"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="auth-password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={mode === 'signup' ? 'At least 8 characters' : 'Enter your password'}
+                        disabled={submitting !== null}
+                        className="w-full h-10 rounded-lg border border-[#D4DDD5] dark:border-[#254031] bg-white dark:bg-[#0C1510] pl-3.5 pr-10 text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/30 focus:border-[#06602B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1] cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {mode === 'signup' && (
+                  <div>
+                    <label
+                      htmlFor="auth-confirm-password"
+                      className="block text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] mb-1.5"
+                    >
+                      Confirm password
+                    </label>
+                    <input
+                      id="auth-confirm-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter your password"
+                      disabled={submitting !== null}
+                      className="w-full h-10 rounded-lg border border-[#D4DDD5] dark:border-[#254031] bg-white dark:bg-[#0C1510] px-3.5 text-sm text-[#172B18] dark:text-[#EFF6F1] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#06602B]/30 focus:border-[#06602B]"
+                    />
+                  </div>
+                )}
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  disabled={submitting !== null}
+                  loading={submitting === 'email'}
+                  className="w-full h-11 font-semibold"
+                >
+                  {mode === 'signup'
+                    ? submitting === 'email'
+                      ? 'Creating account…'
+                      : 'Create account'
+                    : mode === 'reset'
+                    ? submitting === 'email'
+                      ? 'Sending reset link…'
+                      : 'Send reset link'
+                    : submitting === 'email'
+                    ? 'Signing in…'
+                    : 'Sign in with email'}
+                </Button>
+
+                {mode === 'reset' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signin')}
+                    className="w-full text-center text-xs font-medium text-[#64748B] dark:text-[#9BB0A3] hover:text-[#172B18] dark:hover:text-[#EFF6F1] cursor-pointer pt-1"
+                  >
+                    Back to sign in
+                  </button>
+                )}
+              </form>
+            )}
+
+            {mode !== 'reset' && (
+              <>
+                {hasEmailAuth && (
+                  <div className="my-5 flex items-center gap-3 text-[11px] font-medium uppercase tracking-wider text-[#64748B] dark:text-[#9BB0A3]">
+                    <span className="h-px flex-1 bg-[#E2E8E2] dark:bg-[#20372A]" aria-hidden="true" />
+                    <span>Or</span>
+                    <span className="h-px flex-1 bg-[#E2E8E2] dark:bg-[#20372A]" aria-hidden="true" />
+                  </div>
+                )}
+
+                <div className={hasEmailAuth ? '' : 'mt-7'}>
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    onClick={handleSignIn}
+                    disabled={submitting !== null}
+                    className="w-full h-11 font-medium"
+                  >
+                    <GoogleMark />
+                    <span>{submitting === 'google' ? 'Signing in…' : 'Sign in with Google'}</span>
+                  </Button>
+                </div>
+              </>
+            )}
 
             <div className="mt-6 pt-5 border-t border-[#E2E8E2] dark:border-[#20372A] space-y-2.5 text-xs text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">
               <p>
