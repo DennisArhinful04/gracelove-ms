@@ -54,6 +54,10 @@ test('mapSupabaseAuthError translates common Supabase messages safely', () => {
   assert.match(mapSupabaseAuthError({ message: 'Invalid API key' }), /public key was rejected/);
   assert.match(mapSupabaseAuthError({ message: 'Database error saving new user' }), /database profile trigger/);
   assert.match(mapSupabaseAuthError({ message: 'Redirect URL is not allowed' }), /Supabase Redirect URLs/);
+  assert.match(mapSupabaseAuthError({ message: 'Error sending confirmation email' }), /confirmation email/);
+  assert.match(mapSupabaseAuthError({ message: 'both auth code and code verifier should be non-empty' }), /same browser tab and domain/);
+  assert.match(mapSupabaseAuthError({ message: 'Unable to exchange external code' }), /callback failed/);
+  assert.match(mapSupabaseAuthError({ message: 'Some weird error eyJabc.def.ghi' }), /Some weird error \[token\]/);
 });
 
 test('mapSupabaseProfileRowToUserProfile preserves role, status, branches, and permissions cleanly', () => {

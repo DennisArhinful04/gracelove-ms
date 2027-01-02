@@ -94,13 +94,36 @@ export function mapSupabaseAuthError(error: unknown): string {
   if (lower.includes('access_denied')) {
     return 'Sign-in was cancelled or denied by the identity provider.';
   }
+  if (lower.includes('error sending confirmation email') || lower.includes('sending recovery email')) {
+    return 'Supabase could not send the confirmation email. Check your Supabase SMTP settings or email rate limit.';
+  }
+  if (lower.includes('code verifier') || lower.includes('both auth code and code verifier')) {
+    return 'Sign-in session could not be verified across redirects. Try signing in again from the same browser tab and domain.';
+  }
+  if (lower.includes('bad_oauth_callback') || lower.includes('bad_oauth_state') || lower.includes('unable to exchange external code')) {
+    return 'Google sign-in callback failed in Supabase. Recheck your Google Client ID, Client Secret, and Supabase callback URI.';
+  }
+  if (lower.includes('email_address_invalid') || lower.includes('unable to validate email')) {
+    return 'Please enter a valid email address.';
+  }
+  if (lower.includes('unexpected_failure') || lower.includes('server_error')) {
+    return 'Supabase Auth returned a server error. Check Supabase Dashboard → Logs → Auth Logs for details.';
+  }
   if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
     return 'Google sign-in is not enabled in Supabase Auth yet. Please complete the Google OAuth setup step.';
   }
   if (lower.includes('network') || lower.includes('failed to fetch')) {
     return 'Network error while connecting to authentication service. Please check your connection and try again.';
   }
-  return 'Authentication could not be completed. Please try again.';
+  const safeDetail = rawMessage
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[token]')
+    .replace(/sb_[a-zA-Z0-9_-]+/g, '[key]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+  return safeDetail
+    ? `Authentication could not be completed (${safeDetail}).`
+    : 'Authentication could not be completed. Please try again.';
 }
 
 export interface SupabaseProfileRow {
