@@ -272,15 +272,23 @@ export function SupabasePortalGate() {
             <h1 className="text-lg font-bold">Supabase configuration required</h1>
           </div>
           <p className="text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">
-            The portal is set to use the updated sign-in service, but{' '}
+            The portal is set to use Supabase sign-in, but neither{' '}
             <code className="font-mono text-xs bg-[#F1F5F2] dark:bg-[#17281E] px-1.5 py-0.5 rounded">
               VITE_SUPABASE_URL
             </code>{' '}
-            and{' '}
+            /{' '}
             <code className="font-mono text-xs bg-[#F1F5F2] dark:bg-[#17281E] px-1.5 py-0.5 rounded">
               VITE_SUPABASE_ANON_KEY
             </code>{' '}
-            are missing from this environment.
+            nor Vercel integration variables{' '}
+            <code className="font-mono text-xs bg-[#F1F5F2] dark:bg-[#17281E] px-1.5 py-0.5 rounded">
+              NEXT_PUBLIC_SUPABASE_URL
+            </code>{' '}
+            /{' '}
+            <code className="font-mono text-xs bg-[#F1F5F2] dark:bg-[#17281E] px-1.5 py-0.5 rounded">
+              NEXT_PUBLIC_SUPABASE_ANON_KEY
+            </code>{' '}
+            were found in this build.
           </p>
         </div>
       </div>

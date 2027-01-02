@@ -2,9 +2,11 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const fileEnv = loadEnv(mode, process.cwd(), '');
+  const readPublicEnv = (key: string): string => (process.env[key] || fileEnv[key] || '').trim();
   return {
     plugins: [
       react(),
@@ -70,7 +72,13 @@ export default defineConfig(() => {
       },
     },
     define: {
-      'process.env.NEXT_PUBLIC_APP_URL': JSON.stringify(process.env.NEXT_PUBLIC_APP_URL || ''),
+      'process.env.NEXT_PUBLIC_APP_URL': JSON.stringify(readPublicEnv('NEXT_PUBLIC_APP_URL')),
+      'process.env.NEXT_PUBLIC_AUTH_PROVIDER': JSON.stringify(readPublicEnv('NEXT_PUBLIC_AUTH_PROVIDER')),
+      'process.env.NEXT_PUBLIC_SUPABASE_URL': JSON.stringify(readPublicEnv('NEXT_PUBLIC_SUPABASE_URL')),
+      'process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY': JSON.stringify(readPublicEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')),
+      'process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY': JSON.stringify(
+        readPublicEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY')
+      ),
     },
   };
 });

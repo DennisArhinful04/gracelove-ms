@@ -8,6 +8,11 @@ import {
   normalizeSupabaseAccountStatus,
   normalizeSupabaseRole,
 } from './supabaseAuthAdapter';
+import {
+  cleanEnvValue,
+  resolveActiveAuthProvider,
+  resolveSupabasePublicConfig,
+} from './supabase';
 
 test('normalizeSupabaseRole keeps super_admin and head_pastor distinct and defaults unknown to general_member', () => {
   assert.equal(normalizeSupabaseRole('super_admin'), 'super_admin');
@@ -71,4 +76,52 @@ test('mapSupabaseProfileRowToUserProfile preserves role, status, branches, and p
   assert.equal(mapped.accountStatus, 'active');
   assert.deepEqual(mapped.branchIds, ['duase', 'knust']);
   assert.equal(mapped.canArchive, false);
+});
+
+test('cleanEnvValue strips accidental surrounding quotes and whitespace', () => {
+  assert.equal(cleanEnvValue('  "https://example.supabase.co"  '), 'https://example.supabase.co');
+  assert.equal(cleanEnvValue(" 'sb_publishable_123' "), 'sb_publishable_123');
+});
+
+test('resolveSupabasePublicConfig reads both VITE_* and Vercel NEXT_PUBLIC_* Supabase keys', () => {
+  const fromVite = resolveSupabasePublicConfig({
+    viteSupabaseUrl: 'https://demo.supabase.co/',
+    viteSupabaseAnonKey: 'anon-key',
+    nextPublicSupabaseUrl: 'https://other.supabase.co',
+    nextPublicSupabaseAnonKey: 'other-key',
+  });
+  assert.equal(fromVite.url, 'https://demo.supabase.co');
+  assert.equal(fromVite.anonKey, 'anon-key');
+
+  const fromVercel = resolveSupabasePublicConfig({
+    nextPublicSupabaseUrl: 'https://vercel-int.supabase.co/',
+    nextPublicSupabasePublishableKey: 'sb_publishable_abc',
+  });
+  assert.equal(fromVercel.url, 'https://vercel-int.supabase.co');
+  assert.equal(fromVercel.anonKey, 'sb_publishable_abc');
+});
+
+test('resolveActiveAuthProvider honors explicit firebase rollback and auto-enables supabase when keys exist', () => {
+  assert.equal(
+    resolveActiveAuthProvider({
+      authProvider: 'firebase',
+      nextPublicSupabaseUrl: 'https://demo.supabase.co',
+      nextPublicSupabaseAnonKey: 'anon-key',
+    }),
+    'firebase'
+  );
+  assert.equal(
+    resolveActiveAuthProvider({
+      authProvider: 'supabase',
+    }),
+    'supabase'
+  );
+  assert.equal(
+    resolveActiveAuthProvider({
+      nextPublicSupabaseUrl: 'https://demo.supabase.co',
+      nextPublicSupabasePublishableKey: 'sb_publishable_abc',
+    }),
+    'supabase'
+  );
+  assert.equal(resolveActiveAuthProvider({}), 'firebase');
 });

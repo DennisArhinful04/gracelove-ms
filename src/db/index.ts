@@ -25,7 +25,12 @@ function shouldUseSsl(connectionString: string): boolean | { rejectUnauthorized:
 
 export const createPool = () => {
   if (!global._postgresPool) {
-    const databaseUrl = (process.env['DATABASE_URL'] || '').trim();
+    const databaseUrl = (
+      process.env['DATABASE_URL'] ||
+      process.env['POSTGRES_URL'] ||
+      process.env['POSTGRES_URL_NON_POOLING'] ||
+      ''
+    ).trim();
     const maxConnections = process.env['VERCEL'] ? 3 : 10;
 
     global._postgresPool = databaseUrl
