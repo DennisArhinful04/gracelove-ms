@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { CallerContext } from './serverRbac.ts';
+import { ALL_ACTIVE_ROLES, type CallerContext } from './serverRbac.ts';
 
 export interface VerifiedSupabaseUser {
   uid: string;
@@ -103,9 +103,13 @@ export async function resolveSupabaseCallerRole(
         .eq('id', user.uid)
         .maybeSingle();
       if (!error && data) {
+        const rawRole = String(data.role || '').trim().toLowerCase();
+        const role = (ALL_ACTIVE_ROLES as readonly string[]).includes(rawRole)
+          ? rawRole
+          : 'general_member';
         return {
-          role: String(data.role || 'general_member'),
-          accountStatus: String(data.account_status || 'pending'),
+          role,
+          accountStatus: String(data.account_status || 'pending').trim().toLowerCase(),
           branchIds: Array.isArray(data.branch_ids) ? data.branch_ids : [],
           departmentIds: Array.isArray(data.department_ids) ? data.department_ids : [],
         };

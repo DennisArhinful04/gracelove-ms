@@ -20,6 +20,8 @@ import {
   InteractionPreferencesProvider,
   useInteractionPreferences,
 } from './contexts/InteractionPreferencesContext';
+import { SupabaseAuthProvider } from './contexts/SupabaseAuthContext';
+import { getConfiguredAuthProvider } from './lib/supabase';
 import { computeAttendanceSummary, computeFinanceSummary } from './lib/phase34Utils';
 import {
   canManageUsers,
@@ -99,7 +101,9 @@ import {
 import { isSessionExpired } from './lib/adminAccessUtils';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { PendingAccessScreen } from './components/auth/PendingAccessScreen';
+import { SupabasePortalGate } from './components/auth/SupabasePortalGate';
 import { VerifyEmailScreen } from './components/auth/VerifyEmailScreen';
+import { LegalPage } from './components/legal/LegalPage';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -974,6 +978,7 @@ function GraceLovePortal() {
         prefs: null as string | null,
         qrMode: null as 'batch' | 'single' | null,
         qrKey: '',
+        legalPage: null as 'privacy' | 'terms' | null,
       };
     }
     const sp = new URLSearchParams(window.location.search);
@@ -985,6 +990,7 @@ function GraceLovePortal() {
         prefs: null,
         qrMode: 'batch' as const,
         qrKey: batchMatch[1] ? decodeURIComponent(batchMatch[1]) : '',
+        legalPage: null as 'privacy' | 'terms' | null,
       };
     }
     if (/^\/register\/single\/?$/i.test(pathname)) {
@@ -993,6 +999,25 @@ function GraceLovePortal() {
         prefs: null,
         qrMode: 'single' as const,
         qrKey: (sp.get('branch') || '').trim(),
+        legalPage: null as 'privacy' | 'terms' | null,
+      };
+    }
+    if (/^\/privacy\/?$/i.test(pathname)) {
+      return {
+        rsvp: null,
+        prefs: null,
+        qrMode: null,
+        qrKey: '',
+        legalPage: 'privacy' as const,
+      };
+    }
+    if (/^\/terms\/?$/i.test(pathname)) {
+      return {
+        rsvp: null,
+        prefs: null,
+        qrMode: null,
+        qrKey: '',
+        legalPage: 'terms' as const,
       };
     }
     return {
@@ -1000,6 +1025,7 @@ function GraceLovePortal() {
       prefs: sp.get('prefs'),
       qrMode: null,
       qrKey: '',
+      legalPage: null as 'privacy' | 'terms' | null,
     };
   }, []);
   const [dismissedPortal, setDismissedPortal] = useState(false);
@@ -1050,6 +1076,11 @@ function GraceLovePortal() {
     () => computeAttendanceSummary(scopedAttendance),
     [scopedAttendance]
   );
+
+  // Public legal pages (/privacy and /terms — required for Google OAuth branding verification)
+  if (publicRoute.legalPage) {
+    return <LegalPage type={publicRoute.legalPage} />;
+  }
 
   // Public self-registration QR route (100% unauthenticated — even missing/invalid tokens stay on Error Screen)
   if (publicRoute.qrMode) {
@@ -1520,10 +1551,26 @@ function GraceLovePortal() {
 
 function ConfiguredMotionRoot() {
   const { effectiveReducedMotion, isDark } = useInteractionPreferences();
+  const activeAuthProvider = getConfiguredAuthProvider();
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+  const publicLegalType: 'privacy' | 'terms' | null = /^\/privacy\/?$/i.test(pathname)
+    ? 'privacy'
+    : /^\/terms\/?$/i.test(pathname)
+    ? 'terms'
+    : null;
+
   return (
     <MotionConfig reducedMotion={effectiveReducedMotion ? 'always' : 'never'}>
       <ErrorBoundary>
-        <GraceLovePortal />
+        {publicLegalType ? (
+          <LegalPage type={publicLegalType} />
+        ) : activeAuthProvider === 'supabase' ? (
+          <SupabaseAuthProvider>
+            <SupabasePortalGate />
+          </SupabaseAuthProvider>
+        ) : (
+          <GraceLovePortal />
+        )}
       </ErrorBoundary>
       <Toaster
         position="bottom-right"

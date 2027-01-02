@@ -134,11 +134,17 @@ import {
   authorizeDepartmentAccess,
   authorizeProfilePhotoMutation,
   authorizeRoleAndBranch,
+  isBypassAdminAccessRole,
   isCallerApprovedStatus as isCallerApproved,
   STAFF_COMM_ROLES,
   STAFF_LEADERSHIP_ROLES,
   type CallerContext,
 } from './src/lib/serverRbac.ts';
+import {
+  isSupabaseServerConfigured,
+  resolveSupabaseCallerRole,
+  verifySupabaseAccessToken,
+} from './src/lib/supabaseServer.ts';
 import {
   getOrSeedFollowUpTemplateSql,
   markMembersPresentSql,
@@ -263,6 +269,7 @@ interface VerifiedFirebaseUser {
   name: string;
   emailVerified: boolean;
   idToken?: string;
+  authProvider?: 'firebase' | 'supabase';
 }
 
 interface AuthedRequest extends Request {
@@ -516,6 +523,15 @@ async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseUse
 }
 
 async function resolveCallerRole(user: VerifiedFirebaseUser): Promise<CallerContext> {
+  if (user.authProvider === 'supabase') {
+    return resolveSupabaseCallerRole({
+      uid: user.uid,
+      email: user.email,
+      name: user.name,
+      emailVerified: user.emailVerified,
+      accessToken: user.idToken || '',
+    });
+  }
   if (firebaseProjectId && user.idToken) {
     try {
       const dbSegment = encodeURIComponent(firebaseDatabaseId || '(default)');
@@ -568,13 +584,36 @@ async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: Next
     return;
   }
   const token = header.slice('Bearer '.length).trim();
-  const user = await verifyFirebaseIdToken(token);
-  if (!user || !user.emailVerified) {
-    res.status(401).json({ error: 'Invalid or unverified authentication token.' });
+  const firebaseUser = await verifyFirebaseIdToken(token);
+  if (firebaseUser) {
+    if (!firebaseUser.emailVerified) {
+      res.status(401).json({ error: 'Invalid or unverified authentication token.' });
+      return;
+    }
+    req.authUser = { ...firebaseUser, authProvider: 'firebase' };
+    next();
     return;
   }
-  req.authUser = user;
-  next();
+  if (isSupabaseServerConfigured()) {
+    const supabaseUser = await verifySupabaseAccessToken(token);
+    if (supabaseUser) {
+      if (!supabaseUser.emailVerified) {
+        res.status(401).json({ error: 'Invalid or unverified authentication token.' });
+        return;
+      }
+      req.authUser = {
+        uid: supabaseUser.uid,
+        email: supabaseUser.email,
+        name: supabaseUser.name,
+        emailVerified: supabaseUser.emailVerified,
+        idToken: supabaseUser.accessToken,
+        authProvider: 'supabase',
+      };
+      next();
+      return;
+    }
+  }
+  res.status(401).json({ error: 'Invalid or unverified authentication token.' });
 }
 
 function extractCronCredential(req: Request): string {
@@ -5168,6 +5207,27 @@ export function createApp() {
   app.post('/api/birthdays/run', handleBirthdayRunRequest);
   app.get('/api/cron/birthdays', handleBirthdayRunRequest);
   app.post('/api/cron/birthdays', handleBirthdayRunRequest);
+
+  app.get('/api/auth/session', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const authUser = req.authUser!;
+      const access = await resolveCallerRole(authUser);
+      res.json({
+        ok: true,
+        user: {
+          uid: authUser.uid,
+          email: authUser.email,
+          name: authUser.name,
+          emailVerified: authUser.emailVerified,
+          authProvider: authUser.authProvider || 'firebase',
+        },
+        access,
+        bypassesAdminAccessPassword: isBypassAdminAccessRole(access.role),
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to verify active session.' });
+    }
+  });
 
   app.get('/api/notifications/config', (_req, res) => {
     const osPublic = getPublicOneSignalConfig(process.env);

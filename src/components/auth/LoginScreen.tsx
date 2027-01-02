@@ -536,8 +536,17 @@ export function LoginScreen({
           </div>
         </motion.div>
 
-        <footer className="text-center lg:text-right text-xs text-[#64748B] dark:text-[#9BB0A3]">
-          © {new Date().getFullYear()} {CHURCH_NAME}. All rights reserved.
+        <footer className="flex flex-col sm:flex-row items-center justify-center lg:justify-between gap-2 text-xs text-[#64748B] dark:text-[#9BB0A3]">
+          <div className="flex items-center gap-3">
+            <a href="/privacy" className="hover:underline">
+              Privacy Policy
+            </a>
+            <span aria-hidden="true">·</span>
+            <a href="/terms" className="hover:underline">
+              Terms of Service
+            </a>
+          </div>
+          <span>© {new Date().getFullYear()} {CHURCH_NAME}. All rights reserved.</span>
         </footer>
       </main>
     </div>

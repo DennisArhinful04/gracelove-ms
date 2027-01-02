@@ -50,7 +50,7 @@ export interface SupabaseAuthContextValue {
   sendPasswordReset: (email: string) => Promise<void>;
   updatePassword: (newPassword: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
-  refreshSession: () => Promise<void>;
+  refreshSession: () => Promise<boolean>;
   signOut: () => Promise<void>;
 }
 
@@ -186,11 +186,12 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
     await loadProfile(user);
   }, [loadProfile, user]);
 
-  const refreshSession = useCallback(async () => {
+  const refreshSession = useCallback(async (): Promise<boolean> => {
     const next = await supabaseRefreshSession();
     setSession(next);
     setUser(next?.user ?? null);
     await loadProfile(next?.user ?? null);
+    return isSupabaseUserEmailVerified(next?.user ?? null);
   }, [loadProfile]);
 
   const signOut = useCallback(async () => {
