@@ -199,7 +199,9 @@ export function SupabasePortalGate() {
     isHeadPastorUser,
     bypassesAdminAccessPassword,
     error,
+    notice,
     clearError,
+    clearNotice,
     signInWithEmail,
     signUpWithEmail,
     signInWithGoogle,
@@ -322,8 +324,12 @@ export function SupabasePortalGate() {
             return false;
           }
         }}
-        onClearError={clearError}
+        onClearError={() => {
+          clearError();
+          clearNotice();
+        }}
         errorMessage={error}
+        noticeMessage={notice}
       />
     );
   }

@@ -15,6 +15,7 @@ interface LoginScreenProps {
   onPasswordReset?: (email: string) => Promise<boolean>;
   onClearError?: () => void;
   errorMessage: string | null;
+  noticeMessage?: string | null;
 }
 
 function GoogleMark() {
@@ -68,6 +69,7 @@ export function LoginScreen({
   onPasswordReset,
   onClearError,
   errorMessage,
+  noticeMessage,
 }: LoginScreenProps) {
   const [submitting, setSubmitting] = useState<'google' | 'email' | null>(null);
   const [mode, setMode] = useState<AuthFormMode>('signin');
@@ -350,12 +352,12 @@ export function LoginScreen({
               </div>
             )}
 
-            {resetSentMessage && (
+            {(resetSentMessage || noticeMessage) && (
               <div
                 role="status"
                 className="mt-5 rounded-lg border border-[#06602B]/25 dark:border-[#199E4E]/40 bg-[#ECF4EF] dark:bg-[#06602B]/25 px-4 py-3 text-sm text-[#06602B] dark:text-[#5EE094]"
               >
-                {resetSentMessage}
+                {resetSentMessage || noticeMessage}
               </div>
             )}
 

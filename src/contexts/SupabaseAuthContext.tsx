@@ -42,7 +42,9 @@ export interface SupabaseAuthContextValue {
   isHeadPastorUser: boolean;
   bypassesAdminAccessPassword: boolean;
   error: string | null;
+  notice: string | null;
   clearError: () => void;
+  clearNotice: () => void;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string, displayName: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
@@ -67,6 +69,7 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const loadProfile = useCallback(async (nextUser: User | null) => {
     if (!nextUser || !isSupabaseUserEmailVerified(nextUser)) {
@@ -147,9 +150,11 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
   }, [loadProfile]);
 
   const clearError = useCallback(() => setError(null), []);
+  const clearNotice = useCallback(() => setNotice(null), []);
 
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     setError(null);
+    setNotice(null);
     try {
       await supabaseSignInWithEmail({ email, password });
     } catch (err) {
@@ -161,8 +166,22 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
   const signUpWithEmail = useCallback(
     async (email: string, password: string, displayName: string) => {
       setError(null);
+      setNotice(null);
+      const cleanEmail = email.trim().toLowerCase();
       try {
-        await supabaseSignUpWithEmail({ email, password, displayName });
+        const result = await supabaseSignUpWithEmail({ email: cleanEmail, password, displayName });
+        if (result.user && !result.session) {
+          // Supabase obfuscates existing emails with an empty identities array when confirmations are enabled
+          if (Array.isArray(result.user.identities) && result.user.identities.length === 0) {
+            setError(
+              'An account with this email may already exist. Try signing in or clicking "Forgot password?".'
+            );
+            return;
+          }
+          setNotice(
+            `Account created! We sent a verification link to ${cleanEmail}. Check your inbox (and spam folder) to verify your account before signing in.`
+          );
+        }
       } catch (err) {
         setError(mapSupabaseAuthError(err));
         throw err;
@@ -248,7 +267,9 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
       isHeadPastorUser: isHeadPastor(profile),
       bypassesAdminAccessPassword: canBypassAdminAccessPassword(profile),
       error,
+      notice,
       clearError,
+      clearNotice,
       signInWithEmail,
       signUpWithEmail,
       signInWithGoogle,
@@ -266,7 +287,9 @@ export function SupabaseAuthProvider({ children }: { children: ReactNode }) {
       user,
       profile,
       error,
+      notice,
       clearError,
+      clearNotice,
       signInWithEmail,
       signUpWithEmail,
       signInWithGoogle,
