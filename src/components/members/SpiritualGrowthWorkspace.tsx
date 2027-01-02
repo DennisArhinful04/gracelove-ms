@@ -311,7 +311,7 @@ export function SpiritualGrowthWorkspace({
   return (
     <div className="space-y-5">
       {/* Compact Overview Metrics */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="glc-card p-4">
           <p className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">Avg Pipeline Completion</p>
           <p className="mt-1 text-2xl font-bold text-[#06602B] dark:text-[#5EE094] tabular-nums">

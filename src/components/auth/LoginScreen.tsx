@@ -237,12 +237,12 @@ export function LoginScreen({
       </aside>
 
       {/* Right Authentication Panel */}
-      <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between p-6 sm:p-10 lg:p-12 glc-dot-pattern">
+      <main className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between p-4 sm:p-10 lg:p-12 glc-dot-pattern">
         <div className="flex items-center justify-between gap-3">
-          <div className="lg:hidden rounded-xl dark:bg-white/95 dark:px-2.5 dark:py-1">
-            <BrandLogo size="sm" />
+          <div className="lg:hidden rounded-xl dark:bg-white/95 dark:px-2.5 dark:py-1 shrink-0">
+            <BrandLogo size="sm" className="w-[120px] sm:w-36" />
           </div>
-          <span className="text-xs font-medium text-[#64748B] dark:text-[#9BB0A3] lg:mr-auto">
+          <span className="hidden sm:inline text-xs font-medium text-[#64748B] dark:text-[#9BB0A3] lg:mr-auto whitespace-nowrap">
             Authorized Personnel Portal
           </span>
           <div
@@ -286,7 +286,7 @@ export function LoginScreen({
           className="w-full max-w-md mx-auto my-auto py-8"
         >
           <div
-            className="bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl p-7 sm:p-9"
+            className="bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl p-5 sm:p-8"
             style={{ boxShadow: 'var(--glc-shadow-hover)' }}
           >
             <div className="hidden lg:inline-flex justify-start mb-4 -ml-2 rounded-xl dark:bg-white/95 dark:px-3 dark:py-1.5">

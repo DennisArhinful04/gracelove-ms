@@ -364,7 +364,7 @@ export function DepartmentsView({
         }
       />
 
-      <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A]">
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] max-w-full">
         <button
           type="button"
           onClick={() => setActiveTab('roster')}
@@ -549,7 +549,7 @@ export function DepartmentsView({
               className={inputClass}
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Category</label>
               <select

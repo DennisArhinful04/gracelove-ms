@@ -88,22 +88,35 @@ interface AppShellProps {
   children: ReactNode;
 }
 
+type NavRevealTier = 'lg' | 'xl' | '2xl';
+
 interface PillNavItem {
   id: ModuleId;
   label: string;
   icon: typeof LayoutDashboard;
   matches?: ModuleId[];
+  /** Breakpoint where this item promotes out of the More dropdown into the top bar */
+  tier?: NavRevealTier;
+  /** Optional subtitle shown when the item is rendered inside the More dropdown */
+  description?: string;
 }
 
 const PRIMARY_NAV_ITEMS: PillNavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'members', label: 'Members', icon: UsersRound },
-  { id: 'spiritual-pipeline', label: 'Pipeline', icon: Compass },
-  { id: 'attendance', label: 'Attendance', icon: ClipboardCheck },
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, tier: 'lg' },
+  { id: 'members', label: 'Members', icon: UsersRound, tier: 'lg' },
+  {
+    id: 'spiritual-pipeline',
+    label: 'Pipeline',
+    description: '7-stage spiritual maturity & new convert milestones',
+    icon: Compass,
+    tier: '2xl',
+  },
+  { id: 'attendance', label: 'Attendance', icon: ClipboardCheck, tier: 'lg' },
   {
     id: 'finance',
     label: 'Giving',
     icon: Wallet,
+    tier: 'lg',
     matches: [
       'finance',
       'finance-income',
@@ -113,8 +126,20 @@ const PRIMARY_NAV_ITEMS: PillNavItem[] = [
       'finance-reports',
     ],
   },
-  { id: 'events', label: 'Events', icon: Calendar },
-  { id: 'departments', label: 'Groups', icon: Users },
+  {
+    id: 'events',
+    label: 'Events',
+    description: 'Church calendar, programmes & invitations',
+    icon: Calendar,
+    tier: 'xl',
+  },
+  {
+    id: 'departments',
+    label: 'Groups',
+    description: 'Ministries, departments & volunteer teams',
+    icon: Users,
+    tier: '2xl',
+  },
 ];
 
 const SECONDARY_NAV_ITEMS: Array<{
@@ -122,12 +147,29 @@ const SECONDARY_NAV_ITEMS: Array<{
   label: string;
   description: string;
   icon: typeof LayoutDashboard;
+  /** Hide in More dropdown at/above this breakpoint because it is shown in the top bar */
+  hideInMoreAt?: 'xl' | '2xl';
 }> = [
+  {
+    id: 'events',
+    label: 'Events & Calendar',
+    description: 'Church calendar, programmes & invitations',
+    icon: Calendar,
+    hideInMoreAt: 'xl',
+  },
   {
     id: 'spiritual-pipeline',
     label: 'Spiritual Pipeline',
     description: '7-stage spiritual maturity & new convert milestones',
     icon: Compass,
+    hideInMoreAt: '2xl',
+  },
+  {
+    id: 'departments',
+    label: 'Groups & Departments',
+    description: 'Ministries, departments & volunteer teams',
+    icon: Users,
+    hideInMoreAt: '2xl',
   },
   {
     id: 'branches',
@@ -351,6 +393,14 @@ export function AppShell({
     activeModule === 'members-new'
       ? SECONDARY_NAV_ITEMS.find((i) => i.id === 'qr-registration') || null
       : visibleSecondaryItems.find((i) => i.id === activeModule) || null;
+  const activeSecondaryAlwaysInMore = Boolean(activeSecondary && !activeSecondary.hideInMoreAt);
+  const activeSecondaryLabel = activeSecondary ? activeSecondary.label.split(' ')[0] : '';
+  const activeSecondaryHideClass =
+    activeSecondary?.hideInMoreAt === 'xl'
+      ? 'xl:hidden'
+      : activeSecondary?.hideInMoreAt === '2xl'
+      ? '2xl:hidden'
+      : '';
 
   const handleNavClick = (id: ModuleId) => {
     haptic('light');
@@ -364,13 +414,13 @@ export function AppShell({
       {/* Official GraceLove Green & Gold Brand Trim */}
       <div className="h-[3px] w-full glc-brand-trim shrink-0 no-print" aria-hidden="true" />
       {/* Floating Liquid-Glass Pill Top Navigation Bar */}
-      <div className="sticky top-0 z-30 w-full pt-3 pb-2 px-3 sm:px-6 no-print">
+      <div className="sticky top-0 z-30 w-full pt-3 pb-2 px-3 sm:px-6 lg:px-8 no-print">
         <header
           ref={navMenusRef}
-          className="glc-liquid-taskbar max-w-[1420px] mx-auto h-[62px] rounded-full px-2.5 sm:px-3.5 flex items-center justify-between gap-2 xl:gap-4"
+          className="glc-liquid-taskbar max-w-[1440px] 2xl:max-w-[1520px] mx-auto h-[60px] sm:h-[64px] rounded-full px-2 sm:px-3.5 lg:px-4 flex items-center justify-between gap-2 sm:gap-3 lg:gap-4"
         >
-          {/* Left: Official GraceLove Chapel Logo Pill */}
-          <div className="relative z-20 flex items-center gap-2 shrink-0">
+          {/* Left: Mobile Menu Trigger + Official GraceLove Chapel Logo Pill */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -387,20 +437,30 @@ export function AppShell({
               type="button"
               onClick={() => handleNavClick('dashboard')}
               aria-label="GraceLove Chapel Dashboard"
-              className="glc-liquid-chip dark:bg-white/95 dark:hover:bg-white dark:border-[#FEBF29]/45 h-10 sm:h-11 px-2.5 sm:px-3 rounded-full flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06602B]/30"
+              className="glc-liquid-chip dark:bg-white/95 dark:hover:bg-white dark:border-[#FEBF29]/45 h-9 sm:h-10 px-2 sm:px-3 rounded-full flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06602B]/30"
             >
-              <BrandLogo src={church?.logoUrl} size="xs" className="w-[86px] xl:w-[104px]" />
+              <BrandLogo
+                src={church?.logoUrl}
+                size="xs"
+                className="w-[74px] min-[360px]:w-[86px] sm:w-[96px] xl:w-[104px]"
+              />
             </button>
           </div>
 
-          {/* Center: Single-Line Pill Navigation Items */}
+          {/* Center: Progressive Single-Line Pill Navigation (Zero Overlap across 1024px–1920px+) */}
           <nav
             aria-label="Main navigation"
-            className="hidden lg:flex relative z-10 items-center justify-center gap-0.5 xl:gap-1 min-w-0 flex-1 px-1"
+            className="hidden lg:flex items-center justify-center gap-0.5 xl:gap-1 min-w-0 flex-1"
           >
             {visiblePrimaryItems.map((item) => {
               const Icon = item.icon;
               const active = isNavItemActive(item, activeModule);
+              const tierVisibility =
+                item.tier === '2xl'
+                  ? 'hidden 2xl:inline-flex'
+                  : item.tier === 'xl'
+                  ? 'hidden xl:inline-flex'
+                  : 'inline-flex';
               return (
                 <button
                   key={item.id}
@@ -408,7 +468,8 @@ export function AppShell({
                   onClick={() => handleNavClick(item.id)}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'relative h-9 px-2 xl:px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] xl:text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06602B]/25',
+                    'relative h-9 px-2.5 xl:px-3 rounded-full items-center gap-1.5 text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06602B]/25',
+                    tierVisibility,
                     active
                       ? 'text-[#06602B] dark:text-[#FEBF29] font-semibold'
                       : 'text-[#475569] dark:text-[#B4C6BB] hover:text-[#172B18] dark:hover:text-[#EFF6F1] font-medium'
@@ -440,7 +501,7 @@ export function AppShell({
               );
             })}
 
-            {/* More Dropdown (Locations, Admin Access, Communication, Visitors, Reports, Users, Audit, Settings) */}
+            {/* More Dropdown (dynamically holds overflow items + secondary modules with zero duplication) */}
             <div className="relative shrink-0">
               <button
                 type="button"
@@ -453,16 +514,34 @@ export function AppShell({
                 aria-expanded={moreMenuOpen}
                 aria-label="More navigation sections"
                 className={cn(
-                  'relative h-9 px-2 xl:px-3 rounded-full inline-flex items-center gap-1 xl:gap-1.5 text-[12px] xl:text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06602B]/25',
-                  activeSecondary
+                  'relative h-9 px-2.5 xl:px-3 rounded-full inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#06602B]/25',
+                  activeSecondaryAlwaysInMore
                     ? 'glc-liquid-active-pill text-[#06602B] dark:text-[#FEBF29] font-semibold'
                     : 'text-[#475569] dark:text-[#B4C6BB] hover:text-[#172B18] dark:hover:text-[#EFF6F1] font-medium'
                 )}
               >
                 {activeSecondary ? (
                   <>
-                    <activeSecondary.icon className="h-3.5 w-3.5 text-[#06602B] dark:text-[#FEBF29] shrink-0" />
-                    <span>{activeSecondary.label.split(' ')[0]}</span>
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 max-w-[112px] text-[#06602B] dark:text-[#FEBF29] font-semibold',
+                        activeSecondaryHideClass
+                      )}
+                    >
+                      <activeSecondary.icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{activeSecondaryLabel}</span>
+                    </span>
+                    {!activeSecondaryAlwaysInMore && (
+                      <span
+                        className={cn(
+                          'hidden items-center gap-1.5',
+                          activeSecondary.hideInMoreAt === 'xl' ? 'xl:inline-flex' : '2xl:inline-flex'
+                        )}
+                      >
+                        <MoreHorizontal className="h-4 w-4 text-[#64748B] dark:text-[#8DA396] shrink-0" />
+                        <span>More</span>
+                      </span>
+                    )}
                   </>
                 ) : (
                   <>
@@ -472,7 +551,7 @@ export function AppShell({
                 )}
                 <ChevronDown
                   className={cn(
-                    'h-3 w-3 text-[#64748B] dark:text-[#8DA396] transition-transform duration-150',
+                    'h-3 w-3 text-[#64748B] dark:text-[#8DA396] transition-transform duration-150 shrink-0',
                     moreMenuOpen && 'rotate-180'
                   )}
                 />
@@ -485,7 +564,7 @@ export function AppShell({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.98 }}
                     transition={{ duration: prefersReduced ? 0 : 0.16, ease: GLC_EASE }}
-                    className="absolute right-0 mt-2.5 w-72 bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl overflow-hidden z-40 max-h-[75vh] overflow-y-auto"
+                    className="absolute right-0 mt-2.5 w-72 max-w-[calc(100vw-24px)] bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl overflow-hidden z-40 max-h-[75vh] overflow-y-auto"
                     style={{ boxShadow: 'var(--glc-shadow-popover)' }}
                   >
                     <div className="p-1.5 space-y-0.5">
@@ -494,6 +573,12 @@ export function AppShell({
                         const subActive = activeModule === sub.id;
                         const isAdminItem = sub.id === 'admin-access';
                         const isElevatedAdmin = isAdminItem && Boolean(adminSession);
+                        const hideClass =
+                          sub.hideInMoreAt === 'xl'
+                            ? 'xl:hidden'
+                            : sub.hideInMoreAt === '2xl'
+                            ? '2xl:hidden'
+                            : '';
                         return (
                           <button
                             key={sub.id}
@@ -501,6 +586,7 @@ export function AppShell({
                             onClick={() => handleNavClick(sub.id)}
                             className={cn(
                               'w-full flex items-start gap-2.5 px-3 py-2 rounded-xl text-left transition-colors cursor-pointer',
+                              hideClass,
                               isElevatedAdmin && !subActive
                                 ? 'bg-[#06602B] text-white hover:bg-[#054F23]'
                                 : subActive
@@ -545,15 +631,15 @@ export function AppShell({
             </div>
           </nav>
 
-          {/* Right: Branch Scope, Light/Dark Switcher, Search, Notifications & Circular User Avatar */}
-          <div className="relative z-20 flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Right: Branch Scope, Light/Dark Switcher, Search, Notifications & User Avatar */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Branch Selector Pill */}
             <div className="relative hidden sm:block">
               <label htmlFor="glc-branch-selector" className="sr-only">
                 Active branch selector
               </label>
               <Building2
-                className="pointer-events-none h-3.5 w-3.5 text-[#06602B] dark:text-[#FEBF29] absolute left-2.5 xl:left-3 top-1/2 -translate-y-1/2"
+                className="pointer-events-none z-10 h-3.5 w-3.5 text-[#06602B] dark:text-[#FEBF29] absolute left-3 top-1/2 -translate-y-1/2"
                 aria-hidden="true"
               />
               <select
@@ -564,7 +650,7 @@ export function AppShell({
                   onSelectBranch(e.target.value);
                 }}
                 disabled={!showAllOption && selectableBranches.length === 0}
-                className="glc-liquid-chip appearance-none h-9 pl-7 xl:pl-8 pr-6 xl:pr-7 rounded-full text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] dark:[&>option]:bg-[#101C15] dark:[&>option]:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 max-w-[122px] xl:max-w-[152px] truncate cursor-pointer disabled:opacity-60"
+                className="glc-liquid-chip appearance-none h-9 pl-8 pr-7 rounded-full text-xs font-semibold text-[#172B18] dark:text-[#EFF6F1] dark:[&>option]:bg-[#101C15] dark:[&>option]:text-[#EFF6F1] focus:outline-none focus:ring-2 focus:ring-[#06602B]/25 max-w-[140px] xl:max-w-[164px] 2xl:max-w-[184px] truncate cursor-pointer disabled:opacity-60"
               >
                 {showAllOption && <option value={ALL_BRANCHES_ID}>All Branches</option>}
                 {selectableBranches.map((branch) => (
@@ -575,12 +661,12 @@ export function AppShell({
                 ))}
               </select>
               <ChevronDown
-                className="pointer-events-none h-3 w-3 text-[#64748B] dark:text-[#9BB0A3] absolute right-2.5 top-1/2 -translate-y-1/2"
+                className="pointer-events-none z-10 h-3 w-3 text-[#64748B] dark:text-[#9BB0A3] absolute right-2.5 top-1/2 -translate-y-1/2"
                 aria-hidden="true"
               />
             </div>
 
-            {/* Light / Dark Mode Dual Sun & Moon Switcher (Desktop) */}
+            {/* Light / Dark Mode Dual Sun & Moon Switcher (Tablet & Desktop; moved into Drawer & Account menu on < sm for 320px breathing room) */}
             <div
               role="group"
               aria-label="Theme mode"
@@ -624,20 +710,6 @@ export function AppShell({
               </button>
             </div>
 
-            {/* Mobile Single Theme Toggle Button */}
-            <button
-              type="button"
-              onClick={() => {
-                haptic('light');
-                setThemeMode(themeMode === 'light' ? 'dark' : 'light');
-              }}
-              aria-label="Toggle theme"
-              title="Toggle theme mode"
-              className="glc-liquid-chip h-9 w-9 rounded-full inline-flex sm:hidden items-center justify-center text-[#64748B] dark:text-[#FEBF29] cursor-pointer shrink-0"
-            >
-              {themeMode === 'light' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
             {/* Search Icon Pill */}
             <button
               type="button"
@@ -647,13 +719,13 @@ export function AppShell({
               }}
               aria-label="Open global search"
               title="Search portal (⌘K)"
-              className="glc-liquid-chip h-9 w-9 rounded-full text-[#64748B] dark:text-[#9BB0A3] hover:text-[#06602B] dark:hover:text-[#FEBF29] flex items-center justify-center cursor-pointer shrink-0"
+              className="glc-liquid-chip h-9 w-9 min-[360px]:h-10 min-[360px]:w-10 sm:h-9 sm:w-9 rounded-full text-[#64748B] dark:text-[#9BB0A3] hover:text-[#06602B] dark:hover:text-[#FEBF29] flex items-center justify-center cursor-pointer shrink-0"
             >
               <Search className="h-4 w-4" aria-hidden="true" />
             </button>
 
             {/* Notifications Bell */}
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -664,7 +736,7 @@ export function AppShell({
                 }}
                 aria-label="Open notifications"
                 aria-expanded={notificationsOpen}
-                className="glc-liquid-chip relative h-9 w-9 rounded-full text-[#64748B] dark:text-[#9BB0A3] hover:text-[#06602B] dark:hover:text-[#FEBF29] flex items-center justify-center cursor-pointer shrink-0"
+                className="glc-liquid-chip relative h-9 w-9 min-[360px]:h-10 min-[360px]:w-10 sm:h-9 sm:w-9 rounded-full text-[#64748B] dark:text-[#9BB0A3] hover:text-[#06602B] dark:hover:text-[#FEBF29] flex items-center justify-center cursor-pointer shrink-0"
               >
                 <Bell className="h-4 w-4" />
                 {notificationCount > 0 && (
@@ -682,7 +754,7 @@ export function AppShell({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.98 }}
                     transition={{ duration: prefersReduced ? 0 : 0.16, ease: GLC_EASE }}
-                    className="absolute right-0 mt-2.5 w-80 max-w-[90vw] bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl overflow-hidden z-40"
+                    className="fixed inset-x-3 top-[74px] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2.5 sm:w-80 max-h-[75vh] flex flex-col bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl overflow-hidden z-40"
                     style={{ boxShadow: 'var(--glc-shadow-popover)' }}
                   >
                     <div className="px-4 py-3 border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#F8FAF8] dark:bg-[#15241B] flex items-center justify-between gap-2">
@@ -819,7 +891,7 @@ export function AppShell({
             </div>
 
             {/* Circular User Avatar Menu */}
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -830,7 +902,7 @@ export function AppShell({
                 }}
                 aria-label="Open account menu"
                 aria-expanded={userMenuOpen}
-                className="h-10 w-10 rounded-full p-0.5 bg-white dark:bg-[#15241B] border-2 border-[#FEBF29]/75 hover:border-[#06602B] dark:hover:border-[#FEBF29] transition-colors cursor-pointer flex items-center justify-center shrink-0"
+                className="h-9 w-9 min-[360px]:h-10 min-[360px]:w-10 sm:h-9 sm:w-9 rounded-full p-0.5 bg-white dark:bg-[#15241B] border-2 border-[#FEBF29]/75 hover:border-[#06602B] dark:hover:border-[#FEBF29] transition-colors cursor-pointer flex items-center justify-center shrink-0"
               >
                 <UserAvatar
                   src={profile.photoURL}
@@ -848,7 +920,7 @@ export function AppShell({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.98 }}
                     transition={{ duration: prefersReduced ? 0 : 0.16, ease: GLC_EASE }}
-                    className="absolute right-0 mt-2.5 w-64 bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl overflow-hidden z-40"
+                    className="absolute right-0 mt-2.5 w-64 max-w-[calc(100vw-24px)] bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl overflow-hidden z-40"
                     style={{ boxShadow: 'var(--glc-shadow-popover)' }}
                   >
                     <div className="px-4 py-3 border-b border-[#E2E8E2] dark:border-[#20372A] bg-[#F8FAF8] dark:bg-[#15241B]">
@@ -861,28 +933,75 @@ export function AppShell({
                       </p>
                     </div>
 
-                    {/* Mobile Branch Scope Switcher inside Account Menu */}
-                    <div className="sm:hidden px-3 py-2.5 border-b border-[#E2E8E2] dark:border-[#20372A]">
-                      <label htmlFor="glc-branch-selector-mobile" className="block text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3] mb-1">
-                        Active Branch
-                      </label>
-                      <select
-                        id="glc-branch-selector-mobile"
-                        value={selectedBranchId}
-                        onChange={(e) => {
-                          haptic('medium');
-                          onSelectBranch(e.target.value);
-                          setUserMenuOpen(false);
-                        }}
-                        className="w-full h-9 px-2.5 rounded-lg border border-[#E2E8E2] dark:border-[#20372A] bg-[#F5F7F5] dark:bg-[#15241B] text-xs font-medium text-[#172B18] dark:text-[#EFF6F1]"
-                      >
-                        {showAllOption && <option value={ALL_BRANCHES_ID}>All Branches</option>}
-                        {selectableBranches.map((branch) => (
-                          <option key={branch.branchId} value={branch.branchId}>
-                            {branch.name}
-                          </option>
-                        ))}
-                      </select>
+                    {/* Mobile Branch Scope & Theme Switcher inside Account Menu */}
+                    <div className="sm:hidden px-3 py-2.5 border-b border-[#E2E8E2] dark:border-[#20372A] space-y-2.5">
+                      <div>
+                        <label htmlFor="glc-branch-selector-mobile" className="block text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3] mb-1">
+                          Active Branch
+                        </label>
+                        <select
+                          id="glc-branch-selector-mobile"
+                          value={selectedBranchId}
+                          onChange={(e) => {
+                            haptic('medium');
+                            onSelectBranch(e.target.value);
+                            setUserMenuOpen(false);
+                          }}
+                          className="w-full h-9 px-2.5 rounded-lg border border-[#E2E8E2] dark:border-[#20372A] bg-[#F5F7F5] dark:bg-[#15241B] text-xs font-medium text-[#172B18] dark:text-[#EFF6F1]"
+                        >
+                          {showAllOption && <option value={ALL_BRANCHES_ID}>All Branches</option>}
+                          {selectableBranches.map((branch) => (
+                            <option key={branch.branchId} value={branch.branchId}>
+                              {branch.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">
+                          Theme
+                        </span>
+                        <div
+                          role="group"
+                          aria-label="Mobile account theme"
+                          className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptic('light');
+                              setThemeMode('light');
+                            }}
+                            aria-pressed={themeMode === 'light'}
+                            className={cn(
+                              'h-7 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold transition-all cursor-pointer',
+                              themeMode === 'light'
+                                ? 'bg-[#FEBF29] text-[#172B18] shadow-xs'
+                                : 'text-[#64748B] dark:text-[#9BB0A3]'
+                            )}
+                          >
+                            <Sun className="h-3 w-3" />
+                            <span>Light</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptic('light');
+                              setThemeMode('dark');
+                            }}
+                            aria-pressed={themeMode === 'dark'}
+                            className={cn(
+                              'h-7 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-semibold transition-all cursor-pointer',
+                              themeMode === 'dark'
+                                ? 'bg-[#06602B] text-[#FEBF29] ring-1 ring-[#FEBF29]/50 shadow-xs'
+                                : 'text-[#64748B] dark:text-[#9BB0A3]'
+                            )}
+                          >
+                            <Moon className="h-3 w-3" />
+                            <span>Dark</span>
+                          </button>
+                        </div>
+                      </div>
                     </div>
 
                     <div className="p-1.5 space-y-0.5">
@@ -953,9 +1072,9 @@ export function AppShell({
         <div
           role="status"
           aria-live="polite"
-          className="bg-[#06602B] text-white border-b border-[#FEBF29]/40 px-4 sm:px-6 py-2 no-print"
+          className="bg-[#06602B] text-white border-b border-[#FEBF29]/40 px-4 sm:px-6 lg:px-8 py-2 no-print"
         >
-          <div className="max-w-[1380px] mx-auto flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="max-w-[1440px] 2xl:max-w-[1520px] mx-auto flex flex-wrap items-center justify-between gap-2.5 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <ShieldCheck className="h-4 w-4 text-[#FEBF29] shrink-0" aria-hidden="true" />
               <span className="font-bold text-[#FEBF29] whitespace-nowrap">
@@ -1163,15 +1282,15 @@ export function AppShell({
       </AnimatePresence>
 
       {/* Main Content Container */}
-      <main className="flex-1 w-full max-w-[1380px] mx-auto px-4 sm:px-6 pt-3 sm:pt-4 pb-24 lg:pb-12">
+      <main className="flex-1 w-full max-w-[1440px] 2xl:max-w-[1520px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-24 lg:pb-12">
         {children}
       </main>
 
       {/* Quiet Footer */}
-      <footer className="hidden lg:block max-w-[1380px] w-full mx-auto px-6 pb-6 pt-2 text-xs text-[#64748B] dark:text-[#9BB0A3] no-print">
-        <div className="flex items-center justify-between border-t border-[#E2E8E2] dark:border-[#20372A] pt-4">
-          <span>{church?.name || 'GraceLove Chapel'} · {church?.tagline || CHURCH_TAGLINE}</span>
-          <span>Multi-Branch Church Management System</span>
+      <footer className="hidden lg:block max-w-[1440px] 2xl:max-w-[1520px] w-full mx-auto px-6 lg:px-8 pb-6 pt-2 text-xs text-[#64748B] dark:text-[#9BB0A3] no-print">
+        <div className="flex items-center justify-between gap-4 border-t border-[#E2E8E2] dark:border-[#20372A] pt-4">
+          <span className="truncate">{church?.name || 'GraceLove Chapel'} · {church?.tagline || CHURCH_TAGLINE}</span>
+          <span className="whitespace-nowrap shrink-0">Multi-Branch Church Management System</span>
         </div>
       </footer>
 
@@ -1181,12 +1300,12 @@ export function AppShell({
         className="glc-liquid-mobile-bar lg:hidden fixed bottom-3 inset-x-3 z-30 h-[62px] rounded-full grid grid-cols-5 px-1.5 no-print"
       >
         {[
-          { id: 'dashboard' as ModuleId, label: 'Dashboard', icon: LayoutDashboard },
-          { id: 'members' as ModuleId, label: 'Members', icon: UsersRound },
+          { id: 'dashboard' as ModuleId, label: 'Home', ariaLabel: 'Dashboard', icon: LayoutDashboard },
+          { id: 'members' as ModuleId, label: 'Members', ariaLabel: 'Members', icon: UsersRound },
           showAdminAccessEntry
-            ? { id: 'admin-access' as ModuleId, label: 'Access', icon: KeyRound }
-            : { id: 'settings' as ModuleId, label: 'Settings', icon: Settings },
-          { id: 'branches' as ModuleId, label: 'Locations', icon: MapPin },
+            ? { id: 'admin-access' as ModuleId, label: 'Access', ariaLabel: 'Admin Access', icon: KeyRound }
+            : { id: 'settings' as ModuleId, label: 'Settings', ariaLabel: 'Settings', icon: Settings },
+          { id: 'branches' as ModuleId, label: 'Locations', ariaLabel: 'Locations', icon: MapPin },
         ].map((item) => {
           const Icon = item.icon;
           const active = activeModule === item.id;
@@ -1196,9 +1315,9 @@ export function AppShell({
               key={item.id}
               type="button"
               onClick={() => handleNavClick(item.id)}
-              aria-label={item.id === 'admin-access' ? 'Admin Access' : item.label}
+              aria-label={item.ariaLabel}
               className={cn(
-                'relative flex flex-col items-center justify-center gap-1 rounded-xl min-h-[44px] transition-colors cursor-pointer',
+                'relative flex flex-col items-center justify-center gap-1 rounded-xl min-h-[44px] min-w-0 px-0.5 transition-colors cursor-pointer',
                 active || isElevated ? 'text-[#06602B] dark:text-[#FEBF29]' : 'text-[#64748B] dark:text-[#9BB0A3]'
               )}
               aria-current={active ? 'page' : undefined}
@@ -1209,8 +1328,10 @@ export function AppShell({
                   className="absolute top-1 h-0.5 w-6 rounded-full bg-[#FEBF29]"
                 />
               )}
-              <Icon className={cn('h-4 w-4', isElevated && 'text-[#06602B] dark:text-[#FEBF29]')} />
-              <span className="text-[10.5px] font-medium leading-none">{item.label}</span>
+              <Icon className={cn('h-4 w-4 shrink-0', isElevated && 'text-[#06602B] dark:text-[#FEBF29]')} />
+              <span className="text-[10px] sm:text-[11px] font-medium leading-none truncate max-w-full">
+                {item.label}
+              </span>
             </button>
           );
         })}
@@ -1220,10 +1341,12 @@ export function AppShell({
             haptic('light');
             setMobileMenuOpen(true);
           }}
-          className="flex flex-col items-center justify-center gap-1 rounded-xl min-h-[44px] text-[#64748B] dark:text-[#9BB0A3] hover:text-[#06602B] dark:hover:text-[#FEBF29] cursor-pointer"
+          className="flex flex-col items-center justify-center gap-1 rounded-xl min-h-[44px] min-w-0 px-0.5 text-[#64748B] dark:text-[#9BB0A3] hover:text-[#06602B] dark:hover:text-[#FEBF29] cursor-pointer"
         >
-          <Menu className="h-4 w-4" />
-          <span className="text-[10.5px] font-medium leading-none">More</span>
+          <Menu className="h-4 w-4 shrink-0" />
+          <span className="text-[10px] sm:text-[11px] font-medium leading-none truncate max-w-full">
+            More
+          </span>
         </button>
       </nav>
     </div>

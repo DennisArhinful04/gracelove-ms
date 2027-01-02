@@ -230,7 +230,7 @@ export function DepartmentReportsPanel({
     <div className="space-y-4">
       <div className="glc-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A]">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] max-w-full">
             {(['ALL', 'DRAFT', 'SUBMITTED', 'REVIEWED'] as const).map((st) => (
               <button
                 key={st}

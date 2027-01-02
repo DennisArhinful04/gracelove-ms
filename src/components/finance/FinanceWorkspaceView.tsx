@@ -510,7 +510,7 @@ export function FinanceWorkspaceView({
 
       {/* Giving Section Tab Bar */}
       {onSelectMode && (
-        <div className="glc-card p-2 inline-flex flex-wrap gap-1.5 rounded-2xl sm:rounded-full no-print">
+        <div className="glc-card p-1.5 sm:p-2 inline-flex flex-wrap gap-1.5 w-full sm:w-fit max-w-full rounded-2xl sm:rounded-full no-print">
           {FINANCE_TABS.map((tab) => {
             const active = mode === tab.id;
             return (
@@ -1138,7 +1138,7 @@ export function FinanceWorkspaceView({
         }
       >
         <form id="glc-txn-form" onSubmit={(e) => void handleSaveTxn(e)} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Branch *</label>
               <select value={txnValues.branchId} onChange={(e) => setTxnValues((p) => ({ ...p, branchId: e.target.value }))} className={inputClass}>
@@ -1164,7 +1164,7 @@ export function FinanceWorkspaceView({
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Category</label>
               <select
@@ -1188,7 +1188,7 @@ export function FinanceWorkspaceView({
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Payment Method</label>
               <select
@@ -1209,7 +1209,7 @@ export function FinanceWorkspaceView({
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">
                 {txnValues.type === 'income' ? 'Donor / Source' : 'Payee'}
@@ -1275,7 +1275,7 @@ export function FinanceWorkspaceView({
             <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Campaign / Purpose *</label>
             <input type="text" value={pledgeValues.campaign} onChange={(e) => setPledgeValues((p) => ({ ...p, campaign: e.target.value }))} placeholder="e.g. Sanctuary Building Fund" className={inputClass} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Pledged Amount (GH₵) *</label>
               <input type="number" step="0.01" min="0.01" value={pledgeValues.pledgedAmountGHS} onChange={(e) => setPledgeValues((p) => ({ ...p, pledgedAmountGHS: e.target.value }))} className={inputClass} />
@@ -1338,7 +1338,7 @@ export function FinanceWorkspaceView({
         }
       >
         <form id="glc-budget-form" onSubmit={(e) => void handleSaveBudget(e)} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Branch</label>
               <select value={budgetValues.branchId} onChange={(e) => setBudgetValues((p) => ({ ...p, branchId: e.target.value }))} className={inputClass}>
@@ -1350,7 +1350,7 @@ export function FinanceWorkspaceView({
               <input type="number" value={budgetValues.fiscalYear} onChange={(e) => setBudgetValues((p) => ({ ...p, fiscalYear: e.target.value }))} className={inputClass} />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#172B18] dark:text-[#EFF6F1] mb-1.5">Expense Category</label>
               <select value={budgetValues.category} onChange={(e) => setBudgetValues((p) => ({ ...p, category: e.target.value as TransactionCategory }))} className={inputClass}>

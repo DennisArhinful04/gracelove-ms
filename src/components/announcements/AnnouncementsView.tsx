@@ -1478,7 +1478,7 @@ export function AnnouncementsView({
               />
             </div>
 
-            <div className="inline-flex items-center p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] self-start md:self-auto">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#F5F7F5] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] max-w-full self-start md:self-auto">
               {([
                 { id: 'active', label: 'Published' },
                 { id: 'draft', label: 'Drafts' },

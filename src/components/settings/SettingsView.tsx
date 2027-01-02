@@ -417,7 +417,7 @@ export function SettingsView({
       {/* TAB 1: Profile & Experience */}
       {activeTab === 'profile' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          <section className="xl:col-span-6 glc-card p-6 space-y-5">
+          <section className="xl:col-span-6 glc-card p-4 sm:p-6 space-y-5">
             <div>
               <h2 className="text-base font-semibold text-[#172B18] dark:text-[#EFF6F1]">
                 My Profile &amp; Photograph
@@ -1077,7 +1077,7 @@ export function SettingsView({
                 <BrandLogo src={values.logoUrl} size="lg" />
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="border border-[#E2E8E2] dark:border-[#20372A] rounded-lg p-3">
                   <div
                     className="h-8 w-full rounded-md mb-2"
@@ -1096,7 +1096,7 @@ export function SettingsView({
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-[#E2E8E2] dark:border-[#20372A] grid grid-cols-2 gap-4 text-xs">
+              <div className="pt-3 border-t border-[#E2E8E2] dark:border-[#20372A] grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div>
                   <p className="text-[#64748B] dark:text-[#9BB0A3]">Brand Typeface</p>
                   <p className="mt-0.5 font-semibold text-[#172B18] dark:text-[#EFF6F1]">Plus Jakarta Sans</p>
@@ -1108,7 +1108,7 @@ export function SettingsView({
               </div>
             </section>
 
-            <section className="glc-card p-6 space-y-4">
+            <section className="glc-card p-4 sm:p-6 space-y-4">
               <div className="flex items-start gap-3">
                 <ShieldCheck className="h-5 w-5 text-[#06602B] dark:text-[#5EE094] shrink-0 mt-0.5" />
                 <div>
@@ -1209,7 +1209,7 @@ export function SettingsView({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-5 gap-3">
                     <div className="rounded-xl border border-[#E2E8E2] dark:border-[#20372A] bg-[#FBFCFB] dark:bg-[#15241B] p-3.5">
                       <p className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">Active Photos (ImageKit)</p>
                       <p className="mt-1 text-xl font-bold text-[#172B18] dark:text-[#EFF6F1] tabular-nums">

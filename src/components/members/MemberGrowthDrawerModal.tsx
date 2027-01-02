@@ -384,7 +384,7 @@ export function MemberGrowthDrawerModal({
                       </div>
 
                       <div
-                        className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#F1F5F1] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] shrink-0"
+                        className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-1 p-1 rounded-lg bg-[#F1F5F1] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] w-full min-[420px]:w-auto shrink-0"
                         role="group"
                         aria-label={`${stage.label} status`}
                       >
@@ -403,7 +403,7 @@ export function MemberGrowthDrawerModal({
                               disabled={!access.canEditGrowth}
                               aria-pressed={active}
                               onClick={(e) => handleStageChange(stage.id, opt.id, e.currentTarget)}
-                              className={`min-h-[36px] px-2.5 rounded-md text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                              className={`min-h-[38px] px-2.5 rounded-md text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer disabled:opacity-60 ${
                                 active
                                   ? opt.id === 'COMPLETED'
                                     ? 'bg-[#06602B] text-white shadow-xs'

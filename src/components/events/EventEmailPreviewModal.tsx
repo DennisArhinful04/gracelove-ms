@@ -179,7 +179,7 @@ export function EventEmailPreviewModal({
             srcDoc={rendered.html}
             sandbox=""
             className={`bg-white rounded-lg border border-[#E2E8E2] dark:border-[#20372A] transition-[width] duration-200 ${
-              viewport === 'mobile' ? 'w-[375px]' : 'w-full max-w-[660px]'
+              viewport === 'mobile' ? 'w-full max-w-[375px]' : 'w-full max-w-[660px]'
             } h-[500px]`}
           />
         </div>

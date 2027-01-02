@@ -372,7 +372,7 @@ export function DashboardView({
                   <span className="text-xs font-bold text-[#172B18] dark:text-[#EFF6F1]">Super Administrator Authority</span>
                   <SoftStatusLabel tone="gold">Direct Full Access</SoftStatusLabel>
                 </div>
-                <p className="text-[11px] text-[#475569] dark:text-[#B4C6BB] truncate">
+                <p className="text-[11px] text-[#475569] dark:text-[#B4C6BB] leading-relaxed sm:truncate">
                   Full system control active. Configure Admin Access passwords and eligible roles in Settings.
                 </p>
               </div>
@@ -550,7 +550,7 @@ export function DashboardView({
 
         {/* Attendance Trend + Branch Network Semicircle Gauge */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-          <div className="xl:col-span-8 bg-[#FBFCFB] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-5 flex flex-col">
+          <div className="xl:col-span-8 bg-[#FBFCFB] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-4 sm:p-5 flex flex-col">
             <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
               <div>
                 <p className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">Analytics</p>
@@ -683,7 +683,7 @@ export function DashboardView({
 
       {/* Upcoming Birthdays Highlight Card */}
       {canSeeBirthdaysCard && (
-        <section className="bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] p-5 sm:p-6 space-y-4">
+        <section className="bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="h-9 w-9 rounded-xl bg-[#FFF8E3] dark:bg-[#FEBF29]/15 border border-[#F5DF9A] dark:border-[#FEBF29]/40 text-[#8A6100] dark:text-[#FEBF29] flex items-center justify-center shrink-0">
@@ -751,8 +751,8 @@ export function DashboardView({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
         {/* Upcoming Events Card */}
         <section className="xl:col-span-7 bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] overflow-hidden flex flex-col">
-          <div className="px-6 py-4 border-b border-[#E2E8E2] dark:border-[#20372A] flex items-center justify-between gap-4">
-            <div>
+          <div className="px-4 sm:px-6 py-4 border-b border-[#E2E8E2] dark:border-[#20372A] flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-[#FEBF29]" aria-hidden="true" />
                 <h2 className="text-[15px] font-semibold text-[#172B18] dark:text-[#EFF6F1]">Upcoming Events</h2>
@@ -791,9 +791,9 @@ export function DashboardView({
                   key={ev.id}
                   type="button"
                   onClick={() => onNavigate('events')}
-                  className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[#F8FAF8] dark:hover:bg-[#15241B] transition-colors cursor-pointer"
+                  className="w-full px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between gap-3 sm:gap-4 text-left hover:bg-[#F8FAF8] dark:hover:bg-[#15241B] transition-colors cursor-pointer"
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
                     <div className="h-11 w-11 rounded-xl bg-[#ECF4EF] dark:bg-[#15241B] border border-[#DCE6DE] dark:border-[#20372A] text-[#06602B] dark:text-[#FEBF29] flex flex-col items-center justify-center shrink-0">
                       <Calendar className="h-4 w-4" />
                     </div>
@@ -829,8 +829,8 @@ export function DashboardView({
         </section>
 
         {/* Activity Timeline */}
-        <section className="xl:col-span-5 bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] p-6 flex flex-col">
-          <div className="flex items-start justify-between gap-4 mb-5">
+        <section className="xl:col-span-5 bg-white dark:bg-[#101C15] border border-[#E2E8E2] dark:border-[#20372A] rounded-2xl shadow-[0_1px_3px_rgba(23,43,24,0.03)] p-4 sm:p-6 flex flex-col">
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-4 sm:mb-5">
             <div>
               <h2 className="text-[15px] font-semibold text-[#172B18] dark:text-[#EFF6F1]">Activity Timeline</h2>
               <p className="mt-0.5 text-xs text-[#64748B] dark:text-[#9BB0A3]">

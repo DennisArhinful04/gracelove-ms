@@ -70,7 +70,7 @@ export function Modal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: prefersReduced ? 0 : GLC_TIMING.fast, ease: GLC_EASE }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#172B18]/45 dark:bg-black/65 backdrop-blur-[3px] no-print"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#172B18]/45 dark:bg-black/65 backdrop-blur-[3px] no-print"
           role="dialog"
           aria-modal="true"
           aria-labelledby={titleId}
@@ -86,21 +86,21 @@ export function Modal({
             exit={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: 6 }}
             transition={{ duration: prefersReduced ? 0 : GLC_TIMING.page, ease: GLC_EASE }}
             className={cn(
-              'w-full bg-white dark:bg-[#101C15] rounded-2xl border border-[#E2E8E2] dark:border-[#20372A] flex flex-col max-h-[90vh] overflow-hidden',
+              'w-full bg-white dark:bg-[#101C15] rounded-2xl border border-[#E2E8E2] dark:border-[#20372A] flex flex-col max-h-[90dvh] overflow-hidden',
               maxWidths[size]
             )}
             style={{ boxShadow: 'var(--glc-shadow-modal)' }}
           >
-            <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[#E2E8E2] dark:border-[#20372A] shrink-0">
+            <div className="flex items-start justify-between gap-3 sm:gap-4 px-4 sm:px-6 py-4 sm:py-5 border-b border-[#E2E8E2] dark:border-[#20372A] shrink-0">
               <div className="min-w-0">
                 <h2
                   id={titleId}
-                  className="text-lg font-semibold tracking-tight text-[#172B18] dark:text-[#EFF6F1] leading-snug"
+                  className="text-base sm:text-lg font-semibold tracking-tight text-[#172B18] dark:text-[#EFF6F1] leading-snug break-words"
                 >
                   {title}
                 </h2>
                 {description && (
-                  <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">{description}</p>
+                  <p className="mt-1 text-xs sm:text-sm text-[#64748B] dark:text-[#9BB0A3] leading-relaxed">{description}</p>
                 )}
               </div>
               <button
@@ -113,10 +113,10 @@ export function Modal({
               </button>
             </div>
 
-            <div className="px-6 py-5 overflow-y-auto flex-1 text-[#172B18] dark:text-[#EFF6F1]">{children}</div>
+            <div className="px-4 sm:px-6 py-4 sm:py-5 overflow-y-auto flex-1 text-[#172B18] dark:text-[#EFF6F1]">{children}</div>
 
             {footer && (
-              <div className="px-6 py-4 border-t border-[#E2E8E2] dark:border-[#20372A] bg-[#F9FAF9] dark:bg-[#0D1611] flex items-center justify-end gap-2.5 shrink-0">
+              <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-[#E2E8E2] dark:border-[#20372A] bg-[#F9FAF9] dark:bg-[#0D1611] flex flex-wrap items-center justify-end gap-2 sm:gap-2.5 shrink-0">
                 {footer}
               </div>
             )}

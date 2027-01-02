@@ -121,7 +121,7 @@ export function PendingAccessScreen({
             </div>
           )}
 
-          <div className="mt-6 border-t border-[#E2E8E2] dark:border-[#20372A] pt-5 grid grid-cols-2 gap-4 text-left text-xs">
+          <div className="mt-6 border-t border-[#E2E8E2] dark:border-[#20372A] pt-5 grid grid-cols-1 sm:grid-cols-2 gap-4 text-left text-xs">
             <div>
               <p className="text-[#64748B] dark:text-[#9BB0A3]">Account Name</p>
               <p className="mt-1 font-semibold text-[#172B18] dark:text-[#EFF6F1] truncate" title={profile.displayName}>

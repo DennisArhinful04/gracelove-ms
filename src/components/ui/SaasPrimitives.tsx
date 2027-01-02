@@ -40,7 +40,7 @@ export function SaasPageHeader({
   return (
     <header className={cn('space-y-3', className)}>
       {breadcrumbs.length > 0 && (
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-[#64748B] dark:text-[#9BB0A3]">
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[#64748B] dark:text-[#9BB0A3]">
           {breadcrumbs.map((crumb, idx) => {
             const isLast = idx === breadcrumbs.length - 1;
             return (
@@ -76,13 +76,13 @@ export function SaasPageHeader({
             <span className="h-1 w-7 rounded-full bg-[#06602B] dark:bg-[#199E4E]" />
             <span className="h-1 w-2.5 rounded-full bg-[#FEBF29]" />
           </div>
-          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-[-0.025em] leading-tight text-[#172B18] dark:text-[#EFF6F1]">
+          <h1 className="text-[22px] sm:text-[26px] font-semibold tracking-[-0.025em] leading-tight text-[#172B18] dark:text-[#EFF6F1] break-words">
             {title}
           </h1>
-          <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3] max-w-2xl">{description}</p>
+          <p className="mt-1 text-sm text-[#64748B] dark:text-[#9BB0A3] max-w-2xl leading-relaxed">{description}</p>
         </div>
 
-        {actions && <div className="flex flex-wrap items-center gap-2.5 shrink-0">{actions}</div>}
+        {actions && <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">{actions}</div>}
       </div>
     </header>
   );
@@ -122,17 +122,17 @@ export function CollapsibleOverviewCard({
         className
       )}
     >
-      <div className="px-5 sm:px-6 py-4 flex items-center justify-between gap-4 border-b border-[#F1F5F2] dark:border-[#20372A]">
-        <div className="flex items-center gap-2">
+      <div className="px-4 sm:px-6 py-4 flex items-center justify-between gap-4 border-b border-[#F1F5F2] dark:border-[#20372A]">
+        <div className="flex items-center gap-2 min-w-0">
           <span className="h-2 w-2 rounded-full bg-[#FEBF29] ring-2 ring-[#06602B]/20 dark:ring-[#FEBF29]/25 shrink-0" aria-hidden="true" />
-          <h2 className="text-[15px] font-semibold text-[#172B18] dark:text-[#EFF6F1]">{title}</h2>
+          <h2 className="text-[15px] font-semibold text-[#172B18] dark:text-[#EFF6F1] truncate">{title}</h2>
         </div>
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-label={open ? `Collapse ${title}` : `Expand ${title}`}
-          className="h-8 w-8 rounded-full flex items-center justify-center text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#F5F7F5] dark:hover:bg-[#182B20] hover:text-[#172B18] dark:hover:text-[#EFF6F1] transition-colors cursor-pointer"
+          className="h-9 w-9 rounded-full flex items-center justify-center shrink-0 text-[#64748B] dark:text-[#9BB0A3] hover:bg-[#F5F7F5] dark:hover:bg-[#182B20] hover:text-[#172B18] dark:hover:text-[#EFF6F1] transition-colors cursor-pointer"
         >
           <ChevronDown
             className={cn('h-4 w-4 transition-transform duration-200', open && 'rotate-180')}
@@ -141,11 +141,11 @@ export function CollapsibleOverviewCard({
       </div>
 
       {open && (
-        <div className="px-5 sm:px-6 pb-5 sm:pb-6 space-y-4">
+        <div className="px-4 sm:px-6 pb-4 sm:pb-6 pt-3 sm:pt-4 space-y-4">
           {(filterSlot || updatedLabel || onExport) && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-2.5">{filterSlot}</div>
-              <div className="flex items-center gap-3 self-end sm:self-auto">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">{filterSlot}</div>
+              <div className="flex flex-wrap items-center gap-2.5">
                 {updatedLabel && (
                   <span className="inline-flex items-center gap-1.5 text-xs text-[#64748B] dark:text-[#9BB0A3] whitespace-nowrap">
                     <RefreshCw className="h-3 w-3 text-[#94A3B8] dark:text-[#6E8477]" aria-hidden="true" />
@@ -156,7 +156,7 @@ export function CollapsibleOverviewCard({
                   <button
                     type="button"
                     onClick={onExport}
-                    className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-[#ECF4EF] dark:bg-[#06602B]/30 hover:bg-[#DFECE4] dark:hover:bg-[#06602B]/45 text-[#06602B] dark:text-[#5EE094] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#ECF4EF] dark:bg-[#06602B]/30 hover:bg-[#DFECE4] dark:hover:bg-[#06602B]/45 text-[#06602B] dark:text-[#5EE094] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     {exportLabel}
@@ -215,13 +215,13 @@ export function SparklineStatCard({
         </div>
       </div>
 
-      <div className="mt-3 flex items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[26px] font-bold tracking-[-0.03em] leading-none text-[#172B18] dark:text-[#EFF6F1] tabular-nums truncate">
+      <div className="mt-3 flex items-end justify-between gap-2 sm:gap-2.5 2xl:gap-3 min-w-0">
+        <div className="min-w-0 flex-1">
+          <p className="text-[21px] sm:text-[23px] 2xl:text-[26px] font-bold tracking-[-0.03em] leading-none text-[#172B18] dark:text-[#EFF6F1] tabular-nums truncate">
             <AnimatedNumber value={value} formatter={formatter} />
           </p>
 
-          <div className="mt-2 flex items-center gap-1.5 text-xs">
+          <div className="mt-2 flex items-center gap-1.5 text-xs min-w-0">
             {typeof deltaPct === 'number' ? (
               <span
                 className={cn(
@@ -243,7 +243,7 @@ export function SparklineStatCard({
           </div>
         </div>
 
-        <div className="w-[104px] h-[54px] shrink-0">
+        <div className="w-[72px] min-[380px]:w-[88px] xl:w-[68px] 2xl:w-[100px] h-[52px] shrink-0">
           <ResponsiveContainer width="100%" height={54}>
             <AreaChart data={data} margin={{ top: 4, right: 2, left: 2, bottom: 2 }}>
               <defs>
@@ -331,7 +331,7 @@ export function SemicircleBreakdownChart({
     : [{ name: 'No data', value: 1, color: '#274232' }];
 
   return (
-    <div className="bg-[#FBFCFB] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-5 flex flex-col justify-between h-full">
+    <div className="bg-[#FBFCFB] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-4 sm:p-5 flex flex-col justify-between h-full">
       <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E8E2] dark:border-[#20372A]">
         <div>
           <p className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">{title}</p>
@@ -469,7 +469,7 @@ export function SemicircleGaugeChart({
     : [{ name: 'No records', value: 1, color: '#274232' }];
 
   return (
-    <div className="bg-[#FBFCFB] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-5 flex flex-col justify-between h-full">
+    <div className="bg-[#FBFCFB] dark:bg-[#15241B] border border-[#E2E8E2] dark:border-[#20372A] rounded-xl p-4 sm:p-5 flex flex-col justify-between h-full">
       <div className="pb-3 border-b border-[#E2E8E2] dark:border-[#20372A]">
         <p className="text-[11px] font-medium text-[#64748B] dark:text-[#9BB0A3]">{kicker}</p>
         <p className="mt-0.5 text-[14px] font-semibold text-[#172B18] dark:text-[#EFF6F1]">{title}</p>
